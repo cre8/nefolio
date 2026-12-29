@@ -13,8 +13,8 @@ export default defineConfig({
     assets: { notFoundHandling: 'single-page-application', runWorkerFirst: ['/api/*'] },
     observability: { enabled: true, traces: { enabled: true } },
     env: {
-      // Replace the id with that of your database, see the README
-      DB: bindings.d1({ id: '11111111-1111-4111-8111-111111111111', name: 'eudi-test-wallet' }),
+      // To deploy to another account, replace the id with that of your database, see the README
+      DB: bindings.d1({ id: '5d736502-47aa-4556-97a4-1102ccb047e3', name: 'eudi-test-wallet' }),
       AUTH_SECRET: bindings.secret(),
       // URLs with spaces between them, or `none`. When empty, the test lists of the European Commission
       TRUST_LISTS: bindings.text(process.env.TRUST_LISTS ?? ''),

@@ -116,7 +116,14 @@ Passkeys and the camera need https, except on localhost.
 
 ## Deploy it to Cloudflare
 
-The API runs as a Worker with a D1 database, and the PWA is served from the same Worker. Run these in `apps/web`.
+The API runs as a Worker with a D1 database, and the PWA is served from the same Worker.
+
+Every push to `main` that passes the checks is deployed by `.github/workflows/ci.yml`, new migrations included. For that,
+the repository needs the secret `CLOUDFLARE_API_TOKEN`: a token for the account with the permissions **Workers Scripts:
+Edit** and **D1: Edit**. The settings of the deployed wallet, such as `TRUST_LISTS`, are in that file too, and replace
+those of a deployment by hand.
+
+To set it up in another account, change the ids of the account and the database in `ci.yml`, and run these in `apps/web`:
 
 1. Sign in, and create the database:
 
@@ -125,7 +132,7 @@ The API runs as a Worker with a D1 database, and the PWA is served from the same
    pnpm cf d1 create --name eudi-test-wallet
    ```
 
-2. Put the `uuid` it prints in `cloudflare.config.ts`, in place of the placeholder id, and create the tables:
+2. Put the `uuid` it prints in `cloudflare.config.ts`, in place of the id there, and create the tables:
 
    ```bash
    pnpm cf d1 migrations apply <uuid> --dir ../api/drizzle
@@ -154,7 +161,7 @@ that file: a new secret signs everyone out.
 To run the Worker locally, with the test issuer and verifier:
 
 ```bash
-pnpm cf d1 migrations apply 11111111-1111-4111-8111-111111111111 --local --dir ../api/drizzle   # or your own id
+pnpm cf d1 migrations apply 5d736502-47aa-4556-97a4-1102ccb047e3 --local --dir ../api/drizzle
 pnpm --filter @wallet/test-parties dev &
 TRUST_LISTS="$(printf 'http://localhost:3100/trust/%s.jwt ' pid access registration)" \
   AUTH_SECRET=$(openssl rand -base64 32) ALLOW_LOCAL_PARTIES=true pnpm cf:dev

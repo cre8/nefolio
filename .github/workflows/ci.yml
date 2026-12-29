@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -24,3 +25,47 @@ jobs:
       - run: pnpm test
       - run: pnpm build
       - run: pnpm --filter @wallet/web cf:deploy --dry-run
+
+  deploy:
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency: deploy
+    defaults:
+      run:
+        working-directory: apps/web
+    env:
+      CF_SEND_TELEMETRY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm cf:build
+        env:
+          # The settings of the deployed wallet, see the README
+          REQUIRE_TRUSTED_VERIFIERS: 'true'
+          TRUST_LISTS: >-
+            https://trustlists-sandbox.eudihub.de/wrpac-provider.jwt
+            https://trustlists-sandbox.eudihub.de/wrprc-provider.jwt
+            https://trustlists-sandbox.eudihub.de/pid-provider.jwt
+            access=https://conformance.eudiplo.com/trust/test-root.pem
+            pid=https://conformance.eudiplo.com/trust/test-root.pem
+            attestation=https://conformance.eudiplo.com/trust/test-root.pem
+      # The secret AUTH_SECRET of the Worker is kept, so it does not have to be known here
+      - name: Migrate the database and deploy
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::warning::Not deployed, as the secret CLOUDFLARE_API_TOKEN is not set"
+            exit 0
+          fi
+          pnpm cf d1 migrations apply "$DATABASE_ID" --dir ../api/drizzle
+          pnpm cf deploy --prebuilt
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 09576c2d13f948b2133de3dba7630e8f
+          DATABASE_ID: 5d736502-47aa-4556-97a4-1102ccb047e3
