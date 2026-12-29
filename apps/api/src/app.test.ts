@@ -4,7 +4,8 @@ import { beforeEach, expect, test } from 'vitest'
 import { createApp } from './app.ts'
 import type { Auth } from './auth.ts'
 import { openDatabase } from './db.ts'
-import { type Database, user } from './schema.ts'
+import { type Database, trustList, user } from './schema.ts'
+import { parseTrustLists } from './trust.ts'
 
 let db: Database
 let parties: Awaited<ReturnType<typeof createTestParties>>
@@ -25,6 +26,7 @@ beforeEach(async () => {
   app = createApp({
     db,
     webUrl: 'https://wallet.example',
+    trustLists: parties.trustListUrls,
     // The passkey login needs a browser. Here a header names the user that is signed in
     auth: {
       api: {
@@ -88,6 +90,30 @@ test('attests the wallet with a provider that stays the same', async () => {
   const list = await app.request(new URL(uri).pathname)
   expect(list.headers.get('Content-Type')).toBe('application/statuslist+jwt')
   expect(decodeProtectedHeader(await list.text())).toMatchObject({ typ: 'statuslist+jwt', x5c: [expect.any(String)] })
+})
+
+test('trusts the parties on the trust lists, and keeps the lists in the database', async () => {
+  const { url } = parties.createPresentationRequest({ signed: true })
+  expect(await call('alice', 'POST', '/api/requests', { input: url })).toMatchObject({
+    body: { verifier: { name: 'Test Verifier', trust: { trusted: true }, registration: { valid: true } } },
+  })
+  expect(await db.select().from(trustList)).toHaveLength(3)
+  expect(await call(undefined, 'GET', '/api/trust-lists')).toMatchObject({ status: 401 })
+  expect((await call('alice', 'GET', '/api/trust-lists')).body).toMatchObject([
+    { list: { role: 'pid', entities: ['Test PID Authority'] } },
+    { list: { role: 'access', entities: ['Test Access Authority'] } },
+    { list: { role: 'registration', entities: ['Test Registrar'] } },
+  ])
+})
+
+test('reads the setting for the trust lists', () => {
+  expect(parseTrustLists('')).toHaveLength(4)
+  expect(parseTrustLists('none')).toEqual([])
+  expect(parseTrustLists(' https://a.example/x  https://b.example/y')).toEqual([
+    'https://a.example/x',
+    'https://b.example/y',
+  ])
+  expect(() => parseTrustLists('https://a.example, b')).toThrow('not a URL')
 })
 
 test('keeps users apart', async () => {

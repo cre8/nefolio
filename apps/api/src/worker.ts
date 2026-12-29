@@ -4,12 +4,14 @@ import { drizzle } from 'drizzle-orm/d1'
 import { type AppOptions, createApp } from './app.ts'
 import { createAuth } from './auth.ts'
 import * as schema from './schema.ts'
+import { parseTrustLists } from './trust.ts'
 
 /** The bindings in `apps/web/cloudflare.config.ts`. */
 export interface Env {
   DB: D1Database
   AUTH_SECRET: string
   ALLOW_LOCAL_PARTIES: string
+  TRUST_LISTS: string
 }
 
 const TIMEOUT_MS = 15_000
@@ -36,6 +38,7 @@ export default {
     const app = createApp({
       db,
       webUrl,
+      trustLists: parseTrustLists(env.TRUST_LISTS),
       // A request only gets here through a host name of this Worker, so the origin can be trusted
       auth: createAuth({ db, secret: env.AUTH_SECRET, webUrl }),
       fetch: allowLocal ? localFetch : publicFetch,

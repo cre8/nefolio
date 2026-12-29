@@ -8,6 +8,7 @@ import type { Auth } from './auth.ts'
 import { createProvider } from './provider.ts'
 import type { Database } from './schema.ts'
 import { createStores } from './stores.ts'
+import { createTrust } from './trust.ts'
 
 const ERROR_STATUS: Record<WalletErrorCode, 400 | 404 | 409 | 422 | 502> = {
   invalid_request: 400,
@@ -37,17 +38,20 @@ export interface AppOptions {
   auth: Auth
   /** The origin that browsers and issuers reach the wallet at. */
   webUrl: string
+  /** The URLs of the trust lists. Without any, nobody is trusted. */
+  trustLists: string[]
   fetch: WalletOptions['fetch']
 }
 
 export function createApp(options: AppOptions) {
   const { db, auth, fetch, webUrl } = options
   const provider = createProvider(db, webUrl)
+  const trust = createTrust({ db, urls: options.trustLists, fetch })
 
   const withWallet = createMiddleware<{ Variables: { wallet: Wallet } }>(async (c, next) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers })
     if (!session) return c.json({ error: 'unauthorized', message: 'Sign in first' }, 401)
-    c.set('wallet', new Wallet({ ...createStores(db, session.user.id), crypto: webCrypto, fetch, provider }))
+    c.set('wallet', new Wallet({ ...createStores(db, session.user.id), crypto: webCrypto, fetch, provider, trust }))
     await next()
   })
 
@@ -58,6 +62,22 @@ export function createApp(options: AppOptions) {
       await c.var.wallet.deleteCredential(c.req.param('id'))
       return c.body(null, 204)
     })
+    .get('/trust-lists', async (c) =>
+      c.json(
+        (await trust.states()).map(({ url, checkedAt, error, list }) => ({
+          url,
+          checkedAt,
+          error,
+          list: list && {
+            role: list.role,
+            operator: list.operator,
+            territory: list.territory,
+            nextUpdate: list.nextUpdate,
+            entities: [...new Set(list.anchors.map(({ name }) => name))],
+          },
+        }))
+      )
+    )
     // A request is received, shown to the user, and then approved or declined. How it arrived, and later also how the
     // response is delivered, is up to the client: a scanned QR code here, the Digital Credentials API in a native app.
     .post('/requests', json(zReceive), async (c) =>

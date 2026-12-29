@@ -3,8 +3,8 @@
 A cloud wallet to test EUDI issuers and verifiers with. It is built on the packages of
 [identity-common-ts](https://github.com/openwallet-foundation-labs/identity-common-ts).
 
-> **For testing only.** Private keys are stored unprotected in the database, anyone who can open the app can create a
-> wallet, and nobody is verified against a trust list. Don't put real credentials in it.
+> **For testing only.** Private keys are stored unprotected in the database, and anyone who can open the app can create a
+> wallet. Don't put real credentials in it.
 
 ## What works
 
@@ -12,11 +12,33 @@ A cloud wallet to test EUDI issuers and verifiers with. It is built on the packa
 - Identify itself to issuers with a wallet attestation, and attest its keys, see [Attestations](#attestations)
 - Present them with OpenID4VP 1.0: DCQL, `direct_post` and `direct_post.jwt`, unsigned (`redirect_uri`) and signed
   (`x509_san_dns`, `x509_hash`) requests
+- Check issuers and verifiers against trust lists, and what they registered, see [Trust](#trust)
 - Sign in with a passkey, scan or paste a request, and see the exact claims before they are shared
 
-Not yet, in the planned order: relying party certificates, trust lists. Also missing
-are the authorization code flow, deferred issuance, encrypted credential responses, transaction data, revocation checks,
+Not yet: the authorization code flow, deferred issuance, encrypted credential responses, transaction data, revocation checks,
 proximity and the Digital Credentials API. A request that needs one of the protocol features is rejected with a message.
+
+## Trust
+
+The setting `TRUST_LISTS` has the URLs of Lists of Trusted Entities (ETSI TS 119 602), signed as a compact JWS, with
+spaces between them. Without it, the wallet uses the acceptance (test) lists of the European Commission. `none` trusts
+nobody. The settings of the wallet show what was loaded.
+
+- **Issuers and verifiers** are trusted when they identify themselves with an access certificate from an authority on a
+  list of WRPAC providers. For a verifier that is the certificate of a signed request, for an issuer that of its signed
+  metadata.
+- **Credentials** are trusted when their signer is on the list of PID providers for a PID, and on one of the lists of
+  Pub-EAA, EAA or mDL providers for anything else.
+- **Registration certificates** (ETSI TS 119 475) in `verifier_info` or `issuer_info` show the registered purpose, and a
+  warning when the party asks for or offers more than it registered. They have to be from a registrar on a list of WRPRC
+  providers, belong to the access certificate, and not be revoked.
+
+None of this blocks a request: the wallet shows the result, and the user decides. The lists are fetched every 6 hours,
+or after a minute when a certificate is not on them, and used until their `NextUpdate`.
+
+What is not checked: who signed a trust list, so whoever serves the configured URL decides who is trusted. Also not
+whether access certificates and credential signers are revoked, and whether access certificates follow their ETSI
+profile. An authority with certificates that rely on name constraints is not trusted.
 
 ## Attestations
 
@@ -51,12 +73,14 @@ into the wallet:
 
 ```bash
 curl "http://localhost:3100/offer"            # ?tx_code=1234 to require a code, ?attested for a key attestation
-curl "http://localhost:3100/request"          # ?signed for a signed request
+curl "http://localhost:3100/request"          # ?signed for a signed request, ?signed&overask to ask for more than registered
 ```
 
 Add `format=mdoc` to either for an mdoc instead of an SD-JWT VC.
 
-To test with other parties, turn off `ALLOW_LOCAL_PARTIES`. The wallet then only connects to public addresses over
+The test parties have their own trust lists, which `.env.example` refers to. They are created again with each start.
+
+To test with other parties, set `TRUST_LISTS` to theirs or remove it, and turn off `ALLOW_LOCAL_PARTIES`. The wallet then only connects to public addresses over
 https.
 
 To run it as one server, `pnpm build`, set `WEB_URL` to the public origin, and run `pnpm --filter @wallet/api start`.
@@ -95,6 +119,7 @@ that file: a new secret signs everyone out.
 - Passkeys are bound to the host name. Wallets made on `workers.dev` can't be opened after a move to your own domain.
 - The issuer and verifier must be reachable over public https. The ones in `packages/test-parties` keep their state in
   memory and only run locally.
+- To use other trust lists, set `TRUST_LISTS` in the environment when you run `pnpm cf:deploy`.
 - The free plan allows 10 ms of CPU time per request. If requests fail with error 1102, that is too little.
 
 To run the Worker locally, with the test issuer and verifier:
@@ -102,7 +127,8 @@ To run the Worker locally, with the test issuer and verifier:
 ```bash
 pnpm cf d1 migrations apply 11111111-1111-4111-8111-111111111111 --local --dir ../api/drizzle   # or your own id
 pnpm --filter @wallet/test-parties dev &
-AUTH_SECRET=$(openssl rand -base64 32) ALLOW_LOCAL_PARTIES=true pnpm cf:dev
+TRUST_LISTS="$(printf 'http://localhost:3100/trust/%s.jwt ' pid access registration)" \
+  AUTH_SECRET=$(openssl rand -base64 32) ALLOW_LOCAL_PARTIES=true pnpm cf:dev
 ```
 
 ## Structure

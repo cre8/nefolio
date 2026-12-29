@@ -11,9 +11,11 @@ import {
   type IssuerMetadataResult,
   Openid4vciClient,
 } from '@openid4vc/openid4vci'
-import { type createCallbacks, randomId, signerFor } from './callbacks.ts'
+import { checkProvidedAttestations, type OfferedCredentialConfiguration } from '@owf/eudi-registration-certificate'
+import { type createCallbacks, randomId, signerFor, type WalletFetch } from './callbacks.ts'
 import { WalletError, withErrorCode } from './error.ts'
 import type { CredentialFormats, IssuedCredential } from './format.ts'
+import { checkRegistration } from './registration.ts'
 import type {
   CredentialCopy,
   CredentialFormatId,
@@ -31,6 +33,9 @@ type OfferRequest = Extract<PendingRequest, { type: 'offer' }>
 
 /** How many copies of a credential are requested when the issuer supports batches. */
 const BATCH_SIZE = 5
+
+/** The `vct` with its national variants, and the doctype. */
+const PID_TYPES = /^(urn:eudi:pid:.+|eu\.europa\.ec\.eudi\.pid\.1)$/
 
 /** The formats of OpenID4VCI. `vc+sd-jwt` is the former name of `dc+sd-jwt`. */
 const FORMATS: Record<string, CredentialFormatId> = {
@@ -84,6 +89,27 @@ export class IssuanceFlow {
     }
 
     const identifier = offer.credential_issuer
+    const { credentialIssuer, signedCredentialIssuer } = issuerMetadata
+    const signer = signedCredentialIssuer?.signer
+    const x5c = signer?.method === 'x5c' ? signer.x5c : undefined
+    const trustResult = await trust.evaluate({ role: 'access', x5c })
+    const registration = await checkRegistration({
+      info: credentialIssuer.issuer_info,
+      x5c,
+      findUnregistered: ({ provides_attestations }) =>
+        checkProvidedAttestations(
+          Object.fromEntries(
+            configurations.map(({ configurationId, configuration }) => [
+              configurationId,
+              configuration as OfferedCredentialConfiguration,
+            ])
+          ),
+          provides_attestations
+        ).issues,
+      trust,
+      crypto: this.options.crypto,
+      fetch: this.options.callbacks.fetch as WalletFetch,
+    })
     return {
       ...base,
       type: 'offer',
@@ -94,9 +120,10 @@ export class IssuanceFlow {
         id: base.id,
         issuer: {
           identifier,
-          name: displayName(issuerMetadata.credentialIssuer.display),
-          signed: false,
-          trust: await trust.evaluate({ role: 'issuer', identifier }),
+          name: trustResult.name ?? displayName(credentialIssuer.display),
+          signed: signer !== undefined,
+          trust: trustResult,
+          registration,
         },
         credentials: configurations.map(({ configurationId, configuration }) => ({
           configurationId,
@@ -288,8 +315,7 @@ export class IssuanceFlow {
       type: first.type,
       credentialIssuer: credentialIssuer.credential_issuer,
       trust: await trust.evaluate({
-        role: 'issuer',
-        identifier: first.issuer ?? credentialIssuer.credential_issuer,
+        role: PID_TYPES.test(first.type) ? 'pid' : 'attestation',
         x5c: first.x5c,
       }),
       claims: first.claims,

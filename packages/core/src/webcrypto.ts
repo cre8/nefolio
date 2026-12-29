@@ -12,7 +12,11 @@ const SIGNATURE_ALGORITHMS: Record<string, AlgorithmIdentifier | EcdsaParams | R
   EdDSA: { name: 'Ed25519' },
   Ed25519: { name: 'Ed25519' },
   RS256: { name: 'RSASSA-PKCS1-v1_5' },
+  RS384: { name: 'RSASSA-PKCS1-v1_5' },
+  RS512: { name: 'RSASSA-PKCS1-v1_5' },
   PS256: { name: 'RSA-PSS', saltLength: 32 },
+  PS384: { name: 'RSA-PSS', saltLength: 48 },
+  PS512: { name: 'RSA-PSS', saltLength: 64 },
 }
 
 /** {@link WalletCrypto} on Web Crypto, for Node.js and browsers. React Native needs its own implementation. */

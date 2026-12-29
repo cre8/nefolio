@@ -1,4 +1,4 @@
-import type { CredentialFormatId, PartyView } from '@wallet/core'
+import type { CredentialFormatId, PartyView, RegistrationView } from '@wallet/core'
 import { CircleAlert, ShieldAlert, ShieldCheck, X } from 'lucide-react'
 import { type ComponentProps, type ReactNode, useEffect, useRef } from 'react'
 import { claimLabel, claimText, isImage, shortIdentifier } from './format.ts'
@@ -118,7 +118,55 @@ export function Party({ label, party }: { label: string; party: PartyView }) {
           <strong className="font-semibold">{trusted ? 'Trusted' : 'Not verified'}.</strong> {reason}
         </span>
       </p>
+      {party.registration && <Registration registration={party.registration} />}
     </section>
+  )
+}
+
+function Registration({ registration }: { registration: RegistrationView }) {
+  const { valid, reason, purpose, privacyPolicy, issues } = registration
+  if (!valid) {
+    return (
+      <p className="flex gap-2 border-line border-t bg-warn px-4 py-3 text-on-warn text-sm">
+        <ShieldAlert size={18} className="shrink-0" />
+        <span className="min-w-0 break-words">
+          <strong className="font-semibold">Registration not valid.</strong> {reason}
+        </span>
+      </p>
+    )
+  }
+
+  return (
+    <>
+      <div className="space-y-1 p-4 text-sm">
+        <p className="text-muted">Registered purpose</p>
+        <p className="break-words font-medium">{purpose ?? 'None given'}</p>
+        {/* From the certificate, so it could be any kind of link */}
+        {privacyPolicy && /^https?:/.test(privacyPolicy) && (
+          <a
+            href={privacyPolicy}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4"
+          >
+            Privacy policy
+          </a>
+        )}
+      </div>
+      {issues.length > 0 && (
+        <div role="alert" className="flex gap-2 bg-bad px-4 py-3 text-on-bad text-sm">
+          <CircleAlert size={18} className="shrink-0" />
+          <div className="min-w-0">
+            <p className="font-semibold">This goes beyond what it registered</p>
+            <ul className="mt-1 space-y-1 break-words">
+              {issues.map((issue) => (
+                <li key={issue}>{issue}</li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+    </>
   )
 }
 

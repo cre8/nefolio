@@ -41,11 +41,32 @@ export interface WalletProvider {
 export interface TrustResult {
   trusted: boolean
   reason: string
+  /** The name in the certificate, when it is trusted. */
+  name?: string
 }
 
-/** Decides whether an issuer or a verifier is trusted. The result is shown to the user, and does not block a flow. */
+/**
+ * What a certificate is used for, which decides who can issue it: to provide a PID or another attestation, to identify a
+ * relying party (an issuer or a verifier) with an access certificate, or to sign registration certificates.
+ */
+export type TrustRole = 'pid' | 'attestation' | 'access' | 'registration'
+
+/** Decides whether a party is trusted. The result is shown to the user, and does not block a flow. */
 export interface TrustPolicy {
-  evaluate(party: { role: 'issuer' | 'verifier'; identifier: string; x5c?: string[] }): Promise<TrustResult>
+  /** `x5c` is the chain the party signed with. That it did is already verified. */
+  evaluate(party: { role: TrustRole; x5c?: string[] }): Promise<TrustResult>
+}
+
+/** What a party told its registrar to use the wallet for, from its registration certificate. */
+export interface RegistrationView {
+  valid: boolean
+  /** Why it is not valid. */
+  reason?: string
+  name?: string
+  purpose?: string
+  privacyPolicy?: string
+  /** What the party asks for or offers without having registered it. */
+  issues: string[]
 }
 
 export type CredentialFormatId = 'dc+sd-jwt' | 'mso_mdoc'
@@ -100,11 +121,13 @@ export interface WalletStorage {
 
 export interface PartyView {
   identifier: string
-  /** Chosen by the party itself, so only as reliable as `trust`. */
+  /** From the certificate when that is trusted. Otherwise chosen by the party itself, so it can be anything. */
   name?: string
   /** Whether the request was signed by the party. */
   signed: boolean
   trust: TrustResult
+  /** Not set when the party sent no registration certificate, which it doesn't have to. */
+  registration?: RegistrationView
 }
 
 export interface OfferView {

@@ -16,6 +16,8 @@ export default defineConfig({
       // Replace the id with that of your database, see the README
       DB: bindings.d1({ id: '11111111-1111-4111-8111-111111111111', name: 'eudi-test-wallet' }),
       AUTH_SECRET: bindings.secret(),
+      // URLs with spaces between them, or `none`. When empty, the test lists of the European Commission
+      TRUST_LISTS: bindings.text(process.env.TRUST_LISTS ?? ''),
       ALLOW_LOCAL_PARTIES: bindings.text(process.env.ALLOW_LOCAL_PARTIES ?? 'false'),
     },
   },

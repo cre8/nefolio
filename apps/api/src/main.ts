@@ -6,6 +6,7 @@ import { createApp } from './app.ts'
 import { createAuth } from './auth.ts'
 import { openDatabase } from './db.ts'
 import { createSafeFetch } from './safe-fetch.ts'
+import { parseTrustLists } from './trust.ts'
 
 const env = z
   .object({
@@ -13,6 +14,7 @@ const env = z
     WEB_URL: z.url().default('http://localhost:5173'),
     DATABASE_URL: z.string().default('file:wallet.db'),
     AUTH_SECRET: z.string().min(32, 'Set AUTH_SECRET to at least 32 random characters, see .env.example'),
+    TRUST_LISTS: z.string().optional(),
     ALLOW_LOCAL_PARTIES: z.stringbool().default(false),
   })
   .parse(process.env)
@@ -28,6 +30,7 @@ const db = await openDatabase(env.DATABASE_URL)
 const app = createApp({
   db,
   webUrl: env.WEB_URL,
+  trustLists: parseTrustLists(env.TRUST_LISTS),
   auth: createAuth({ db, secret: env.AUTH_SECRET, webUrl: env.WEB_URL }),
   fetch: env.ALLOW_LOCAL_PARTIES ? (url, init) => fetch(url, init as RequestInit) : createSafeFetch(),
 })

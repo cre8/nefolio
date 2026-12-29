@@ -12,26 +12,20 @@ export const randomId = async (crypto: WalletCrypto) => base64url.encode(await c
 export const signerFor = ({ keyId, publicJwk }: KeyRef) =>
   ({ method: 'jwk', alg: 'ES256', publicJwk, kid: keyId }) satisfies JwsSigner
 
-/** The key of the leaf certificate, when the certificate is valid now. The chain is for the TrustPolicy. */
-export function leafJwk(x5c: string[]): Jwk | undefined {
+/** The key of the leaf certificate, when the certificate is valid at that time, by default now. The chain is for the TrustPolicy. */
+export function leafJwk(x5c: string[], now = new Date()): Jwk | undefined {
   const leaf = x5c[0] ? parseCertificate(x5c[0]) : undefined
-  const now = new Date()
   if (!leaf?.publicKey.jwk || leaf.notBefore > now || leaf.notAfter < now) return undefined
   return leaf.publicKey.jwk as Jwk
 }
 
-export function createCallbacks(options: {
-  keys: KeyStore
-  crypto: WalletCrypto
-  fetch: WalletFetch
-  clientId: string
-}): CallbackContext {
-  const { keys, crypto, fetch } = options
-
-  // Establishes that the key in the token signed it. Whether that key belongs to a trusted party is for the TrustPolicy
-  const verifyJws: VerifyJwsCallback = async (signer, { signingInputBytes, signature }) => {
+/**
+ * Establishes that the key in the token signed it. Whether that key belongs to a trusted party is for the TrustPolicy.
+ */
+export function createVerifyJws(crypto: WalletCrypto, now?: Date): VerifyJwsCallback {
+  return async (signer, { signingInputBytes, signature }) => {
     const publicJwk =
-      signer.method === 'jwk' ? signer.publicJwk : signer.method === 'x5c' ? leafJwk(signer.x5c) : undefined
+      signer.method === 'jwk' ? signer.publicJwk : signer.method === 'x5c' ? leafJwk(signer.x5c, now) : undefined
     if (!publicJwk) return { verified: false }
 
     const verified = await crypto.verify({
@@ -42,6 +36,15 @@ export function createCallbacks(options: {
     })
     return verified ? { verified, signerJwk: publicJwk } : { verified: false }
   }
+}
+
+export function createCallbacks(options: {
+  keys: KeyStore
+  crypto: WalletCrypto
+  fetch: WalletFetch
+  clientId: string
+}): CallbackContext {
+  const { keys, crypto, fetch } = options
 
   return {
     fetch,
@@ -50,7 +53,7 @@ export function createCallbacks(options: {
     encryptJwe: crypto.encryptJwe,
     decryptJwe: () => ({ decrypted: false }),
     clientAuthentication: clientAuthenticationNone({ clientId: options.clientId }),
-    verifyJws,
+    verifyJws: createVerifyJws(crypto),
     signJws: async (signer, { signingInputBytes }) => {
       if (signer.method !== 'jwk' || !signer.kid) throw new Error('The wallet only signs with keys of its key store')
       const signature = await keys.sign(signer.kid, signingInputBytes)

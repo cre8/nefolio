@@ -1,4 +1,4 @@
-import type { PendingRequest, StoredCredential } from '@wallet/core'
+import type { PendingRequest, StoredCredential, TrustListState } from '@wallet/core'
 import type { WalletProviderIdentity } from '@wallet/core/provider'
 import { type BaseSQLiteDatabase, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
@@ -126,6 +126,12 @@ export const pendingRequest = sqliteTable(
 export const walletProvider = sqliteTable('wallet_provider', {
   id: text('id').primaryKey(),
   identity: text('identity', { mode: 'json' }).$type<WalletProviderIdentity>().notNull(),
+})
+
+/** The trust lists as last fetched, for all users. */
+export const trustList = sqliteTable('trust_list', {
+  url: text('url').primaryKey(),
+  state: text('state', { mode: 'json' }).$type<TrustListState>().notNull(),
 })
 
 /** SQLite, whether it is a file (`db.ts`) or Cloudflare D1 (`worker.ts`). */

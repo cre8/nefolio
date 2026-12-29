@@ -6,8 +6,6 @@ export interface IssuedCredential {
   /** The `vct` or doctype. */
   type: string
   claims: Record<string, unknown>
-  /** The identifier of the issuer in the credential, if it has one. */
-  issuer?: string
   /** The key the credential is bound to. */
   holderJwk?: Jwk
   /** The certificate chain the credential is signed with. */

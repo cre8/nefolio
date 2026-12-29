@@ -1,6 +1,15 @@
 import type { Jwk } from '@owf/jose'
+import type { TrustListCache, TrustListState } from './trust-lists.ts'
 import type { KeyStore, PendingRequest, StoredCredential, WalletStorage } from './types.ts'
 import { generateEs256KeyPair, signEs256 } from './webcrypto.ts'
+
+export function createMemoryTrustListCache(): TrustListCache {
+  const states = new Map<string, TrustListState>()
+  return {
+    get: async (url) => structuredClone(states.get(url)),
+    put: async (state) => void states.set(state.url, structuredClone(state)),
+  }
+}
 
 /** In-memory storage and keys, for tests. */
 export function createMemoryStores(): { storage: WalletStorage; keys: KeyStore; keyCount: () => number } {

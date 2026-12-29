@@ -1,6 +1,6 @@
 import { decode, encode, Tag } from 'cbor2'
 import { base64url, calculateJwkThumbprint, generateKeyPair, type JWK } from 'jose'
-import { selfSignedCertificate } from './certificate.ts'
+import type { Authority } from './certificate.ts'
 
 /** A minimal ISO/IEC 18013-5 issuer and verifier. See `index.ts` for why it does not use the libraries of the wallet. */
 
@@ -35,11 +35,13 @@ const timestamp = (date: Date) => new Tag(0, date.toISOString().replace(/\.\d+Z$
 const signatureInput = (protectedHeader: Uint8Array, payload: Uint8Array) =>
   new Uint8Array(cbor(['Signature1', protectedHeader, new Uint8Array(), payload]))
 
-export async function createMdocIssuer() {
+export async function createMdocIssuer(authority: Authority) {
   const keys = await generateKeyPair('ES256', { extractable: true })
   const wrongKey = (await generateKeyPair('ES256')).privateKey
   const certificate = base64url.decode(
-    (await selfSignedCertificate(keys, 'C=DE, CN=Test mdoc Issuer')).replaceAll('+', '-').replaceAll('/', '_')
+    (await authority.issue(keys.publicKey, 'C=DE, O=Test PID Issuer, CN=Test mdoc Issuer'))
+      .replaceAll('+', '-')
+      .replaceAll('/', '_')
   )
 
   async function issue(deviceJwk: JWK, { invalidSignature = false } = {}): Promise<string> {

@@ -67,6 +67,7 @@ export class Wallet {
     })
     this.presentation = new PresentationFlow({
       client: new Openid4vpClient({ callbacks }),
+      fetch,
       formats,
       storage,
       trust,

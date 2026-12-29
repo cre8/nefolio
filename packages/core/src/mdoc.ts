@@ -18,7 +18,7 @@ import { withErrorCode } from './error.ts'
 import type { CredentialFormat, IssuedCredential, PresentationBinding } from './format.ts'
 import type { KeyStore, WalletCrypto } from './types.ts'
 
-const JOSE_ALGORITHMS: Partial<Record<SignatureAlgorithm, string>> = {
+export const JOSE_ALGORITHMS: Partial<Record<SignatureAlgorithm, string>> = {
   [SignatureAlgorithm.ES256]: 'ES256',
   [SignatureAlgorithm.ESP256]: 'ES256',
   [SignatureAlgorithm.ES384]: 'ES384',

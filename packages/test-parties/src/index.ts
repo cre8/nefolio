@@ -13,8 +13,9 @@ import {
   SignJWT,
 } from 'jose'
 import { decodeAttestation } from './attestation.ts'
-import { dnsName, selfSignedCertificate } from './certificate.ts'
+import { dnsName } from './certificate.ts'
 import { createMdocIssuer, MDOC_NAMESPACE, MDOC_PID, verifyDeviceResponse } from './mdoc.ts'
+import { createTrustInfrastructure, organization, type TrustListId } from './trust.ts'
 
 /**
  * A minimal issuer and verifier to test the wallet against. It is written with `jose` and `cbor2`, on purpose:
@@ -65,6 +66,14 @@ export const DEFAULT_DCQL_QUERY = {
   ],
 }
 
+/** Asks for a claim that is not in the registration certificate of the verifier. */
+export const OVERASKING_DCQL_QUERY = {
+  credentials: DEFAULT_DCQL_QUERY.credentials.map((credential) => ({
+    ...credential,
+    claims: [...credential.claims, { path: ['nationalities'] }],
+  })),
+}
+
 export const MDOC_DCQL_QUERY = {
   credentials: [
     {
@@ -90,10 +99,19 @@ export async function createTestParties(options: TestPartiesOptions) {
   const encryptionKey = await keyPair('encryption-key', 'ECDH-ES')
 
   const verifierKey = await keyPair('verifier-key')
-  const verifierCertificate = await selfSignedCertificate(verifierKey, 'CN=Test Verifier', [
-    dnsName(new URL(baseUrl).hostname),
+  const trust = await createTrustInfrastructure(baseUrl)
+  const { authorities } = trust
+  const host = dnsName(new URL(baseUrl).hostname)
+  const verifierCertificate = await authorities.access.issue(verifierKey.publicKey, organization('Test Verifier'), [
+    host,
   ])
-  const mdocIssuer = await createMdocIssuer()
+  // An issuer has two: one to identify itself as a relying party of the wallet, and one to sign credentials with
+  const metadataKey = await keyPair('metadata-key')
+  const metadataCertificate = await authorities.access.issue(metadataKey.publicKey, organization('Test PID Issuer'), [
+    host,
+  ])
+  const issuerCertificate = await authorities.pid.issue(issuerKey.publicKey, organization('Test PID Issuer'), [host])
+  const mdocIssuer = await createMdocIssuer(authorities.pid)
   const requestObjects = new Map<string, Record<string, unknown>>()
 
   const codes = new Map<string, { txCode?: string; configurationId: ConfigurationId }>()
@@ -106,13 +124,19 @@ export async function createTestParties(options: TestPartiesOptions) {
   >()
 
   /** What a test can change to see how the wallet handles a wrong issuer. */
-  const faults = { bindToWrongKey: false, invalidSignature: false, invalidRequestSignature: false }
+  const faults = Object.assign(trust.faults, {
+    bindToWrongKey: false,
+    invalidSignature: false,
+    invalidRequestSignature: false,
+  })
 
   /** How the authorization server authenticates the wallet. It always accepts a wallet attestation. */
   const settings = {
     requireWalletAttestation: false,
     /** Announce the endpoint for challenges. Otherwise the wallet only learns the challenge from an error. */
     challengeEndpoint: true,
+    /** Sign the metadata and SD-JWT VCs with a certificate. Otherwise the wallet only knows the URL of the issuer. */
+    identifyIssuer: true,
   }
   /** The payloads of the attestations that were accepted. */
   const attestations: { wallet: JWTPayload[]; key: JWTPayload[] } = { wallet: [], key: [] }
@@ -161,7 +185,11 @@ export async function createTestParties(options: TestPartiesOptions) {
       _sd: await Promise.all(disclosures.map(sha256)),
       _sd_alg: 'sha-256',
     })
-      .setProtectedHeader({ alg: 'ES256', typ: 'dc+sd-jwt', kid: 'issuer-key' })
+      .setProtectedHeader({
+        alg: 'ES256',
+        typ: 'dc+sd-jwt',
+        ...(settings.identifyIssuer ? { x5c: [issuerCertificate] } : { kid: 'issuer-key' }),
+      })
       .setIssuedAt()
       .setExpirationTime('30d')
       .sign(faults.invalidSignature ? wrongKey : issuerKey.privateKey)
@@ -197,8 +225,8 @@ export async function createTestParties(options: TestPartiesOptions) {
 
   const app = new Hono()
     // The well-known path goes between the host and the path of the issuer
-    .get('/.well-known/openid-credential-issuer/issuer', (c) =>
-      c.json({
+    .get('/.well-known/openid-credential-issuer/issuer', async (c) => {
+      const metadata = {
         credential_issuer: issuerUrl,
         credential_endpoint: `${issuerUrl}/credential`,
         nonce_endpoint: `${issuerUrl}/nonce`,
@@ -248,7 +276,24 @@ export async function createTestParties(options: TestPartiesOptions) {
             credential_metadata: { display: [{ name: 'Test PID (mdoc)', locale: 'en' }] },
           },
         },
+        issuer_info: [await trust.registrationCertificate('Test PID Issuer', 'issuer')],
+      }
+      if (!settings.identifyIssuer || !c.req.header('Accept')?.includes('application/jwt')) return c.json(metadata)
+
+      const jwt = await new SignJWT(metadata)
+        .setProtectedHeader({ alg: 'ES256', typ: 'openidvci-issuer-metadata+jwt', x5c: [metadataCertificate] })
+        .setSubject(issuerUrl)
+        .setIssuedAt()
+        .sign(metadataKey.privateKey)
+      return c.body(jwt, 200, { 'Content-Type': 'application/jwt' })
+    })
+    .get('/trust/:file{(pid|access|registration)\\.jwt}', async (c) =>
+      c.body(await trust.trustList(c.req.param('file').replace('.jwt', '') as TrustListId), 200, {
+        'Content-Type': 'application/jwt',
       })
+    )
+    .get('/registrar/status-list', async (c) =>
+      c.body(await trust.statusList(), 200, { 'Content-Type': 'application/statuslist+jwt' })
     )
     .get('/.well-known/oauth-authorization-server/issuer', (c) =>
       c.json({
@@ -356,7 +401,11 @@ export async function createTestParties(options: TestPartiesOptions) {
       const params = requestObjects.get(c.req.param('id'))
       if (!params) return c.notFound()
       requestObjects.delete(c.req.param('id'))
-      const jwt = await new SignJWT({ ...params, aud: 'https://self-issued.me/v2' })
+      const jwt = await new SignJWT({
+        ...params,
+        verifier_info: [await trust.registrationCertificate('Test Verifier', 'verifier')],
+        aud: 'https://self-issued.me/v2',
+      })
         .setProtectedHeader({ alg: 'ES256', typ: 'oauth-authz-req+jwt', x5c: [verifierCertificate] })
         .setIssuedAt()
         .setExpirationTime('5m')
@@ -469,7 +518,16 @@ export async function createTestParties(options: TestPartiesOptions) {
     return { id, url: `openid4vp://?${query}` }
   }
 
-  return { app, createOffer, createPresentationRequest, outcome, faults, settings, attestations }
+  return {
+    app,
+    createOffer,
+    createPresentationRequest,
+    outcome,
+    faults,
+    settings,
+    attestations,
+    trustListUrls: trust.trustListUrls,
+  }
 }
 
 async function keyPair(kid: string, alg = 'ES256') {

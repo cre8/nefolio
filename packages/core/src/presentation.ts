@@ -5,11 +5,14 @@ import {
   type Openid4vpClient,
   type ResolvedOpenid4vpAuthorizationRequest,
 } from '@openid4vc/openid4vp'
+import { checkOverAsking } from '@owf/eudi-registration-certificate'
 import { base64url } from '@owf/identity-common'
 import { DcqlQuery } from 'dcql'
+import type { WalletFetch } from './callbacks.ts'
 import type { ClaimQuery } from './disclosure.ts'
 import { WalletError, withErrorCode } from './error.ts'
 import type { CredentialFormats } from './format.ts'
+import { checkRegistration } from './registration.ts'
 import type {
   PendingRequest,
   PresentationOption,
@@ -87,6 +90,7 @@ export class PresentationFlow {
     storage: WalletStorage
     trust: TrustPolicy
     crypto: WalletCrypto
+    fetch: WalletFetch
   }
 
   constructor(options: PresentationFlow['options']) {
@@ -125,6 +129,9 @@ export class PresentationFlow {
     const matches = await withErrorCode('invalid_request', 'The DCQL query is not valid', async () =>
       matchCredentials(dcql?.query, await this.options.storage.listCredentials())
     )
+    const { trust, crypto, fetch } = this.options
+    const x5c = 'x5c' in client ? client.x5c : undefined
+    const trustResult = await trust.evaluate({ role: 'access', x5c })
     const name = client.clientMetadata?.client_name
 
     return {
@@ -132,12 +139,16 @@ export class PresentationFlow {
       id,
       verifier: {
         identifier: client.effective,
-        name: typeof name === 'string' ? name : undefined,
+        name: trustResult.name ?? (typeof name === 'string' ? name : undefined),
         signed: jar?.signer !== undefined,
-        trust: await this.options.trust.evaluate({
-          role: 'verifier',
-          identifier: client.effective,
-          x5c: 'x5c' in client ? client.x5c : undefined,
+        trust: trustResult,
+        registration: await checkRegistration({
+          info: resolved.authorizationRequestPayload.verifier_info,
+          x5c,
+          findUnregistered: ({ credentials }) => checkOverAsking(dcql?.query, credentials).issues,
+          trust,
+          crypto,
+          fetch,
         }),
       },
       satisfiable: matches !== undefined,

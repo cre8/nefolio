@@ -1,5 +1,5 @@
 import { serve } from '@hono/node-server'
-import { type ConfigurationId, createTestParties, MDOC_DCQL_QUERY } from './index.ts'
+import { type ConfigurationId, createTestParties, MDOC_DCQL_QUERY, OVERASKING_DCQL_QUERY } from './index.ts'
 
 const port = Number(process.env.TEST_PARTIES_PORT ?? 3100)
 // The wallet that runs next to it, as set up by `pnpm dev`
@@ -31,7 +31,11 @@ parties.app
     c.text(
       parties.createPresentationRequest({
         signed: c.req.query('signed') !== undefined,
-        dcqlQuery: isMdoc(c.req.query('format')) ? MDOC_DCQL_QUERY : undefined,
+        dcqlQuery: isMdoc(c.req.query('format'))
+          ? MDOC_DCQL_QUERY
+          : c.req.query('overask') !== undefined
+            ? OVERASKING_DCQL_QUERY
+            : undefined,
       }).url
     )
   )
@@ -40,6 +44,8 @@ serve({ fetch: parties.app.fetch, port }, () => {
   console.log(
     `Credential offer:      curl http://localhost:${port}/offer   (?tx_code=1234 for a code, ?attested to require a key attestation)`
   )
-  console.log(`Presentation request:  curl http://localhost:${port}/request   (?signed for a signed request)`)
+  console.log(
+    `Presentation request:  curl http://localhost:${port}/request   (?signed for a signed request, ?signed&overask to ask for more than registered)`
+  )
   console.log('Add format=mdoc to either for an mdoc instead of an SD-JWT VC')
 })
