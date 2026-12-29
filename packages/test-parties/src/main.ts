@@ -23,6 +23,7 @@ parties.app
     c.text(
       parties.createOffer({
         txCode: c.req.query('tx_code'),
+        grant: c.req.query('signin') === undefined ? undefined : 'authorization_code',
         configurationId: configurationId(isMdoc(c.req.query('format')), c.req.query('attested') !== undefined),
       })
     )
@@ -42,7 +43,7 @@ parties.app
 
 serve({ fetch: parties.app.fetch, port }, () => {
   console.log(
-    `Credential offer:      curl http://localhost:${port}/offer   (?tx_code=1234 for a code, ?attested to require a key attestation)`
+    `Credential offer:      curl http://localhost:${port}/offer   (?tx_code=1234 for a code, ?signin to sign in at the issuer, ?attested to require a key attestation)`
   )
   console.log(
     `Presentation request:  curl http://localhost:${port}/request   (?signed for a signed request, ?signed&overask to ask for more than registered)`

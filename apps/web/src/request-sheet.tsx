@@ -1,7 +1,7 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import type { ApproveResult, OfferView, PresentationView, RequestView } from '@wallet/core'
-import { BadgeCheck, Check, KeyRound } from 'lucide-react'
-import { type FormEvent, useId, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ApproveResult, OfferResult, OfferView, PresentationView, RequestView } from '@wallet/core'
+import { BadgeCheck, Check, ExternalLink, KeyRound } from 'lucide-react'
+import { type FormEvent, useEffect, useId, useState } from 'react'
 import { api, unwrap } from './api.ts'
 import { CredentialCard } from './credential-card.tsx'
 import { Button, Claims, ErrorMessage, Field, INPUT, LinkButton, Panel, Party, Sheet } from './ui.tsx'
@@ -18,16 +18,24 @@ export function RequestSheet({ request, onClose }: { request: RequestView; onClo
       unwrap(
         api.requests[':id'].approve.$post({ param, json: { txCode: txCode || undefined, selection } })
       ) as Promise<ApproveResult>,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['credentials'] }),
+    onSuccess: (result) => {
+      // The issuer returns the user to `/callback`, see `AuthorizationResponse`
+      if (result.type === 'authorization') window.location.assign(result.url)
+      else queryClient.invalidateQueries({ queryKey: ['credentials'] })
+    },
   })
   const decline = useMutation({
     mutationFn: () => unwrap(api.requests[':id'].decline.$post({ param })),
     onSuccess: onClose,
   })
-  const pending = approve.isPending || decline.isPending
+  const leaving = approve.data?.type === 'authorization'
+  const pending = approve.isPending || decline.isPending || leaving
   const isOffer = request.type === 'offer'
 
-  if (approve.data) return <Result request={request} result={approve.data} onClose={onClose} />
+  if (approve.data && approve.data.type !== 'authorization') {
+    const verifier = request.type === 'presentation' ? request.verifier.name : undefined
+    return <Result verifier={verifier} result={approve.data} onClose={onClose} />
+  }
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -48,7 +56,13 @@ export function RequestSheet({ request, onClose }: { request: RequestView; onClo
             </Button>
             {(isOffer || request.satisfiable) && (
               <Button type="submit" form={formId} disabled={pending}>
-                {approve.isPending ? 'One moment…' : isOffer ? 'Add' : 'Share'}
+                {approve.isPending || leaving
+                  ? 'One moment…'
+                  : isOffer
+                    ? request.signIn
+                      ? 'Continue'
+                      : 'Add'
+                    : 'Share'}
               </Button>
             )}
           </div>
@@ -91,6 +105,17 @@ function Offer(props: { request: OfferView; txCode: string; onTxCode: (code: str
         </Panel>
       )}
       <Party label="Offered by" party={request.issuer} />
+      {request.signIn && (
+        <Panel>
+          <h3 className="font-semibold">You will sign in at the issuer</h3>
+          <p className="mt-2 flex gap-3 text-sm">
+            <ExternalLink size={20} className="shrink-0" />
+            <span className="min-w-0 break-words">
+              Continue opens {request.signIn.host}. After you sign in there, you come back to your wallet.
+            </span>
+          </p>
+        </Panel>
+      )}
       {(wallet || keys) && (
         <Panel>
           <h3 className="font-semibold">The issuer will also receive</h3>
@@ -161,9 +186,46 @@ function Presentation(props: {
   )
 }
 
-function Result(props: { request: RequestView; result: ApproveResult; onClose: () => void }) {
-  const { request, result, onClose } = props
-  const party = request.type === 'offer' ? request.issuer : request.verifier
+/** Finishes an issuance when the user is back from the issuer. `url` is where the issuer redirected them to. */
+export function AuthorizationResponse({ url, onClose }: { url: string; onClose: () => void }) {
+  const queryClient = useQueryClient()
+  // A query, as it has to run once by itself. It can't be repeated: the code of the issuer can only be used once
+  const { data, error } = useQuery({
+    queryKey: ['authorization-response', url],
+    queryFn: () => unwrap(api['authorization-responses'].$post({ json: { url } })) as Promise<OfferResult>,
+    staleTime: Number.POSITIVE_INFINITY,
+    retryOnMount: false,
+    refetchOnReconnect: false,
+    refetchOnWindowFocus: false,
+  })
+  useEffect(() => {
+    if (data) queryClient.invalidateQueries({ queryKey: ['credentials'] })
+  }, [data, queryClient])
+
+  if (data) return <Result result={data} onClose={onClose} />
+  return (
+    <Sheet title={error ? 'Not added' : 'Adding to your wallet'} onClose={onClose} busy={!error}>
+      {error ? (
+        <>
+          <ErrorMessage error={error} />
+          <p className="text-muted">To try again, open the offer of the issuer once more.</p>
+        </>
+      ) : (
+        <p className="py-6 text-center text-lg" role="status">
+          Receiving your credential…
+        </p>
+      )}
+    </Sheet>
+  )
+}
+
+function Result(props: {
+  /** The name of the verifier, for a presentation. */
+  verifier?: string
+  result: Exclude<ApproveResult, { type: 'authorization' }>
+  onClose: () => void
+}) {
+  const { verifier, result, onClose } = props
   const redirectUri = result.type === 'presentation' ? result.redirectUri : undefined
 
   return (
@@ -192,7 +254,7 @@ function Result(props: { request: RequestView; result: ApproveResult; onClose: (
         <p className="text-balance text-lg">
           {result.type === 'offer'
             ? `${result.credentials.map(({ name }) => name).join(', ')} is now in your wallet.`
-            : `${party.name ?? 'The verifier'} received your data.`}
+            : `${verifier ?? 'The verifier'} received your data.`}
         </p>
       </div>
     </Sheet>

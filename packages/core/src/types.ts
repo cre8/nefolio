@@ -101,6 +101,16 @@ export type PendingRequest = { id: string; createdAt: number } & (
       view: OfferView
     }
   | {
+      /** An approved offer, while the user signs in at the issuer. Its id is the `state` of the authorization request. */
+      type: 'authorization'
+      offer: CredentialOfferObject
+      issuerMetadata: IssuerMetadataResult
+      /** The key of the DPoP proofs and the wallet attestation, which the authorization is bound to. */
+      key: KeyRef
+      pkceCodeVerifier?: string
+      redirectUri: string
+    }
+  | {
       type: 'presentation'
       /** The verified request. A request object is one-time, so it is not fetched again on approval. */
       request: Openid4vpAuthorizationRequest
@@ -137,6 +147,8 @@ export interface OfferView {
   credentials: { configurationId: string; name: string; format: CredentialFormatId }[]
   /** What the wallet provider will confirm to the issuer: that this is a wallet of it, and how it stores its keys. */
   attestations: { wallet: boolean; keys: boolean }
+  /** Set when the user has to sign in on the website of the issuer, after approving the offer. */
+  signIn?: { host: string }
   /** Set when the user has to enter a transaction code. */
   txCode?: { inputMode: 'numeric' | 'text'; length?: number; description?: string }
 }
@@ -174,4 +186,12 @@ export interface CredentialView {
 }
 
 export type ApproveResult =
-  { type: 'offer'; credentials: CredentialView[] } | { type: 'presentation'; redirectUri?: string }
+  | OfferResult
+  /** The user has to sign in at this URL. The issuer then redirects to the wallet, see `Wallet.completeAuthorization`. */
+  | { type: 'authorization'; url: string }
+  | { type: 'presentation'; redirectUri?: string }
+
+export interface OfferResult {
+  type: 'offer'
+  credentials: CredentialView[]
+}

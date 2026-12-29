@@ -20,6 +20,8 @@ const ERROR_STATUS: Record<WalletErrorCode, 400 | 404 | 409 | 422 | 502> = {
 }
 
 const zReceive = z.object({ input: z.string().trim().min(1).max(100_000) })
+/** The whole URL that an issuer redirected the user to. */
+const zAuthorizationResponse = z.object({ url: z.string().max(10_000) })
 const zApprove = z.object({
   txCode: z.string().max(100).optional(),
   selection: z.record(z.string(), z.string()).optional(),
@@ -41,17 +43,30 @@ export interface AppOptions {
   /** The URLs of the trust lists. Without any, nobody is trusted. */
   trustLists: string[]
   fetch: WalletOptions['fetch']
+  /** The `client_id` at issuers where the user signs in, for those that only accept registered clients. */
+  clientId?: string
 }
 
 export function createApp(options: AppOptions) {
-  const { db, auth, fetch, webUrl } = options
+  const { db, auth, fetch, webUrl, clientId } = options
   const provider = createProvider(db, webUrl)
   const trust = createTrust({ db, urls: options.trustLists, fetch })
 
   const withWallet = createMiddleware<{ Variables: { wallet: Wallet } }>(async (c, next) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers })
     if (!session) return c.json({ error: 'unauthorized', message: 'Sign in first' }, 401)
-    c.set('wallet', new Wallet({ ...createStores(db, session.user.id), crypto: webCrypto, fetch, provider, trust }))
+    c.set(
+      'wallet',
+      new Wallet({
+        ...createStores(db, session.user.id),
+        crypto: webCrypto,
+        fetch,
+        provider,
+        trust,
+        clientId: clientId || undefined,
+        redirectUri: `${webUrl}/callback`,
+      })
+    )
     await next()
   })
 
@@ -90,6 +105,10 @@ export function createApp(options: AppOptions) {
       await c.var.wallet.decline(c.req.param('id'))
       return c.body(null, 204)
     })
+    // The user is back from the issuer
+    .post('/authorization-responses', json(zAuthorizationResponse), async (c) =>
+      c.json(await c.var.wallet.completeAuthorization(c.req.valid('json').url))
+    )
 
   return (
     new Hono()

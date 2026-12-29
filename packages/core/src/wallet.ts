@@ -11,6 +11,7 @@ import type {
   ApproveResult,
   CredentialView,
   KeyStore,
+  OfferResult,
   PendingRequest,
   RequestView,
   StoredCredential,
@@ -20,7 +21,9 @@ import type {
   WalletStorage,
 } from './types.ts'
 
-const REQUEST_LIFETIME_MS = 10 * 60 * 1000
+const MINUTE_MS = 60 * 1000
+/** Signing in at an issuer can take a while, for example with an eID card. */
+const REQUEST_LIFETIME_MS = { offer: 10 * MINUTE_MS, presentation: 10 * MINUTE_MS, authorization: 60 * MINUTE_MS }
 
 export interface WalletOptions {
   storage: WalletStorage
@@ -33,6 +36,11 @@ export interface WalletOptions {
   provider?: WalletProvider
   /** The `client_id` of the wallet at authorization servers. */
   clientId?: string
+  /**
+   * Where issuers return the user to after they signed in. The client passes the whole URL to `completeAuthorization`.
+   * Without it the wallet only supports offers with a pre-authorized code.
+   */
+  redirectUri?: string
 }
 
 /** The wallet of one user: receive a request, show it, then approve or decline it. */
@@ -44,7 +52,8 @@ export class Wallet {
   private readonly presentation: PresentationFlow
 
   constructor(options: WalletOptions) {
-    const { storage, keys, crypto, fetch, provider, trust = noTrustAnchors, clientId = 'eudi-test-wallet' } = options
+    const { storage, keys, crypto, fetch, provider, redirectUri } = options
+    const { trust = noTrustAnchors, clientId = 'eudi-test-wallet' } = options
     const callbacks = createCallbacks({ keys, crypto, fetch, clientId })
     const formats = {
       'dc+sd-jwt': new SdJwtVcFormat({ keys, crypto, fetch }),
@@ -62,6 +71,7 @@ export class Wallet {
       formats,
       keys,
       provider,
+      redirectUri,
       storage,
       trust,
     })
@@ -81,7 +91,7 @@ export class Wallet {
     const params = new URL(input).searchParams
     const base = { id: await randomId(this.crypto), createdAt: Date.now() }
 
-    let request: PendingRequest
+    let request: Exclude<PendingRequest, { type: 'authorization' }>
     if (params.has('credential_offer') || params.has('credential_offer_uri')) {
       request = await this.issuance.receive(input, base)
     } else if (params.has('client_id')) {
@@ -101,6 +111,14 @@ export class Wallet {
   ): Promise<ApproveResult> {
     const request = await this.takeRequest(id)
     try {
+      if (request.type === 'authorization') {
+        throw new WalletError('request_not_found', 'The request waits for the user to sign in at the issuer')
+      }
+      if (request.type === 'offer' && request.view.signIn) {
+        const authorization = await this.issuance.authorize(request)
+        await this.storage.saveRequest(authorization.request)
+        return { type: 'authorization', url: authorization.url }
+      }
       if (request.type === 'offer') {
         const credentials = await this.issuance.approve(request, options.txCode)
         return { type: 'offer', credentials: credentials.map(toView) }
@@ -112,10 +130,24 @@ export class Wallet {
     }
   }
 
+  /** Receives the credentials of an approved offer, with the URL that the issuer redirected the user to. */
+  async completeAuthorization(url: string): Promise<OfferResult> {
+    const state = URL.canParse(url) ? new URL(url).searchParams.get('state') : null
+    if (!state) throw new WalletError('invalid_request', 'The link is not a response of an issuer')
+    // Only the wallet that started the issuance has it, so a response can't be slipped to someone else
+    const request = await this.takeRequest(state)
+    if (request.type !== 'authorization') {
+      await this.storage.saveRequest(request)
+      throw new WalletError('invalid_request', 'The link is not a response of an issuer')
+    }
+    return { type: 'offer', credentials: (await this.issuance.complete(request, url)).map(toView) }
+  }
+
   /** Tells a verifier that the user declined. An issuer is not told. */
   async decline(id: string): Promise<void> {
     const request = await this.takeRequest(id)
     if (request.type === 'presentation') await this.presentation.decline(request)
+    if (request.type === 'authorization') await this.keys.delete(request.key.keyId)
   }
 
   async listCredentials(): Promise<CredentialView[]> {
@@ -131,7 +163,8 @@ export class Wallet {
 
   private async takeRequest(id: string): Promise<PendingRequest> {
     const request = await this.storage.takeRequest(id)
-    if (!request || request.createdAt + REQUEST_LIFETIME_MS < Date.now()) {
+    if (!request || request.createdAt + REQUEST_LIFETIME_MS[request.type] < Date.now()) {
+      if (request?.type === 'authorization') await this.keys.delete(request.key.keyId)
       throw new WalletError('request_not_found', 'The request expired or was already handled')
     }
     return request

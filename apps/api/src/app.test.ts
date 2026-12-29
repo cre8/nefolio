@@ -116,6 +116,22 @@ test('reads the setting for the trust lists', () => {
   expect(() => parseTrustLists('https://a.example, b')).toThrow('not a URL')
 })
 
+test('receives a credential after the user signed in at the issuer', async () => {
+  const offer = await call('alice', 'POST', '/api/requests', {
+    input: parties.createOffer({ grant: 'authorization_code' }),
+  })
+  const { body } = await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})
+  const url = await parties.signIn(body.url)
+  expect(url).toContain('https://wallet.example/callback?')
+
+  // Someone who gets the link of another user can't use it, and doesn't use it up
+  expect(await call('bob', 'POST', '/api/authorization-responses', { url })).toMatchObject({ status: 404 })
+  expect(await call('alice', 'POST', '/api/authorization-responses', { url })).toMatchObject({
+    status: 200,
+    body: { type: 'offer', credentials: [{ name: 'Test PID' }] },
+  })
+})
+
 test('keeps users apart', async () => {
   const offer = await call('alice', 'POST', '/api/requests', { input: parties.createOffer() })
   expect(await call('bob', 'POST', `/api/requests/${offer.body.id}/approve`, {})).toMatchObject({ status: 404 })

@@ -1,5 +1,6 @@
 import {
   type AuthorizationServerMetadata,
+  authorizationCodeGrantIdentifier,
   type CallbackContext,
   clientAuthenticationClientAttestationJwt,
   Oauth2Client,
@@ -30,6 +31,9 @@ import type {
 } from './types.ts'
 
 type OfferRequest = Extract<PendingRequest, { type: 'offer' }>
+type AuthorizationRequest = Extract<PendingRequest, { type: 'authorization' }>
+type AccessToken = Awaited<ReturnType<Openid4vciClient['retrievePreAuthorizedCodeAccessTokenFromOffer']>>
+type Offer = Pick<OfferRequest, 'offer' | 'issuerMetadata'>
 
 /** How many copies of a credential are requested when the issuer supports batches. */
 const BATCH_SIZE = 5
@@ -58,6 +62,7 @@ export class IssuanceFlow {
     formats: CredentialFormats
     keys: KeyStore
     provider?: WalletProvider
+    redirectUri?: string
     storage: WalletStorage
     trust: TrustPolicy
   }
@@ -73,12 +78,16 @@ export class IssuanceFlow {
       'The credential offer is not valid',
       async () => {
         const offer = await client.resolveCredentialOffer(input)
+        // Without grants the wallet can use any that the issuer supports, which `Openid4vciClient` doesn't know
+        if (Object.keys(offer.grants ?? {}).length === 0) offer.grants = { [authorizationCodeGrantIdentifier]: {} }
         return { offer, issuerMetadata: await client.resolveIssuerMetadata(offer.credential_issuer) }
       }
     )
 
     const grant = offer.grants?.[preAuthorizedCodeGrantIdentifier]
-    if (!grant) throw new WalletError('unsupported', 'Only offers with a pre-authorized code are supported')
+    const authorizationServer = authorizationServerFor({ offer, issuerMetadata })
+    // The pre-authorized code is preferred, as the user already signed in for it
+    const signIn = grant ? undefined : { host: this.authorizationHost(offer, authorizationServer) }
 
     const configurations = offer.credential_configuration_ids.map((configurationId) => ({
       configurationId,
@@ -131,10 +140,11 @@ export class IssuanceFlow {
           format: FORMATS[String(configuration.format)] as CredentialFormatId,
         })),
         attestations: {
-          wallet: this.usesWalletAttestation(authorizationServerFor(offer, issuerMetadata)),
+          wallet: this.usesWalletAttestation(authorizationServer),
           keys: configurations.some(({ configuration }) => keyProof(configuration).attestation !== undefined),
         },
-        txCode: grant.tx_code && {
+        signIn,
+        txCode: grant?.tx_code && {
           inputMode: grant.tx_code.input_mode ?? 'numeric',
           length: grant.tx_code.length,
           description: grant.tx_code.description,
@@ -143,9 +153,92 @@ export class IssuanceFlow {
     }
   }
 
-  async approve({ offer, issuerMetadata }: OfferRequest, txCode?: string): Promise<StoredCredential[]> {
-    const { callbacks, keys, storage } = this.options
-    const createdKeys: KeyRef[] = []
+  /** Receives the credentials of an offer with a pre-authorized code. */
+  async approve(request: OfferRequest, txCode?: string): Promise<StoredCredential[]> {
+    return this.receiveCredentials(request, await this.options.keys.create(), (client, dpop) =>
+      client.retrievePreAuthorizedCodeAccessTokenFromOffer({
+        credentialOffer: request.offer,
+        issuerMetadata: request.issuerMetadata,
+        txCode,
+        dpop,
+      })
+    )
+  }
+
+  /** Requests authorization for any other offer. The user then has to sign in at `url`. */
+  async authorize({ offer, issuerMetadata }: OfferRequest): Promise<{ request: AuthorizationRequest; url: string }> {
+    const { clientId, crypto, keys, redirectUri } = this.options
+    if (!redirectUri) throw new WalletError('unsupported', 'This wallet has no redirect URI')
+
+    const id = await randomId(crypto)
+    const key = await keys.create()
+    try {
+      return await withErrorCode('issuer_error', 'The issuer did not accept the request', async () => {
+        const authorizationServer = authorizationServerFor({ offer, issuerMetadata })
+        const client = await this.authenticatedClient(authorizationServer, key)
+        const { authorizationRequestUrl: url, pkce } = await client.createAuthorizationRequestUrlFromOffer({
+          credentialOffer: offer,
+          issuerMetadata,
+          clientId,
+          redirectUri,
+          state: id,
+          dpop: this.dpopFor(authorizationServer, key),
+          ...requestedCredentials(offer, issuerMetadata),
+        })
+        return {
+          url,
+          request: {
+            type: 'authorization',
+            id,
+            createdAt: Date.now(),
+            offer,
+            issuerMetadata,
+            key,
+            pkceCodeVerifier: pkce?.codeVerifier,
+            redirectUri,
+          },
+        }
+      })
+    } catch (error) {
+      await keys.delete(key.keyId)
+      throw error
+    }
+  }
+
+  /** Receives the credentials after the user signed in. `responseUrl` is where the issuer redirected the user to. */
+  async complete(request: AuthorizationRequest, responseUrl: string): Promise<StoredCredential[]> {
+    const { offer, issuerMetadata, key, pkceCodeVerifier, redirectUri } = request
+    return this.receiveCredentials(request, key, (client, dpop) => {
+      const response = client.parseAndVerifyAuthorizationResponseRedirectUrl({
+        url: responseUrl,
+        authorizationServerMetadata: authorizationServerFor(request) as AuthorizationServerMetadata,
+      })
+      if ('error' in response && response.error) {
+        const reason = response.error_description ?? response.error
+        throw new WalletError('issuer_error', `The issuer did not give access to the credential: ${reason}`)
+      }
+      return client.retrieveAuthorizationCodeAccessTokenFromOffer({
+        credentialOffer: offer,
+        issuerMetadata,
+        authorizationCode: response.code as string,
+        pkceCodeVerifier,
+        redirectUri,
+        dpop,
+      })
+    })
+  }
+
+  /** `instanceKey` and the keys that no credential is bound to are deleted, also when it fails. */
+  private async receiveCredentials(
+    { offer, issuerMetadata }: Offer,
+    instanceKey: KeyRef,
+    retrieveToken: (
+      client: Openid4vciClient,
+      dpop: ReturnType<IssuanceFlow['dpopFor']>
+    ) => Promise<AccessToken> | AccessToken
+  ): Promise<StoredCredential[]> {
+    const { keys, storage } = this.options
+    const createdKeys = [instanceKey]
     const createKey = async () => {
       const key = await keys.create()
       createdKeys.push(key)
@@ -155,25 +248,12 @@ export class IssuanceFlow {
     const credentials: StoredCredential[] = []
     try {
       await withErrorCode('issuer_error', 'The credential could not be received', async () => {
-        const authorizationServer = authorizationServerFor(offer, issuerMetadata)
-        const dpopSupported =
-          authorizationServer !== undefined &&
-          new Oauth2Client({ callbacks }).isDpopSupported({ authorizationServerMetadata: authorizationServer })
-            .supported
-
-        // TS3 requires that the key of the wallet attestation is also the DPoP key. Its keys are never used again, so that
-        // issuers can't recognize the wallet by them
-        const instanceKey = await createKey()
+        const authorizationServer = authorizationServerFor({ offer, issuerMetadata })
         const client = await this.authenticatedClient(authorizationServer, instanceKey)
-        const token = await client.retrievePreAuthorizedCodeAccessTokenFromOffer({
-          credentialOffer: offer,
-          issuerMetadata,
-          txCode,
-          dpop: dpopSupported ? { signer: signerFor(instanceKey) } : undefined,
-        })
+        const token = await retrieveToken(client, this.dpopFor(authorizationServer, instanceKey))
 
-        for (const configurationId of offer.credential_configuration_ids) {
-          credentials.push(await this.retrieve({ issuerMetadata, configurationId, token, createKey }))
+        for (const granted of grantedCredentials(offer, token)) {
+          credentials.push(await this.retrieve({ issuerMetadata, ...granted, token, createKey }))
         }
       })
     } finally {
@@ -183,6 +263,29 @@ export class IssuanceFlow {
 
     for (const credential of credentials) await storage.saveCredential(credential)
     return credentials
+  }
+
+  /** The host of the page where the user signs in. */
+  private authorizationHost(offer: CredentialOfferObject, server: AuthorizationServerMetadata | undefined): string {
+    if (!offer.grants?.[authorizationCodeGrantIdentifier]) {
+      throw new WalletError('unsupported', 'The offer has no pre-authorized code or authorization code grant')
+    }
+    if (!server?.authorization_endpoint) {
+      throw new WalletError('unsupported', 'The issuer has no page to sign in at')
+    }
+    if (!this.options.redirectUri) throw new WalletError('unsupported', 'This wallet has no redirect URI')
+    return new URL(server.authorization_endpoint).host
+  }
+
+  /**
+   * TS3 requires that the key of the wallet attestation is also the DPoP key. It is only used for one issuance, so that
+   * issuers can't recognize the wallet by it.
+   */
+  private dpopFor(authorizationServer: AuthorizationServerMetadata | undefined, instanceKey: KeyRef) {
+    const supported =
+      authorizationServer !== undefined &&
+      new Oauth2Client(this.options).isDpopSupported({ authorizationServerMetadata: authorizationServer }).supported
+    return supported ? { signer: signerFor(instanceKey) } : undefined
   }
 
   private usesWalletAttestation(authorizationServer: AuthorizationServerMetadata | undefined): boolean {
@@ -259,11 +362,12 @@ export class IssuanceFlow {
   private async retrieve(options: {
     issuerMetadata: IssuerMetadataResult
     configurationId: string
-    token: Awaited<ReturnType<Openid4vciClient['retrievePreAuthorizedCodeAccessTokenFromOffer']>>
+    credentialIdentifier?: string
+    token: AccessToken
     createKey: () => Promise<KeyRef>
   }): Promise<StoredCredential> {
-    const { issuerMetadata, configurationId, token, createKey } = options
-    const { client, formats, trust } = this.options
+    const { issuerMetadata, configurationId, credentialIdentifier, token, createKey } = options
+    const { callbacks, client, formats, trust } = this.options
     const { credentialIssuer } = issuerMetadata
     const configuration = supportedConfiguration(issuerMetadata, configurationId)
     const format = FORMATS[String(configuration.format)] as CredentialFormatId
@@ -276,7 +380,10 @@ export class IssuanceFlow {
     const unusedKeys: KeyRef[] = []
     for (let index = 0; index < batchSize; index++) unusedKeys.push(await createKey())
 
-    const { credentialResponse } = await client.retrieveCredentials({
+    const credentialClient = credentialIdentifier
+      ? new Openid4vciClient({ callbacks: { ...callbacks, fetch: withIdentifier(callbacks, credentialIdentifier) } })
+      : client
+    const { credentialResponse } = await credentialClient.retrieveCredentials({
       issuerMetadata,
       credentialConfigurationId: configurationId,
       accessToken: token.accessTokenResponse.access_token,
@@ -325,9 +432,59 @@ export class IssuanceFlow {
   }
 }
 
-function authorizationServerFor(offer: CredentialOfferObject, { authorizationServers }: IssuerMetadataResult) {
-  const issuer = offer.grants?.[preAuthorizedCodeGrantIdentifier]?.authorization_server
+function authorizationServerFor({ offer, issuerMetadata: { authorizationServers } }: Offer) {
+  const grant = offer.grants?.[preAuthorizedCodeGrantIdentifier] ?? offer.grants?.[authorizationCodeGrantIdentifier]
+  const issuer = grant?.authorization_server
   return issuer ? authorizationServers.find((server) => server.issuer === issuer) : authorizationServers[0]
+}
+
+/** What to ask authorization for: by scope, or when a credential has none by its configuration. */
+function requestedCredentials(offer: CredentialOfferObject, issuerMetadata: IssuerMetadataResult) {
+  const ids = offer.credential_configuration_ids
+  const scopes = ids.map((id) => supportedConfiguration(issuerMetadata, id).scope)
+  if (scopes.every((scope) => typeof scope === 'string')) return { scope: [...new Set(scopes)].join(' ') }
+
+  const { credential_issuer, authorization_servers } = issuerMetadata.credentialIssuer
+  return {
+    additionalRequestPayload: {
+      authorization_details: ids.map((id) => ({
+        type: 'openid_credential',
+        credential_configuration_id: id,
+        // Tells an authorization server that is used by several issuers which one it is for
+        ...(authorization_servers ? { locations: [credential_issuer] } : {}),
+      })),
+    },
+  }
+}
+
+/** What the token gives access to. An issuer that returns identifiers only accepts requests with those. */
+function grantedCredentials(
+  offer: CredentialOfferObject,
+  { accessTokenResponse }: AccessToken
+): { configurationId: string; credentialIdentifier?: string }[] {
+  const details = (accessTokenResponse.authorization_details ?? []) as {
+    type?: unknown
+    credential_configuration_id?: string
+    credential_identifiers?: string[]
+  }[]
+  const granted = details.flatMap(({ type, credential_configuration_id: id, credential_identifiers }) =>
+    type === 'openid_credential' && id && offer.credential_configuration_ids.includes(id)
+      ? (credential_identifiers ?? []).map((credentialIdentifier) => ({ configurationId: id, credentialIdentifier }))
+      : []
+  )
+  return granted.length > 0
+    ? granted
+    : offer.credential_configuration_ids.map((configurationId) => ({ configurationId }))
+}
+
+/** Puts a `credential_identifier` in the credential request, as `Openid4vciClient` can't create a request with one. */
+function withIdentifier(callbacks: { fetch?: unknown }, credentialIdentifier: string): WalletFetch {
+  const fetch = callbacks.fetch as WalletFetch
+  return (url, init, ...rest) => {
+    const { credential_configuration_id: _, ...request } = JSON.parse(String(init?.body))
+    const body = JSON.stringify({ ...request, credential_identifier: credentialIdentifier })
+    return fetch(url, { ...init, body }, ...rest)
+  }
 }
 
 /** How the issuer wants the keys to be proven. `attestation` is set when it needs a key attestation for that. */

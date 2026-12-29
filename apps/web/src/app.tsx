@@ -1,14 +1,17 @@
 import { useMutation } from '@tanstack/react-query'
 import type { RequestView } from '@wallet/core'
 import { ScanLine, Settings as SettingsIcon } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, auth, unwrap } from './api.ts'
 import { Credentials } from './credentials.tsx'
 import { PasteLink, Scanner } from './receive-request.tsx'
-import { RequestSheet } from './request-sheet.tsx'
+import { AuthorizationResponse, RequestSheet } from './request-sheet.tsx'
 import { Settings } from './settings.tsx'
 import { SignIn } from './sign-in.tsx'
 import { Button, ErrorMessage, IconButton } from './ui.tsx'
+
+/** Set when an issuer returns the user after they signed in there. */
+let authorizationResponse = window.location.pathname === '/callback' ? window.location.href : undefined
 
 export function App() {
   const session = auth.useSession()
@@ -21,6 +24,12 @@ export function App() {
 function Home({ name }: { name: string }) {
   const [sheet, setSheet] = useState<'scan' | 'paste' | 'settings'>()
   const [request, setRequest] = useState<RequestView>()
+  const [response, setResponse] = useState(authorizationResponse)
+  // Only now, as the user may have to sign in first, and reload the page while they do. It is not kept in the history
+  useEffect(() => {
+    authorizationResponse = undefined
+    if (window.location.pathname === '/callback') window.history.replaceState(null, '', '/')
+  }, [])
   const receive = useMutation({
     mutationFn: (input: string) => unwrap(api.requests.$post({ json: { input } })),
     onSuccess: (view) => {
@@ -83,6 +92,7 @@ function Home({ name }: { name: string }) {
         />
       )}
       {sheet === 'settings' && <Settings onClose={close} />}
+      {response && <AuthorizationResponse url={response} onClose={() => setResponse(undefined)} />}
       {request && <RequestSheet request={request} onClose={() => setRequest(undefined)} />}
     </div>
   )

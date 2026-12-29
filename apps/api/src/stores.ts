@@ -1,6 +1,6 @@
 import type { KeyStore, WalletStorage } from '@wallet/core'
 import { generateEs256KeyPair, signEs256 } from '@wallet/core/webcrypto'
-import { and, asc, eq, lt } from 'drizzle-orm'
+import { and, asc, eq, inArray, lt } from 'drizzle-orm'
 import { credential, type Database, holderKey, pendingRequest } from './schema.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -47,8 +47,13 @@ export function createStores(db: Database, userId: string): { storage: WalletSto
         await db.delete(credential).where(ownCredential(id))
       },
       async saveRequest(data) {
-        // Requests that were never answered
-        await db.delete(pendingRequest).where(lt(pendingRequest.createdAt, Date.now() - DAY_MS))
+        // Requests that were never answered, of all users
+        const expired = await db
+          .delete(pendingRequest)
+          .where(lt(pendingRequest.createdAt, Date.now() - DAY_MS))
+          .returning()
+        const keyIds = expired.flatMap(({ data }) => (data.type === 'authorization' ? [data.key.keyId] : []))
+        if (keyIds.length > 0) await db.delete(holderKey).where(inArray(holderKey.id, keyIds))
         await db.insert(pendingRequest).values({ id: data.id, userId, data, createdAt: data.createdAt })
       },
       async takeRequest(id) {

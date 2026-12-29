@@ -8,15 +8,30 @@ A cloud wallet to test EUDI issuers and verifiers with. It is built on the packa
 
 ## What works
 
-- Receive SD-JWT VCs and ISO mdocs with OpenID4VCI 1.0: pre-authorized code, transaction code, DPoP, and batches of up to 5 copies
+- Receive SD-JWT VCs and ISO mdocs with OpenID4VCI 1.0: pre-authorized code with transaction code, or by signing in at
+  the issuer, see [Signing in at an issuer](#signing-in-at-an-issuer). With DPoP, and batches of up to 5 copies
 - Identify itself to issuers with a wallet attestation, and attest its keys, see [Attestations](#attestations)
 - Present them with OpenID4VP 1.0: DCQL, `direct_post` and `direct_post.jwt`, unsigned (`redirect_uri`) and signed
   (`x509_san_dns`, `x509_hash`) requests
 - Check issuers and verifiers against trust lists, and what they registered, see [Trust](#trust)
 - Sign in with a passkey, scan or paste a request, and see the exact claims before they are shared
 
-Not yet: the authorization code flow, deferred issuance, encrypted credential responses, transaction data, revocation checks,
-proximity and the Digital Credentials API. A request that needs one of the protocol features is rejected with a message.
+Not yet: a presentation during issuance, deferred issuance, encrypted credential responses, transaction data, revocation
+checks, proximity and the Digital Credentials API. A request that needs one of the protocol features is rejected with a message.
+
+## Signing in at an issuer
+
+For an offer with the authorization code grant, or without any grant, the wallet opens the page of the issuer after the
+user approves the offer. The issuer returns the user to `/callback`, and the wallet receives the credential. The user has
+an hour for it, and can sign in to the wallet again when the issuer returns them to another browser.
+
+It uses PKCE, pushed authorization requests, `dpop_jkt`, the wallet attestation and the `iss` check when the issuer
+supports them. It asks for credentials by `scope`, or with `authorization_details` when one has no scope.
+
+Many issuers only accept clients they know. Register these there:
+
+- **Client ID**: `eudi-test-wallet`, or what you set as `CLIENT_ID`
+- **Redirect URI**: the origin of the wallet with `/callback`, such as `https://wallet.example/callback`
 
 ## Trust
 
@@ -72,7 +87,7 @@ Open <http://localhost:5173> and create a wallet. `pnpm dev` also starts a test 
 into the wallet:
 
 ```bash
-curl "http://localhost:3100/offer"            # ?tx_code=1234 to require a code, ?attested for a key attestation
+curl "http://localhost:3100/offer"            # ?tx_code=1234 for a code, ?signin to sign in, ?attested for a key attestation
 curl "http://localhost:3100/request"          # ?signed for a signed request, ?signed&overask to ask for more than registered
 ```
 
@@ -119,7 +134,8 @@ that file: a new secret signs everyone out.
 - Passkeys are bound to the host name. Wallets made on `workers.dev` can't be opened after a move to your own domain.
 - The issuer and verifier must be reachable over public https. The ones in `packages/test-parties` keep their state in
   memory and only run locally.
-- To use other trust lists, set `TRUST_LISTS` in the environment when you run `pnpm cf:deploy`.
+- To use other trust lists or another client ID, set `TRUST_LISTS` or `CLIENT_ID` in the environment when you run
+  `pnpm cf:deploy`.
 - The free plan allows 10 ms of CPU time per request. If requests fail with error 1102, that is too little.
 
 To run the Worker locally, with the test issuer and verifier:

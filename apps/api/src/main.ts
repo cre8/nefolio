@@ -15,6 +15,7 @@ const env = z
     DATABASE_URL: z.string().default('file:wallet.db'),
     AUTH_SECRET: z.string().min(32, 'Set AUTH_SECRET to at least 32 random characters, see .env.example'),
     TRUST_LISTS: z.string().optional(),
+    CLIENT_ID: z.string().optional(),
     ALLOW_LOCAL_PARTIES: z.stringbool().default(false),
   })
   .parse(process.env)
@@ -30,6 +31,7 @@ const db = await openDatabase(env.DATABASE_URL)
 const app = createApp({
   db,
   webUrl: env.WEB_URL,
+  clientId: env.CLIENT_ID,
   trustLists: parseTrustLists(env.TRUST_LISTS),
   auth: createAuth({ db, secret: env.AUTH_SECRET, webUrl: env.WEB_URL }),
   fetch: env.ALLOW_LOCAL_PARTIES ? (url, init) => fetch(url, init as RequestInit) : createSafeFetch(),
@@ -38,5 +40,7 @@ const app = createApp({
 // The built web app, when there is one. In development Vite serves it
 const root = new URL('../../web/dist', import.meta.url).pathname
 app.use('*', serveStatic({ root }))
+// Where issuers return the user to
+app.get('/callback', serveStatic({ root, path: 'index.html' }))
 
 serve({ fetch: app.fetch, port: env.PORT }, () => console.log(`Wallet API on http://localhost:${env.PORT}`))

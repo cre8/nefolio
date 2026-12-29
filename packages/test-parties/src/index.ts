@@ -1,4 +1,5 @@
-import { Hono } from 'hono'
+import { type Context, Hono } from 'hono'
+import { html } from 'hono/html'
 import {
   base64url,
   type CryptoKey,
@@ -24,7 +25,8 @@ import { createTrustInfrastructure, organization, type TrustListId } from './tru
 
 const PRE_AUTHORIZED_CODE_GRANT = 'urn:ietf:params:oauth:grant-type:pre-authorized_code'
 /** The last two need a key attestation, with the `jwt` and the `attestation` proof type. */
-export type ConfigurationId = 'pid' | 'pid-mdoc' | 'pid-attested' | 'pid-attestation-proof'
+const CONFIGURATION_IDS = ['pid', 'pid-mdoc', 'pid-attested', 'pid-attestation-proof'] as const
+export type ConfigurationId = (typeof CONFIGURATION_IDS)[number]
 const VCT = 'urn:eudi:pid:1'
 
 const KEY_ATTESTATIONS_REQUIRED = { key_storage: ['iso_18045_high'], user_authentication: ['iso_18045_high'] }
@@ -40,6 +42,13 @@ const encode = (value: unknown) => base64url.encode(JSON.stringify(value))
 const randomId = () => base64url.encode(crypto.getRandomValues(new Uint8Array(24)))
 const sha256 = async (value: string) =>
   base64url.encode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))))
+
+export interface OfferOptions {
+  txCode?: string
+  configurationId?: ConfigurationId
+  /** With `authorization_code` or `none` the user has to sign in at the issuer. */
+  grant?: 'pre-authorized_code' | 'authorization_code' | 'none'
+}
 
 export interface PresentationRequestOptions {
   dcqlQuery?: unknown
@@ -115,7 +124,10 @@ export async function createTestParties(options: TestPartiesOptions) {
   const requestObjects = new Map<string, Record<string, unknown>>()
 
   const codes = new Map<string, { txCode?: string; configurationId: ConfigurationId }>()
-  const accessTokens = new Map<string, { jkt: string; configurationId: ConfigurationId }>()
+  const issuerStates = new Set<string>()
+  const authorizationRequests = new Map<string, Record<string, string>>()
+  const authorizationCodes = new Map<string, { request: Record<string, string>; configurationId: ConfigurationId }>()
+  const accessTokens = new Map<string, { jkt: string; configurationId: ConfigurationId; identifier?: string }>()
   const nonces = new Set<string>()
   const challenges = new Set<string>()
   const sessions = new Map<
@@ -128,6 +140,8 @@ export async function createTestParties(options: TestPartiesOptions) {
     bindToWrongKey: false,
     invalidSignature: false,
     invalidRequestSignature: false,
+    /** Return the user as if they signed in at another issuer. */
+    wrongAuthorizationIssuer: false,
   })
 
   /** How the authorization server authenticates the wallet. It always accepts a wallet attestation. */
@@ -137,6 +151,10 @@ export async function createTestParties(options: TestPartiesOptions) {
     challengeEndpoint: true,
     /** Sign the metadata and SD-JWT VCs with a certificate. Otherwise the wallet only knows the URL of the issuer. */
     identifyIssuer: true,
+    /** Take authorization requests at an endpoint first. Otherwise they are in the URL that the user opens. */
+    pushedAuthorizationRequests: true,
+    /** Let the wallet ask for a credential by scope. Otherwise it has to use `authorization_details`. */
+    scopes: true,
   }
   /** The payloads of the attestations that were accepted. */
   const attestations: { wallet: JWTPayload[]; key: JWTPayload[] } = { wallet: [], key: [] }
@@ -164,6 +182,37 @@ export async function createTestParties(options: TestPartiesOptions) {
     if (!challenges.delete(String(pop.payload.challenge))) return 'use_attestation_challenge'
     if ((await calculateJwkThumbprint(jwk)) !== dpopJkt) throw new Error('The DPoP key is not the attested key')
     attestations.wallet.push(payload)
+  }
+
+  /** The thumbprint of the DPoP key, or the error to respond with. */
+  async function authenticateWallet(c: Context, endpoint: string) {
+    const jkt = await verifyDpop(c.req.header('DPoP'), 'POST', endpoint)
+    const attestation = c.req.header('OAuth-Client-Attestation')
+    if (attestation) {
+      const pop = c.req.header('OAuth-Client-Attestation-PoP') ?? ''
+      const error = await verifyWalletAttestation({ attestation, pop }, jkt).catch((cause: Error) => {
+        console.warn(`Wallet attestation rejected: ${cause.message}`)
+        return 'invalid_client_attestation'
+      })
+      if (error) return c.json({ error }, 400, { 'OAuth-Client-Attestation-Challenge': createChallenge() })
+    } else if (settings.requireWalletAttestation) {
+      return c.json({ error: 'invalid_client' }, 401)
+    }
+    return jkt
+  }
+
+  /** The credential that the wallet asks authorization for. */
+  function requestedConfiguration(request: Record<string, string>): ConfigurationId | undefined {
+    const [details] = JSON.parse(request.authorization_details ?? '[]')
+    const id = settings.scopes ? request.scope : details?.credential_configuration_id
+    return CONFIGURATION_IDS.find((configurationId) => configurationId === id)
+  }
+
+  function checkAuthorizationRequest(request: Record<string, string>) {
+    if (request.response_type !== 'code' || !request.client_id || !request.redirect_uri) throw new Error('Incomplete')
+    if (request.code_challenge_method !== 'S256' || !request.code_challenge) throw new Error('PKCE is required')
+    if (request.issuer_state && !issuerStates.has(request.issuer_state)) throw new Error('Unknown issuer_state')
+    if (!requestedConfiguration(request)) throw new Error('Unknown credential')
   }
 
   /** The keys to issue credentials to. */
@@ -234,6 +283,7 @@ export async function createTestParties(options: TestPartiesOptions) {
         ...(batchSize > 1 ? { batch_credential_issuance: { batch_size: batchSize } } : {}),
         credential_configurations_supported: {
           pid: {
+            ...(settings.scopes ? { scope: 'pid' } : {}),
             format: 'dc+sd-jwt',
             vct: VCT,
             cryptographic_binding_methods_supported: ['jwk'],
@@ -242,6 +292,7 @@ export async function createTestParties(options: TestPartiesOptions) {
             credential_metadata: { display: [{ name: 'Test PID', locale: 'en' }] },
           },
           'pid-attested': {
+            ...(settings.scopes ? { scope: 'pid-attested' } : {}),
             format: 'dc+sd-jwt',
             vct: VCT,
             cryptographic_binding_methods_supported: ['jwk'],
@@ -255,6 +306,7 @@ export async function createTestParties(options: TestPartiesOptions) {
             credential_metadata: { display: [{ name: 'Test PID (attested)', locale: 'en' }] },
           },
           'pid-attestation-proof': {
+            ...(settings.scopes ? { scope: 'pid-attestation-proof' } : {}),
             format: 'mso_mdoc',
             doctype: MDOC_PID,
             cryptographic_binding_methods_supported: ['cose_key'],
@@ -268,6 +320,7 @@ export async function createTestParties(options: TestPartiesOptions) {
             credential_metadata: { display: [{ name: 'Test PID (mdoc, attested)', locale: 'en' }] },
           },
           'pid-mdoc': {
+            ...(settings.scopes ? { scope: 'pid-mdoc' } : {}),
             format: 'mso_mdoc',
             doctype: MDOC_PID,
             cryptographic_binding_methods_supported: ['cose_key'],
@@ -300,7 +353,13 @@ export async function createTestParties(options: TestPartiesOptions) {
         issuer: issuerUrl,
         token_endpoint: `${issuerUrl}/token`,
         response_types_supported: ['code'],
-        grant_types_supported: [PRE_AUTHORIZED_CODE_GRANT],
+        grant_types_supported: [PRE_AUTHORIZED_CODE_GRANT, 'authorization_code'],
+        authorization_endpoint: `${issuerUrl}/authorize`,
+        ...(settings.pushedAuthorizationRequests
+          ? { pushed_authorization_request_endpoint: `${issuerUrl}/par`, require_pushed_authorization_requests: true }
+          : {}),
+        code_challenge_methods_supported: ['S256'],
+        authorization_response_iss_parameter_supported: true,
         dpop_signing_alg_values_supported: ['ES256'],
         token_endpoint_auth_methods_supported: [
           'attest_jwt_client_auth',
@@ -315,27 +374,112 @@ export async function createTestParties(options: TestPartiesOptions) {
       c.json({ issuer: issuerUrl, jwks: { keys: [issuerKey.publicJwk] } })
     )
     .post('/issuer/challenge', (c) => c.json({ attestation_challenge: createChallenge() }))
+    .post('/issuer/par', async (c) => {
+      const jkt = await authenticateWallet(c, `${issuerUrl}/par`)
+      if (typeof jkt !== 'string') return jkt
+      const request = { ...((await c.req.parseBody()) as Record<string, string>), dpop_jkt: jkt }
+      try {
+        checkAuthorizationRequest(request)
+      } catch (error) {
+        return c.json({ error: 'invalid_request', error_description: (error as Error).message }, 400)
+      }
+      const requestUri = `urn:ietf:params:oauth:request_uri:${randomId()}`
+      authorizationRequests.set(requestUri, request)
+      return c.json({ request_uri: requestUri, expires_in: 60 }, 201)
+    })
+    // The page where the user signs in. There is one user, so there is nothing to fill in
+    .get('/issuer/authorize', (c) => {
+      let requestUri = c.req.query('request_uri')
+      if (settings.pushedAuthorizationRequests) {
+        if (authorizationRequests.get(requestUri ?? '')?.client_id !== c.req.query('client_id')) {
+          return c.text('Unknown request', 400)
+        }
+      } else {
+        const request = c.req.query() as Record<string, string>
+        checkAuthorizationRequest(request)
+        requestUri = randomId()
+        authorizationRequests.set(requestUri, request)
+      }
+      return c.html(html`<!doctype html>
+        <html lang="en">
+          <meta name="viewport" content="width=device-width" />
+          <title>Test PID Issuer</title>
+          <body style="font: 1.1rem system-ui; max-width: 24rem; margin: 3rem auto; padding: 0 1rem">
+            <h1>Test PID Issuer</h1>
+            <p>Give the wallet a PID of Erika Mustermann?</p>
+            <form method="post">
+              <input type="hidden" name="request" value="${requestUri}" />
+              <button name="action" value="approve">Sign in as Erika</button>
+              <button name="action" value="cancel">Cancel</button>
+            </form>
+          </body>
+        </html>`)
+    })
+    .post('/issuer/authorize', async (c) => {
+      const form = (await c.req.parseBody()) as Record<string, string>
+      const request = authorizationRequests.get(form.request ?? '')
+      const configurationId = request && requestedConfiguration(request)
+      if (!configurationId) return c.text('Unknown request', 400)
+      authorizationRequests.delete(form.request ?? '')
+
+      const redirect = new URL(request.redirect_uri ?? '')
+      if (request.state) redirect.searchParams.set('state', request.state)
+      redirect.searchParams.set('iss', faults.wrongAuthorizationIssuer ? 'https://other.example' : issuerUrl)
+      if (form.action === 'approve') {
+        const code = randomId()
+        authorizationCodes.set(code, { request, configurationId })
+        redirect.searchParams.set('code', code)
+      } else {
+        redirect.searchParams.set('error', 'access_denied')
+        redirect.searchParams.set('error_description', 'The user cancelled')
+      }
+      return c.redirect(redirect.href)
+    })
     .post('/issuer/token', async (c) => {
-      const form = await c.req.parseBody()
-      const code = String(form['pre-authorized_code'])
+      const form = (await c.req.parseBody()) as Record<string, string>
+      const code = form['pre-authorized_code'] ?? form.code ?? ''
+      const jkt = await authenticateWallet(c, `${issuerUrl}/token`)
+      if (typeof jkt !== 'string') return jkt
+      const accessToken = randomId()
+
+      if (form.grant_type === 'authorization_code') {
+        const grant = authorizationCodes.get(code)
+        // A code can be used once, also when the request is wrong
+        authorizationCodes.delete(code)
+        if (
+          !grant ||
+          grant.request.dpop_jkt !== jkt ||
+          grant.request.redirect_uri !== form.redirect_uri ||
+          grant.request.code_challenge !== (await sha256(form.code_verifier ?? ''))
+        ) {
+          return c.json({ error: 'invalid_grant' }, 400)
+        }
+        const { configurationId } = grant
+        const identifier = settings.scopes ? undefined : randomId()
+        accessTokens.set(accessToken, { jkt, configurationId, identifier })
+        return c.json({
+          access_token: accessToken,
+          token_type: 'DPoP',
+          expires_in: 300,
+          ...(identifier
+            ? {
+                authorization_details: [
+                  {
+                    type: 'openid_credential',
+                    credential_configuration_id: configurationId,
+                    credential_identifiers: [identifier],
+                  },
+                ],
+              }
+            : {}),
+        })
+      }
+
       const grant = codes.get(code)
       if (form.grant_type !== PRE_AUTHORIZED_CODE_GRANT || !grant || grant.txCode !== form.tx_code) {
         return c.json({ error: 'invalid_grant' }, 400)
       }
-      const jkt = await verifyDpop(c.req.header('DPoP'), 'POST', `${issuerUrl}/token`)
-      const attestation = c.req.header('OAuth-Client-Attestation')
-      if (attestation) {
-        const pop = c.req.header('OAuth-Client-Attestation-PoP') ?? ''
-        const error = await verifyWalletAttestation({ attestation, pop }, jkt).catch((cause: Error) => {
-          console.warn(`Wallet attestation rejected: ${cause.message}`)
-          return 'invalid_client_attestation'
-        })
-        if (error) return c.json({ error }, 400, { 'OAuth-Client-Attestation-Challenge': createChallenge() })
-      } else if (settings.requireWalletAttestation) {
-        return c.json({ error: 'invalid_client' }, 401)
-      }
       codes.delete(code)
-      const accessToken = randomId()
       accessTokens.set(accessToken, { jkt, configurationId: grant.configurationId })
       return c.json({ access_token: accessToken, token_type: 'DPoP', expires_in: 300 })
     })
@@ -352,12 +496,15 @@ export async function createTestParties(options: TestPartiesOptions) {
 
       const request = await c.req.json<{
         credential_configuration_id?: string
+        credential_identifier?: string
         proofs?: { jwt?: string[]; attestation?: string[] }
       }>()
       const attestationProof = token.configurationId === 'pid-attestation-proof'
       const proofs = (attestationProof ? request.proofs?.attestation : request.proofs?.jwt) ?? []
       if (
-        request.credential_configuration_id !== token.configurationId ||
+        (token.identifier
+          ? request.credential_identifier !== token.identifier || request.credential_configuration_id
+          : request.credential_configuration_id !== token.configurationId) ||
         !proofs.length ||
         proofs.length > batchSize
       ) {
@@ -457,19 +604,25 @@ export async function createTestParties(options: TestPartiesOptions) {
 
   const outcome = (id: string): PresentationOutcome => sessions.get(id)?.outcome ?? { status: 'pending' }
 
-  function createOffer(options: { txCode?: string; configurationId?: ConfigurationId } = {}): string {
-    const { txCode, configurationId = 'pid' } = options
+  function createOffer(options: OfferOptions = {}): string {
+    const { txCode, configurationId = 'pid', grant = 'pre-authorized_code' } = options
     const code = randomId()
-    codes.set(code, { txCode, configurationId })
-    const offer = {
-      credential_issuer: issuerUrl,
-      credential_configuration_ids: [configurationId],
-      grants: {
+    if (grant === 'pre-authorized_code') codes.set(code, { txCode, configurationId })
+    if (grant === 'authorization_code') issuerStates.add(code)
+    const grants = {
+      'pre-authorized_code': {
         [PRE_AUTHORIZED_CODE_GRANT]: {
           'pre-authorized_code': code,
           ...(txCode ? { tx_code: { input_mode: 'numeric', length: txCode.length } } : {}),
         },
       },
+      authorization_code: { authorization_code: { issuer_state: code } },
+      none: undefined,
+    }
+    const offer = {
+      credential_issuer: issuerUrl,
+      credential_configuration_ids: [configurationId],
+      grants: grants[grant],
     }
     return `openid-credential-offer://?credential_offer=${encodeURIComponent(JSON.stringify(offer))}`
   }
@@ -518,8 +671,21 @@ export async function createTestParties(options: TestPartiesOptions) {
     return { id, url: `openid4vp://?${query}` }
   }
 
+  /** What a user does on the page of the issuer. Returns the URL they are redirected to. */
+  async function signIn(url: string, action: 'approve' | 'cancel' = 'approve'): Promise<string> {
+    const page = await (await app.request(url)).text()
+    const request = page.match(/name="request" value="([^"]+)"/)?.[1]
+    if (!request) throw new Error(`No sign-in page: ${page}`)
+    const response = await app.request('/issuer/authorize', {
+      method: 'POST',
+      body: new URLSearchParams({ request, action }),
+    })
+    return response.headers.get('Location') ?? ''
+  }
+
   return {
     app,
+    signIn,
     createOffer,
     createPresentationRequest,
     outcome,
