@@ -1,6 +1,7 @@
 import { type ConfigurationId, createTestParties, DEFAULT_DCQL_QUERY, MDOC_DCQL_QUERY } from '@wallet/test-parties'
 import { beforeEach, describe, expect, test } from 'vitest'
 import { createMemoryStores } from './memory.ts'
+import { createWalletProviderIdentity, TestWalletProvider } from './provider.ts'
 import { Wallet } from './wallet.ts'
 import { webCrypto } from './webcrypto.ts'
 
@@ -72,6 +73,94 @@ describe('issuance', () => {
     await wallet.deleteCredential(credential?.id ?? '')
     expect(await wallet.listCredentials()).toEqual([])
     expect(stores.keyCount()).toBe(0)
+  })
+})
+
+describe('attestations', () => {
+  const setUp = async ({ trusted = true, withProvider = true } = {}) => {
+    const identity = await createWalletProviderIdentity()
+    const provider = new TestWalletProvider({
+      loadIdentity: async () => identity,
+      url: 'https://wallet.example/provider',
+    })
+    const root = await provider.rootCertificate()
+    parties = await createTestParties({ baseUrl, trustedWalletProviders: async () => (trusted ? [root] : []) })
+    wallet = new Wallet({
+      ...stores,
+      crypto: webCrypto,
+      provider: withProvider ? provider : undefined,
+      fetch: async (url, init) => parties.app.fetch(new Request(String(url), init as RequestInit)),
+    })
+  }
+
+  test.each([true, false])('authenticates with a wallet attestation (challenge endpoint: %s)', async (endpoint) => {
+    await setUp()
+    parties.settings.requireWalletAttestation = true
+    parties.settings.challengeEndpoint = endpoint
+    const offer = await wallet.receiveRequest(parties.createOffer())
+    expect(offer).toMatchObject({ attestations: { wallet: true, keys: false } })
+    await wallet.approve(offer.id)
+
+    expect(parties.attestations.wallet).toEqual([
+      expect.objectContaining({
+        sub: 'eudi-test-wallet',
+        wallet_name: 'EUDI Test Wallet',
+        wallet_version: expect.any(String),
+        client_status: {
+          status: { status_list: { idx: expect.any(Number), uri: 'https://wallet.example/provider/status-list' } },
+          exp: expect.any(Number),
+        },
+      }),
+    ])
+    expect(parties.attestations.key).toEqual([])
+    expect(stores.keyCount()).toBe(3)
+  })
+
+  test('uses another key and status entry with each issuance', async () => {
+    await setUp()
+    await receivePid()
+    await receivePid()
+    const [first, second] = parties.attestations.wallet
+    expect(first?.cnf).not.toEqual(second?.cnf)
+    expect(first?.client_status).not.toEqual(second?.client_status)
+  })
+
+  test.each(['pid-attested', 'pid-attestation-proof'] as const)('attests a batch of keys for %s', async (id) => {
+    await setUp()
+    const offer = await wallet.receiveRequest(parties.createOffer({ configurationId: id }))
+    expect(offer).toMatchObject({ attestations: { wallet: true, keys: true } })
+    await wallet.approve(offer.id)
+
+    expect(await wallet.listCredentials()).toMatchObject([{ unusedCopies: 3 }])
+    expect(parties.attestations.key).toMatchObject([
+      { key_storage: ['iso_18045_high'], user_authentication: ['iso_18045_high'], key_storage_status: { status: {} } },
+    ])
+    expect(parties.attestations.key[0]?.attested_keys).toHaveLength(3)
+
+    // Each copy is stored with its own key, although the issuer returns them in another order
+    for (let index = 0; index < 3; index++) {
+      const { id: session, url } = parties.createPresentationRequest({
+        dcqlQuery: id === 'pid-attested' ? DEFAULT_DCQL_QUERY : MDOC_DCQL_QUERY,
+      })
+      await wallet.approve((await wallet.receiveRequest(url)).id)
+      expect(parties.outcome(session)).toMatchObject({ status: 'verified' })
+    }
+  })
+
+  test('is rejected by an issuer that does not trust the provider', async () => {
+    await setUp({ trusted: false })
+    await expect(receivePid()).rejects.toMatchObject({
+      code: 'issuer_error',
+      message: expect.stringContaining('invalid_client_attestation'),
+    })
+    expect(stores.keyCount()).toBe(0)
+  })
+
+  test('needs a provider for a key attestation', async () => {
+    await setUp({ withProvider: false })
+    await expect(receivePid('pid-attested')).rejects.toMatchObject({ code: 'unsupported' })
+    await receivePid()
+    expect(parties.attestations.wallet).toEqual([])
   })
 })
 

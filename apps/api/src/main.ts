@@ -27,6 +27,7 @@ if (env.ALLOW_LOCAL_PARTIES) {
 const db = await openDatabase(env.DATABASE_URL)
 const app = createApp({
   db,
+  webUrl: env.WEB_URL,
   auth: createAuth({ db, secret: env.AUTH_SECRET, webUrl: env.WEB_URL }),
   fetch: env.ALLOW_LOCAL_PARTIES ? (url, init) => fetch(url, init as RequestInit) : createSafeFetch(),
 })

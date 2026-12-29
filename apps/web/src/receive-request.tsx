@@ -1,10 +1,15 @@
 import QrScanner from 'qr-scanner'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
-import { Button, Card, ErrorMessage, INPUT } from './ui.tsx'
+import { Button, ErrorMessage, Field, INPUT, Sheet } from './ui.tsx'
 
-export function ReceiveRequest({ onInput, pending }: { onInput: (input: string) => void; pending: boolean }) {
+export function PasteLink(props: {
+  onInput: (input: string) => void
+  onClose: () => void
+  pending: boolean
+  error: Error | null
+}) {
+  const { onInput, onClose, pending, error } = props
   const [input, setInput] = useState('')
-  const [scanning, setScanning] = useState(false)
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -12,42 +17,28 @@ export function ReceiveRequest({ onInput, pending }: { onInput: (input: string) 
   }
 
   return (
-    <Card>
-      <h2 className="font-semibold">Receive or present</h2>
-      {scanning ? (
-        <Scanner
-          onCancel={() => setScanning(false)}
-          onResult={(result) => {
-            setScanning(false)
-            onInput(result)
-          }}
-        />
-      ) : (
-        <Button disabled={pending} onClick={() => setScanning(true)}>
-          Scan QR code
-        </Button>
-      )}
-      <form onSubmit={submit} className="space-y-3">
-        <label className="block space-y-1 text-sm">
-          <span>Or paste a link</span>
+    <Sheet title="Paste a link" onClose={onClose} busy={pending}>
+      <form onSubmit={submit} className="space-y-4">
+        <Field label="Link from an issuer or verifier">
           <textarea
-            className={INPUT}
-            rows={3}
+            className={`${INPUT} break-all`}
+            rows={5}
             value={input}
             onChange={(event) => setInput(event.target.value)}
             placeholder="openid4vp://… or openid-credential-offer://…"
             required
           />
-        </label>
-        <Button type="submit" variant="secondary" disabled={pending}>
+        </Field>
+        <ErrorMessage error={error} />
+        <Button type="submit" disabled={pending}>
           {pending ? 'Opening…' : 'Open link'}
         </Button>
       </form>
-    </Card>
+    </Sheet>
   )
 }
 
-function Scanner({ onResult, onCancel }: { onResult: (result: string) => void; onCancel: () => void }) {
+export function Scanner({ onResult, onClose }: { onResult: (result: string) => void; onClose: () => void }) {
   const video = useRef<HTMLVideoElement>(null)
   const callback = useRef(onResult)
   callback.current = onResult
@@ -63,18 +54,24 @@ function Scanner({ onResult, onCancel }: { onResult: (result: string) => void; o
       },
       { returnDetailedScanResult: true }
     )
-    scanner.start().catch((cause) => setError(new Error(`The camera can't be used: ${cause}`)))
+    scanner
+      .start()
+      .catch(() => setError(new Error('The camera is not available. Allow access to it, or paste the link instead.')))
     return () => scanner.destroy()
   }, [])
 
   return (
-    <div className="space-y-3">
-      {/* biome-ignore lint/a11y/useMediaCaption: the picture of the camera */}
-      <video ref={video} className="aspect-square w-full rounded-lg bg-slate-900 object-cover" />
-      <ErrorMessage error={error} />
-      <Button variant="secondary" onClick={onCancel}>
-        Cancel
-      </Button>
-    </div>
+    <Sheet title="Scan QR code" onClose={onClose}>
+      {error ? (
+        <ErrorMessage error={error} />
+      ) : (
+        <p className="text-muted">Point the camera at the code of an issuer or verifier.</p>
+      )}
+      <div className={`relative overflow-hidden rounded-2xl bg-black ${error ? 'hidden' : ''}`}>
+        {/* biome-ignore lint/a11y/useMediaCaption: the picture of the camera */}
+        <video ref={video} className="aspect-square w-full object-cover" />
+        <div className="absolute inset-[16%] rounded-3xl border-4 border-white/90 shadow-[0_0_0_100vmax_rgb(0_0_0/0.4)]" />
+      </div>
+    </Sheet>
   )
 }

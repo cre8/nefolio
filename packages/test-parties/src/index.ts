@@ -8,9 +8,11 @@ import {
   generateKeyPair,
   importJWK,
   type JWK,
+  type JWTPayload,
   jwtVerify,
   SignJWT,
 } from 'jose'
+import { decodeAttestation } from './attestation.ts'
 import { dnsName, selfSignedCertificate } from './certificate.ts'
 import { createMdocIssuer, MDOC_NAMESPACE, MDOC_PID, verifyDeviceResponse } from './mdoc.ts'
 
@@ -20,8 +22,11 @@ import { createMdocIssuer, MDOC_NAMESPACE, MDOC_PID, verifyDeviceResponse } from
  */
 
 const PRE_AUTHORIZED_CODE_GRANT = 'urn:ietf:params:oauth:grant-type:pre-authorized_code'
-export type ConfigurationId = 'pid' | 'pid-mdoc'
+/** The last two need a key attestation, with the `jwt` and the `attestation` proof type. */
+export type ConfigurationId = 'pid' | 'pid-mdoc' | 'pid-attested' | 'pid-attestation-proof'
 const VCT = 'urn:eudi:pid:1'
+
+const KEY_ATTESTATIONS_REQUIRED = { key_storage: ['iso_18045_high'], user_authentication: ['iso_18045_high'] }
 
 const PID_CLAIMS = {
   given_name: 'Erika',
@@ -71,7 +76,15 @@ export const MDOC_DCQL_QUERY = {
   ],
 }
 
-export async function createTestParties({ baseUrl, batchSize = 3 }: { baseUrl: string; batchSize?: number }) {
+export interface TestPartiesOptions {
+  baseUrl: string
+  batchSize?: number
+  /** The root certificates (PEM) of the wallet providers whose attestations are accepted. */
+  trustedWalletProviders?: () => Promise<string[]>
+}
+
+export async function createTestParties(options: TestPartiesOptions) {
+  const { baseUrl, batchSize = 3, trustedWalletProviders = async () => [] } = options
   const issuerUrl = `${baseUrl}/issuer`
   const issuerKey = await keyPair('issuer-key')
   const encryptionKey = await keyPair('encryption-key', 'ECDH-ES')
@@ -86,6 +99,7 @@ export async function createTestParties({ baseUrl, batchSize = 3 }: { baseUrl: s
   const codes = new Map<string, { txCode?: string; configurationId: ConfigurationId }>()
   const accessTokens = new Map<string, { jkt: string; configurationId: ConfigurationId }>()
   const nonces = new Set<string>()
+  const challenges = new Set<string>()
   const sessions = new Map<
     string,
     { nonce: string; clientId: string; responseUri: string; encrypted: boolean; outcome: PresentationOutcome }
@@ -93,6 +107,50 @@ export async function createTestParties({ baseUrl, batchSize = 3 }: { baseUrl: s
 
   /** What a test can change to see how the wallet handles a wrong issuer. */
   const faults = { bindToWrongKey: false, invalidSignature: false, invalidRequestSignature: false }
+
+  /** How the authorization server authenticates the wallet. It always accepts a wallet attestation. */
+  const settings = {
+    requireWalletAttestation: false,
+    /** Announce the endpoint for challenges. Otherwise the wallet only learns the challenge from an error. */
+    challengeEndpoint: true,
+  }
+  /** The payloads of the attestations that were accepted. */
+  const attestations: { wallet: JWTPayload[]; key: JWTPayload[] } = { wallet: [], key: [] }
+
+  const createChallenge = () => {
+    const challenge = randomId()
+    challenges.add(challenge)
+    return challenge
+  }
+
+  async function verifyWalletAttestation(headers: { attestation: string; pop: string }, dpopJkt: string) {
+    const payload = await decodeAttestation(
+      headers.attestation,
+      'oauth-client-attestation+jwt',
+      await trustedWalletProviders()
+    )
+    const { jwk } = payload.cnf as { jwk: JWK }
+    if (!payload.sub || (payload.exp ?? 0) > Date.now() / 1000 + 24 * 60 * 60) throw new Error('Wrong attestation')
+    const pop = await jwtVerify(headers.pop, await importJWK(jwk, 'ES256'), {
+      typ: 'oauth-client-attestation-pop+jwt',
+      audience: issuerUrl,
+      maxTokenAge: '1m',
+      requiredClaims: ['jti'],
+    })
+    if (!challenges.delete(String(pop.payload.challenge))) return 'use_attestation_challenge'
+    if ((await calculateJwkThumbprint(jwk)) !== dpopJkt) throw new Error('The DPoP key is not the attested key')
+    attestations.wallet.push(payload)
+  }
+
+  /** The keys to issue credentials to. */
+  async function verifyKeyAttestation(jwt: string): Promise<{ keys: JWK[]; nonce: unknown }> {
+    const payload = await decodeAttestation(jwt, 'key-attestation+jwt', await trustedWalletProviders())
+    if (!(payload.key_storage as string[]).includes('iso_18045_high')) throw new Error('The key storage is too weak')
+    const keys = payload.attested_keys as JWK[]
+    if (keys.length > batchSize) throw new Error('Too many keys')
+    attestations.key.push(payload)
+    return { keys, nonce: payload.nonce }
+  }
 
   async function issue(holderJwk: JWK) {
     const disclosures = Object.entries(PID_CLAIMS).map((claim) => encode([randomId(), ...claim]))
@@ -155,6 +213,32 @@ export async function createTestParties({ baseUrl, batchSize = 3 }: { baseUrl: s
             proof_types_supported: { jwt: { proof_signing_alg_values_supported: ['ES256'] } },
             credential_metadata: { display: [{ name: 'Test PID', locale: 'en' }] },
           },
+          'pid-attested': {
+            format: 'dc+sd-jwt',
+            vct: VCT,
+            cryptographic_binding_methods_supported: ['jwk'],
+            credential_signing_alg_values_supported: ['ES256'],
+            proof_types_supported: {
+              jwt: {
+                proof_signing_alg_values_supported: ['ES256'],
+                key_attestations_required: KEY_ATTESTATIONS_REQUIRED,
+              },
+            },
+            credential_metadata: { display: [{ name: 'Test PID (attested)', locale: 'en' }] },
+          },
+          'pid-attestation-proof': {
+            format: 'mso_mdoc',
+            doctype: MDOC_PID,
+            cryptographic_binding_methods_supported: ['cose_key'],
+            credential_signing_alg_values_supported: [-7],
+            proof_types_supported: {
+              attestation: {
+                proof_signing_alg_values_supported: ['ES256'],
+                key_attestations_required: KEY_ATTESTATIONS_REQUIRED,
+              },
+            },
+            credential_metadata: { display: [{ name: 'Test PID (mdoc, attested)', locale: 'en' }] },
+          },
           'pid-mdoc': {
             format: 'mso_mdoc',
             doctype: MDOC_PID,
@@ -173,11 +257,19 @@ export async function createTestParties({ baseUrl, batchSize = 3 }: { baseUrl: s
         response_types_supported: ['code'],
         grant_types_supported: [PRE_AUTHORIZED_CODE_GRANT],
         dpop_signing_alg_values_supported: ['ES256'],
+        token_endpoint_auth_methods_supported: [
+          'attest_jwt_client_auth',
+          ...(settings.requireWalletAttestation ? [] : ['none']),
+        ],
+        client_attestation_signing_alg_values_supported: ['ES256'],
+        client_attestation_pop_signing_alg_values_supported: ['ES256'],
+        ...(settings.challengeEndpoint ? { challenge_endpoint: `${issuerUrl}/challenge` } : {}),
       })
     )
     .get('/.well-known/jwt-vc-issuer/issuer', (c) =>
       c.json({ issuer: issuerUrl, jwks: { keys: [issuerKey.publicJwk] } })
     )
+    .post('/issuer/challenge', (c) => c.json({ attestation_challenge: createChallenge() }))
     .post('/issuer/token', async (c) => {
       const form = await c.req.parseBody()
       const code = String(form['pre-authorized_code'])
@@ -186,6 +278,17 @@ export async function createTestParties({ baseUrl, batchSize = 3 }: { baseUrl: s
         return c.json({ error: 'invalid_grant' }, 400)
       }
       const jkt = await verifyDpop(c.req.header('DPoP'), 'POST', `${issuerUrl}/token`)
+      const attestation = c.req.header('OAuth-Client-Attestation')
+      if (attestation) {
+        const pop = c.req.header('OAuth-Client-Attestation-PoP') ?? ''
+        const error = await verifyWalletAttestation({ attestation, pop }, jkt).catch((cause: Error) => {
+          console.warn(`Wallet attestation rejected: ${cause.message}`)
+          return 'invalid_client_attestation'
+        })
+        if (error) return c.json({ error }, 400, { 'OAuth-Client-Attestation-Challenge': createChallenge() })
+      } else if (settings.requireWalletAttestation) {
+        return c.json({ error: 'invalid_client' }, 401)
+      }
       codes.delete(code)
       const accessToken = randomId()
       accessTokens.set(accessToken, { jkt, configurationId: grant.configurationId })
@@ -202,8 +305,12 @@ export async function createTestParties({ baseUrl, batchSize = 3 }: { baseUrl: s
       const token = accessTokens.get(accessToken)
       if (token?.jkt !== jkt) return c.json({ error: 'invalid_token' }, 401)
 
-      const request = await c.req.json<{ credential_configuration_id?: string; proofs?: { jwt?: string[] } }>()
-      const proofs = request.proofs?.jwt ?? []
+      const request = await c.req.json<{
+        credential_configuration_id?: string
+        proofs?: { jwt?: string[]; attestation?: string[] }
+      }>()
+      const attestationProof = token.configurationId === 'pid-attestation-proof'
+      const proofs = (attestationProof ? request.proofs?.attestation : request.proofs?.jwt) ?? []
       if (
         request.credential_configuration_id !== token.configurationId ||
         !proofs.length ||
@@ -215,16 +322,33 @@ export async function createTestParties({ baseUrl, batchSize = 3 }: { baseUrl: s
       const usedNonces = new Set<string>()
       const credentials = []
       for (const proof of proofs) {
-        const { payload, key } = await verifyWithEmbeddedJwk(proof, 'openid4vci-proof+jwt', { audience: issuerUrl })
-        if (!nonces.has(String(payload.nonce))) return c.json({ error: 'invalid_nonce' }, 400)
-        usedNonces.add(String(payload.nonce))
-        credentials.push({
-          credential:
-            token.configurationId === 'pid-mdoc'
-              ? await mdocIssuer.issue(faults.bindToWrongKey ? issuerKey.publicJwk : key, faults)
-              : await issue(key),
-        })
+        let keys: JWK[]
+        let nonce: unknown
+        if (attestationProof) {
+          ;({ keys, nonce } = await verifyKeyAttestation(proof))
+        } else {
+          const verified = await verifyWithEmbeddedJwk(proof, 'openid4vci-proof+jwt', { audience: issuerUrl })
+          nonce = verified.payload.nonce
+          keys = [verified.key]
+          if (token.configurationId === 'pid-attested') {
+            keys = (await verifyKeyAttestation(String(verified.header.key_attestation))).keys
+            // TS3: the proof is signed with the first key
+            if (keys[0]?.x !== verified.key.x) throw new Error('The proof is not signed with the first attested key')
+          }
+        }
+        if (!nonces.has(String(nonce))) return c.json({ error: 'invalid_nonce' }, 400)
+        usedNonces.add(String(nonce))
+        for (const key of keys) {
+          credentials.push({
+            credential:
+              attestationProof || token.configurationId === 'pid-mdoc'
+                ? await mdocIssuer.issue(faults.bindToWrongKey ? issuerKey.publicJwk : key, faults)
+                : await issue(key),
+          })
+        }
       }
+      // Nothing says that they are in the order of the keys
+      credentials.reverse()
       for (const nonce of usedNonces) nonces.delete(nonce)
       return c.json({ credentials })
     })
@@ -345,7 +469,7 @@ export async function createTestParties({ baseUrl, batchSize = 3 }: { baseUrl: s
     return { id, url: `openid4vp://?${query}` }
   }
 
-  return { app, createOffer, createPresentationRequest, outcome, faults }
+  return { app, createOffer, createPresentationRequest, outcome, faults, settings, attestations }
 }
 
 async function keyPair(kid: string, alg = 'ES256') {
@@ -355,7 +479,7 @@ async function keyPair(kid: string, alg = 'ES256') {
 
 async function verifyWithEmbeddedJwk(jwt: string, typ: string, options: { audience?: string } = {}) {
   let key: JWK | undefined
-  const { payload } = await jwtVerify(
+  const { payload, protectedHeader } = await jwtVerify(
     jwt,
     async (header) => {
       key = header.jwk as JWK
@@ -364,7 +488,7 @@ async function verifyWithEmbeddedJwk(jwt: string, typ: string, options: { audien
     { typ, maxTokenAge: '1m', ...options }
   )
   if (!key || 'd' in key) throw new Error('The JWT has no public key')
-  return { payload, key }
+  return { payload, key, header: protectedHeader }
 }
 
 async function verifyDpop(proof: string | undefined, method: string, url: string, accessToken?: string) {

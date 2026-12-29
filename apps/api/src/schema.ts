@@ -1,4 +1,5 @@
 import type { PendingRequest, StoredCredential } from '@wallet/core'
+import type { WalletProviderIdentity } from '@wallet/core/provider'
 import { type BaseSQLiteDatabase, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 const timestamp = (name: string) => integer(name, { mode: 'timestamp_ms' })
@@ -120,6 +121,12 @@ export const pendingRequest = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.userId, table.id] })]
 )
+
+/** The wallet provider of this server. It has one row, which is created when it is first needed. */
+export const walletProvider = sqliteTable('wallet_provider', {
+  id: text('id').primaryKey(),
+  identity: text('identity', { mode: 'json' }).$type<WalletProviderIdentity>().notNull(),
+})
 
 /** SQLite, whether it is a file (`db.ts`) or Cloudflare D1 (`worker.ts`). */
 export type Database = BaseSQLiteDatabase<'async', unknown, typeof import('./schema.ts')>

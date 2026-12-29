@@ -16,6 +16,7 @@ import type {
   StoredCredential,
   TrustPolicy,
   WalletCrypto,
+  WalletProvider,
   WalletStorage,
 } from './types.ts'
 
@@ -28,6 +29,8 @@ export interface WalletOptions {
   fetch: WalletFetch
   /** @default noTrustAnchors */
   trust?: TrustPolicy
+  /** Without it the wallet can't use issuers that require an attestation. */
+  provider?: WalletProvider
   /** The `client_id` of the wallet at authorization servers. */
   clientId?: string
 }
@@ -41,7 +44,7 @@ export class Wallet {
   private readonly presentation: PresentationFlow
 
   constructor(options: WalletOptions) {
-    const { storage, keys, crypto, fetch, trust = noTrustAnchors, clientId = 'eudi-test-wallet' } = options
+    const { storage, keys, crypto, fetch, provider, trust = noTrustAnchors, clientId = 'eudi-test-wallet' } = options
     const callbacks = createCallbacks({ keys, crypto, fetch, clientId })
     const formats = {
       'dc+sd-jwt': new SdJwtVcFormat({ keys, crypto, fetch }),
@@ -54,9 +57,11 @@ export class Wallet {
     this.issuance = new IssuanceFlow({
       client: new Openid4vciClient({ callbacks }),
       callbacks,
+      clientId,
       crypto,
       formats,
       keys,
+      provider,
       storage,
       trust,
     })

@@ -9,13 +9,32 @@ A cloud wallet to test EUDI issuers and verifiers with. It is built on the packa
 ## What works
 
 - Receive SD-JWT VCs and ISO mdocs with OpenID4VCI 1.0: pre-authorized code, transaction code, DPoP, and batches of up to 5 copies
+- Identify itself to issuers with a wallet attestation, and attest its keys, see [Attestations](#attestations)
 - Present them with OpenID4VP 1.0: DCQL, `direct_post` and `direct_post.jwt`, unsigned (`redirect_uri`) and signed
   (`x509_san_dns`, `x509_hash`) requests
 - Sign in with a passkey, scan or paste a request, and see the exact claims before they are shared
 
-Not yet, in the planned order: wallet and key attestations, relying party certificates, trust lists. Also missing
+Not yet, in the planned order: relying party certificates, trust lists. Also missing
 are the authorization code flow, deferred issuance, encrypted credential responses, transaction data, revocation checks,
 proximity and the Digital Credentials API. A request that needs one of the protocol features is rejected with a message.
+
+## Attestations
+
+The server is also the wallet provider: it attests its own wallets, with the claims of the EUDI technical specification
+[TS3](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications).
+
+- **Wallet attestation**: sent when the authorization server supports `attest_jwt_client_auth`. Each issuance uses a new
+  key, which is also the DPoP key.
+- **Key attestation**: sent when the credential requires it, in a `jwt` proof or as an `attestation` proof. It covers the
+  whole batch.
+
+An issuer that checks them has to trust the certificate of your server first. Download it in the settings of the wallet,
+or from `/api/wallet-provider/certificate.pem`. It is created on first use and kept in the database.
+
+The attestations say what the issuer wants to hear: the first `key_storage` and `user_authentication` level it accepts,
+although the keys are unprotected software keys. The status list they refer to never revokes anything. Issuers that only
+support `attest_jwt_client_auth_dpop` don't get a wallet attestation, and the wallet doesn't check that an access token is
+bound to its DPoP key.
 
 ## Run it
 
@@ -31,7 +50,7 @@ Open <http://localhost:5173> and create a wallet. `pnpm dev` also starts a test 
 into the wallet:
 
 ```bash
-curl "http://localhost:3100/offer"            # ?tx_code=1234 to require a code
+curl "http://localhost:3100/offer"            # ?tx_code=1234 to require a code, ?attested for a key attestation
 curl "http://localhost:3100/request"          # ?signed for a signed request
 ```
 
@@ -72,6 +91,7 @@ that file: a new secret signs everyone out.
 
 - **Anyone with the URL can create a wallet.** To keep others out, put
   [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) in front of it.
+  Leave `/api/wallet-provider` open, as issuers may fetch the status list from it.
 - Passkeys are bound to the host name. Wallets made on `workers.dev` can't be opened after a move to your own domain.
 - The issuer and verifier must be reachable over public https. The ones in `packages/test-parties` keep their state in
   memory and only run locally.

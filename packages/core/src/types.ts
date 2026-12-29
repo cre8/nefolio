@@ -21,6 +21,23 @@ export interface WalletCrypto extends Pick<CallbackContext, 'hash' | 'generateRa
   verify(options: { alg: string; publicJwk: Jwk; data: Uint8Array; signature: Uint8Array }): Promise<boolean>
 }
 
+/**
+ * Vouches for this wallet to issuers. A real wallet provider first checks that the app and its key storage are genuine.
+ *
+ * @see https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications (TS3)
+ */
+export interface WalletProvider {
+  /** A wallet attestation for the authorization server of an issuer, bound to a key only used with that issuer. */
+  attestWallet(options: { clientId: string; publicJwk: Jwk }): Promise<string>
+  /** A key attestation for the keys of one batch of credentials. The levels are those the issuer accepts. */
+  attestKeys(options: {
+    publicJwks: Jwk[]
+    nonce?: string
+    keyStorage?: string[]
+    userAuthentication?: string[]
+  }): Promise<string>
+}
+
 export interface TrustResult {
   trusted: boolean
   reason: string
@@ -94,7 +111,9 @@ export interface OfferView {
   type: 'offer'
   id: string
   issuer: PartyView
-  credentials: { configurationId: string; name: string }[]
+  credentials: { configurationId: string; name: string; format: CredentialFormatId }[]
+  /** What the wallet provider will confirm to the issuer: that this is a wallet of it, and how it stores its keys. */
+  attestations: { wallet: boolean; keys: boolean }
   /** Set when the user has to enter a transaction code. */
   txCode?: { inputMode: 'numeric' | 'text'; length?: number; description?: string }
 }

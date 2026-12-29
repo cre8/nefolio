@@ -1,5 +1,57 @@
+@import "@fontsource-variable/instrument-sans";
 @import "tailwindcss";
 
+@theme {
+  --font-sans: "Instrument Sans Variable", system-ui, sans-serif;
+
+  --color-ground: light-dark(#eceef3, #0e1016);
+  --color-surface: light-dark(#ffffff, #191c25);
+  --color-ink: light-dark(#12141c, #f2f3f7);
+  --color-muted: light-dark(#565c6e, #a3a9ba);
+  --color-line: light-dark(#dadde6, #2e3240);
+  --color-action: light-dark(#12141c, #f2f3f7);
+  --color-on-action: light-dark(#ffffff, #12141c);
+  --color-focus: light-dark(#2743d6, #93a4ff);
+  --color-warn: light-dark(#fff0cf, #3a2c0c);
+  --color-on-warn: light-dark(#6a4300, #ffd98a);
+  --color-good: light-dark(#dcf5e4, #10331f);
+  --color-on-good: light-dark(#0f5a2d, #93e3b0);
+  --color-bad: light-dark(#ffe4e0, #421712);
+  --color-on-bad: light-dark(#8f1d10, #ffb4a8);
+
+  --animate-rise: rise 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-pop: pop 0.4s cubic-bezier(0.2, 1.4, 0.4, 1);
+
+  @keyframes rise {
+    from {
+      transform: translateY(2rem);
+      opacity: 0;
+    }
+  }
+  @keyframes pop {
+    from {
+      transform: scale(0.6);
+      opacity: 0;
+    }
+  }
+}
+
+:root {
+  color-scheme: light dark;
+}
+
 body {
-  @apply min-h-dvh bg-slate-50 text-slate-900 antialiased;
+  @apply min-h-dvh bg-ground text-ink antialiased;
+}
+
+:focus-visible {
+  @apply outline-2 outline-offset-2 outline-focus;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::backdrop {
+    animation: none !important;
+    transition: none !important;
+  }
 }

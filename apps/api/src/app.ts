@@ -5,6 +5,7 @@ import { createMiddleware } from 'hono/factory'
 import { validator } from 'hono/validator'
 import { z } from 'zod'
 import type { Auth } from './auth.ts'
+import { createProvider } from './provider.ts'
 import type { Database } from './schema.ts'
 import { createStores } from './stores.ts'
 
@@ -34,16 +35,19 @@ const json = <Schema extends z.ZodType>(schema: Schema) =>
 export interface AppOptions {
   db: Database
   auth: Auth
+  /** The origin that browsers and issuers reach the wallet at. */
+  webUrl: string
   fetch: WalletOptions['fetch']
 }
 
 export function createApp(options: AppOptions) {
-  const { db, auth, fetch } = options
+  const { db, auth, fetch, webUrl } = options
+  const provider = createProvider(db, webUrl)
 
   const withWallet = createMiddleware<{ Variables: { wallet: Wallet } }>(async (c, next) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers })
     if (!session) return c.json({ error: 'unauthorized', message: 'Sign in first' }, 401)
-    c.set('wallet', new Wallet({ ...createStores(db, session.user.id), crypto: webCrypto, fetch }))
+    c.set('wallet', new Wallet({ ...createStores(db, session.user.id), crypto: webCrypto, fetch, provider }))
     await next()
   })
 
@@ -67,17 +71,36 @@ export function createApp(options: AppOptions) {
       return c.body(null, 204)
     })
 
-  return new Hono()
-    .onError((error, c) => {
-      if (error instanceof WalletError) {
-        return c.json({ error: error.code, message: error.message }, ERROR_STATUS[error.code])
-      }
-      console.error(error)
-      return c.json({ error: 'server_error', message: 'Something went wrong' }, 500)
-    })
-    .get('/api/health', (c) => c.json({ status: 'ok' }))
-    .on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
-    .route('/api', wallet)
+  return (
+    new Hono()
+      .onError((error, c) => {
+        if (error instanceof WalletError) {
+          return c.json({ error: error.code, message: error.message }, ERROR_STATUS[error.code])
+        }
+        console.error(error)
+        return c.json({ error: 'server_error', message: 'Something went wrong' }, 500)
+      })
+      .get('/api/health', (c) => c.json({ status: 'ok' }))
+      .on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
+      // For issuers, so without a session
+      .get('/api/wallet-provider', (c) =>
+        c.json({
+          name: 'EUDI Test Wallet',
+          certification: 'None. This wallet is for testing only, and keeps its keys in software.',
+          certificate: `${webUrl}/api/wallet-provider/certificate.pem`,
+        })
+      )
+      .get('/api/wallet-provider/certificate.pem', async (c) =>
+        c.body(await provider.rootCertificate(), 200, { 'Content-Type': 'application/x-pem-file' })
+      )
+      .get('/api/wallet-provider/status-list', async (c) =>
+        c.body(await provider.statusListJwt(), 200, {
+          'Content-Type': 'application/statuslist+jwt',
+          'Cache-Control': 'public, max-age=3600',
+        })
+      )
+      .route('/api', wallet)
+  )
 }
 
 export type AppType = ReturnType<typeof createApp>

@@ -1,45 +1,89 @@
 import { useMutation } from '@tanstack/react-query'
 import type { RequestView } from '@wallet/core'
+import { ScanLine, Settings as SettingsIcon } from 'lucide-react'
 import { useState } from 'react'
 import { api, auth, unwrap } from './api.ts'
 import { Credentials } from './credentials.tsx'
-import { ReceiveRequest } from './receive-request.tsx'
-import { RequestScreen } from './request-screen.tsx'
+import { PasteLink, Scanner } from './receive-request.tsx'
+import { RequestSheet } from './request-sheet.tsx'
+import { Settings } from './settings.tsx'
 import { SignIn } from './sign-in.tsx'
-import { Button, ErrorMessage } from './ui.tsx'
+import { Button, ErrorMessage, IconButton } from './ui.tsx'
 
 export function App() {
   const session = auth.useSession()
 
-  return (
-    <main className="mx-auto max-w-lg space-y-6 p-4 pb-16">
-      <header className="flex items-center justify-between gap-4 pt-2">
-        <h1 className="font-bold text-xl">EUDI Test Wallet</h1>
-        {session.data && (
-          <Button variant="secondary" onClick={() => auth.signOut()}>
-            Sign out
-          </Button>
-        )}
-      </header>
-      {session.isPending ? <p>Loading…</p> : session.data ? <Home key={session.data.user.id} /> : <SignIn />}
-    </main>
-  )
+  if (session.isPending) return null
+  if (!session.data) return <SignIn />
+  return <Home key={session.data.user.id} name={session.data.user.name} />
 }
 
-function Home() {
+function Home({ name }: { name: string }) {
+  const [sheet, setSheet] = useState<'scan' | 'paste' | 'settings'>()
   const [request, setRequest] = useState<RequestView>()
   const receive = useMutation({
     mutationFn: (input: string) => unwrap(api.requests.$post({ json: { input } })),
-    onSuccess: (view) => setRequest(view as RequestView),
+    onSuccess: (view) => {
+      setSheet(undefined)
+      setRequest(view as RequestView)
+    },
   })
 
-  if (request) return <RequestScreen request={request} onClose={() => setRequest(undefined)} />
+  const open = (next: typeof sheet) => {
+    receive.reset()
+    setSheet(next)
+  }
+  const close = () => open(undefined)
 
   return (
-    <>
-      <ReceiveRequest onInput={(input) => receive.mutate(input)} pending={receive.isPending} />
-      <ErrorMessage error={receive.error} />
-      <Credentials />
-    </>
+    <div className="mx-auto flex min-h-dvh max-w-lg flex-col">
+      <header className="flex items-center justify-between gap-4 px-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-5">
+        <div className="min-w-0">
+          <p className="text-muted text-sm">Test wallet</p>
+          <h1 className="truncate font-semibold text-2xl leading-tight">{name}</h1>
+        </div>
+        <IconButton label="Settings" onClick={() => open('settings')}>
+          <SettingsIcon size={20} />
+        </IconButton>
+      </header>
+
+      <main className="flex-1 px-5 pb-6">
+        <Credentials />
+      </main>
+
+      <footer className="sticky bottom-0 space-y-3 bg-linear-to-t from-70% from-ground to-transparent px-5 pt-8 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+        {/* What was scanned, as the scanner is closed by then */}
+        {!sheet && <ErrorMessage error={receive.error} />}
+        <div className="flex gap-3">
+          <Button disabled={receive.isPending} onClick={() => open('scan')}>
+            <ScanLine size={20} />
+            {receive.isPending ? 'Opening…' : 'Scan QR code'}
+          </Button>
+          <Button variant="secondary" disabled={receive.isPending} onClick={() => open('paste')}>
+            Paste a link
+          </Button>
+        </div>
+      </footer>
+
+      {sheet === 'scan' && (
+        <Scanner
+          onClose={close}
+          onResult={(result) => {
+            close()
+            receive.mutate(result)
+          }}
+        />
+      )}
+      {sheet === 'paste' && (
+        <PasteLink
+          onClose={close}
+          onInput={(input) => receive.mutate(input)}
+          pending={receive.isPending}
+          error={receive.error}
+        />
+      )}
+      {sheet === 'settings' && <Settings onClose={close} />}
+      {request && <RequestSheet request={request} onClose={() => setRequest(undefined)} />}
+    </div>
   )
 }

@@ -32,10 +32,12 @@ export default {
     if (allowLocal) setGlobalConfig({ allowInsecureUrls: true })
 
     const db = drizzle(env.DB, { schema })
+    const webUrl = new URL(request.url).origin
     const app = createApp({
       db,
+      webUrl,
       // A request only gets here through a host name of this Worker, so the origin can be trusted
-      auth: createAuth({ db, secret: env.AUTH_SECRET, webUrl: new URL(request.url).origin }),
+      auth: createAuth({ db, secret: env.AUTH_SECRET, webUrl }),
       fetch: allowLocal ? localFetch : publicFetch,
     })
     return app.fetch(request)

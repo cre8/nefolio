@@ -1,5 +1,16 @@
-import { Oauth2Client, preAuthorizedCodeGrantIdentifier } from '@openid4vc/oauth2'
-import type { CredentialConfigurationSupported, IssuerMetadataResult, Openid4vciClient } from '@openid4vc/openid4vci'
+import {
+  type AuthorizationServerMetadata,
+  type CallbackContext,
+  clientAuthenticationClientAttestationJwt,
+  Oauth2Client,
+  preAuthorizedCodeGrantIdentifier,
+} from '@openid4vc/oauth2'
+import {
+  type CredentialConfigurationSupported,
+  type CredentialOfferObject,
+  type IssuerMetadataResult,
+  Openid4vciClient,
+} from '@openid4vc/openid4vci'
 import { type createCallbacks, randomId, signerFor } from './callbacks.ts'
 import { WalletError, withErrorCode } from './error.ts'
 import type { CredentialFormats, IssuedCredential } from './format.ts'
@@ -12,6 +23,7 @@ import type {
   StoredCredential,
   TrustPolicy,
   WalletCrypto,
+  WalletProvider,
   WalletStorage,
 } from './types.ts'
 
@@ -36,9 +48,11 @@ export class IssuanceFlow {
   private readonly options: {
     client: Openid4vciClient
     callbacks: ReturnType<typeof createCallbacks>
+    clientId: string
     crypto: WalletCrypto
     formats: CredentialFormats
     keys: KeyStore
+    provider?: WalletProvider
     storage: WalletStorage
     trust: TrustPolicy
   }
@@ -61,6 +75,14 @@ export class IssuanceFlow {
     const grant = offer.grants?.[preAuthorizedCodeGrantIdentifier]
     if (!grant) throw new WalletError('unsupported', 'Only offers with a pre-authorized code are supported')
 
+    const configurations = offer.credential_configuration_ids.map((configurationId) => ({
+      configurationId,
+      configuration: supportedConfiguration(issuerMetadata, configurationId),
+    }))
+    if (!this.options.provider && configurations.some(({ configuration }) => keyProof(configuration).attestation)) {
+      throw new WalletError('unsupported', 'The issuer requires a key attestation, and this wallet has no provider')
+    }
+
     const identifier = offer.credential_issuer
     return {
       ...base,
@@ -76,10 +98,15 @@ export class IssuanceFlow {
           signed: false,
           trust: await trust.evaluate({ role: 'issuer', identifier }),
         },
-        credentials: offer.credential_configuration_ids.map((configurationId) => ({
+        credentials: configurations.map(({ configurationId, configuration }) => ({
           configurationId,
-          name: configurationName(configurationId, supportedConfiguration(issuerMetadata, configurationId)),
+          name: configurationName(configurationId, configuration),
+          format: FORMATS[String(configuration.format)] as CredentialFormatId,
         })),
+        attestations: {
+          wallet: this.usesWalletAttestation(authorizationServerFor(offer, issuerMetadata)),
+          keys: configurations.some(({ configuration }) => keyProof(configuration).attestation !== undefined),
+        },
         txCode: grant.tx_code && {
           inputMode: grant.tx_code.input_mode ?? 'numeric',
           length: grant.tx_code.length,
@@ -90,7 +117,7 @@ export class IssuanceFlow {
   }
 
   async approve({ offer, issuerMetadata }: OfferRequest, txCode?: string): Promise<StoredCredential[]> {
-    const { client, callbacks, keys, storage } = this.options
+    const { callbacks, keys, storage } = this.options
     const createdKeys: KeyRef[] = []
     const createKey = async () => {
       const key = await keys.create()
@@ -101,19 +128,21 @@ export class IssuanceFlow {
     const credentials: StoredCredential[] = []
     try {
       await withErrorCode('issuer_error', 'The credential could not be received', async () => {
-        const authorizationServer = issuerMetadata.authorizationServers.find(
-          ({ issuer }) => issuer === (offer.grants?.[preAuthorizedCodeGrantIdentifier]?.authorization_server ?? issuer)
-        )
+        const authorizationServer = authorizationServerFor(offer, issuerMetadata)
         const dpopSupported =
           authorizationServer !== undefined &&
           new Oauth2Client({ callbacks }).isDpopSupported({ authorizationServerMetadata: authorizationServer })
             .supported
 
+        // TS3 requires that the key of the wallet attestation is also the DPoP key. Its keys are never used again, so that
+        // issuers can't recognize the wallet by them
+        const instanceKey = await createKey()
+        const client = await this.authenticatedClient(authorizationServer, instanceKey)
         const token = await client.retrievePreAuthorizedCodeAccessTokenFromOffer({
           credentialOffer: offer,
           issuerMetadata,
           txCode,
-          dpop: dpopSupported ? { signer: signerFor(await createKey()) } : undefined,
+          dpop: dpopSupported ? { signer: signerFor(instanceKey) } : undefined,
         })
 
         for (const configurationId of offer.credential_configuration_ids) {
@@ -127,6 +156,77 @@ export class IssuanceFlow {
 
     for (const credential of credentials) await storage.saveCredential(credential)
     return credentials
+  }
+
+  private usesWalletAttestation(authorizationServer: AuthorizationServerMetadata | undefined): boolean {
+    if (!this.options.provider || !authorizationServer) return false
+    return new Oauth2Client(this.options).isClientAttestationSupported({
+      authorizationServerMetadata: authorizationServer,
+    }).supported
+  }
+
+  /** A client that sends a wallet attestation, when the authorization server supports it. */
+  private async authenticatedClient(
+    authorizationServer: AuthorizationServerMetadata | undefined,
+    instanceKey: KeyRef
+  ): Promise<Openid4vciClient> {
+    const { callbacks, client, clientId, provider } = this.options
+    if (!provider || !authorizationServer || !this.usesWalletAttestation(authorizationServer)) return client
+
+    const challenge = authorizationServer.challenge_endpoint
+      ? await new Oauth2Client({ callbacks }).requestClientAttestationChallenge({
+          authorizationServerMetadata: authorizationServer,
+        })
+      : undefined
+    const signJws: CallbackContext['signJws'] = (_, input) => callbacks.signJws(signerFor(instanceKey), input)
+    return new Openid4vciClient({
+      callbacks: {
+        ...callbacks,
+        clientAuthentication: clientAuthenticationClientAttestationJwt({
+          clientAttestationJwt: await provider.attestWallet({ clientId, publicJwk: instanceKey.publicJwk }),
+          challenge: challenge?.challenge,
+          callbacks: { generateRandom: callbacks.generateRandom, signJws },
+        }),
+      },
+    })
+  }
+
+  /** Proves to the issuer that the wallet has `keys`. */
+  private async createProofs(options: {
+    issuerMetadata: IssuerMetadataResult
+    configurationId: string
+    nonce?: string
+    keys: KeyRef[]
+  }): Promise<{ jwt: [string, ...string[]] } | { attestation: [string] }> {
+    const { keys, nonce, ...configuration } = options
+    const { client, provider } = this.options
+    const { type, attestation } = keyProof(
+      supportedConfiguration(configuration.issuerMetadata, configuration.configurationId)
+    )
+
+    const keyAttestationJwt =
+      attestation &&
+      (await provider?.attestKeys({
+        publicJwks: keys.map(({ publicJwk }) => publicJwk),
+        nonce: type === 'attestation' ? nonce : undefined,
+        keyStorage: attestation.key_storage,
+        userAuthentication: attestation.user_authentication,
+      }))
+    if (type === 'attestation') return { attestation: [keyAttestationJwt as string] }
+
+    // The key attestation covers the whole batch, so then only its first key has to sign
+    const jwts: string[] = []
+    for (const key of keyAttestationJwt ? keys.slice(0, 1) : keys) {
+      const { jwt } = await client.createCredentialRequestJwtProof({
+        issuerMetadata: configuration.issuerMetadata,
+        credentialConfigurationId: configuration.configurationId,
+        nonce,
+        signer: signerFor(key),
+        keyAttestationJwt,
+      })
+      jwts.push(jwt)
+    }
+    return { jwt: jwts as [string, ...string[]] }
   }
 
   private async retrieve(options: {
@@ -146,26 +246,15 @@ export class IssuanceFlow {
       : token.accessTokenResponse.c_nonce
 
     const batchSize = Math.min(credentialIssuer.batch_credential_issuance?.batch_size ?? 1, BATCH_SIZE)
-    const copyKeys: KeyRef[] = []
-    const proofs: string[] = []
-    for (let index = 0; index < batchSize; index++) {
-      const key = await createKey()
-      const { jwt } = await client.createCredentialRequestJwtProof({
-        issuerMetadata,
-        credentialConfigurationId: configurationId,
-        nonce,
-        signer: signerFor(key),
-      })
-      copyKeys.push(key)
-      proofs.push(jwt)
-    }
+    const unusedKeys: KeyRef[] = []
+    for (let index = 0; index < batchSize; index++) unusedKeys.push(await createKey())
 
     const { credentialResponse } = await client.retrieveCredentials({
       issuerMetadata,
       credentialConfigurationId: configurationId,
       accessToken: token.accessTokenResponse.access_token,
       dpop: token.dpop,
-      proofs: { jwt: proofs as [string, ...string[]] },
+      proofs: await this.createProofs({ issuerMetadata, configurationId, nonce, keys: unusedKeys }),
     })
     const issued =
       credentialResponse.credentials ?? (credentialResponse.credential ? [credentialResponse.credential] : [])
@@ -173,12 +262,16 @@ export class IssuanceFlow {
 
     const copies: CredentialCopy[] = []
     let first: IssuedCredential | undefined
-    for (const [index, entry] of issued.entries()) {
+    for (const entry of issued) {
       const encoded = typeof entry === 'object' && 'credential' in entry ? entry.credential : entry
-      const key = copyKeys[index]
-      if (typeof encoded !== 'string' || !key)
-        throw new WalletError('issuer_error', 'Unexpected credential in response')
-      const verified = await formats[format].verifyIssued(encoded, key.publicJwk)
+      if (typeof encoded !== 'string') throw new WalletError('issuer_error', 'Unexpected credential in response')
+      const verified = await formats[format].verifyIssued(encoded)
+
+      // The order of the credentials is up to the issuer
+      const { x, y } = verified.holderJwk ?? {}
+      const index = unusedKeys.findIndex(({ publicJwk }) => publicJwk.x === x && publicJwk.y === y)
+      const [key] = index < 0 ? [] : unusedKeys.splice(index, 1)
+      if (!key) throw new WalletError('issuer_error', 'The credential is not bound to a key it was requested for')
       first ??= verified
       copies.push({ encoded, keyId: key.keyId, uses: 0 })
     }
@@ -204,6 +297,20 @@ export class IssuanceFlow {
       createdAt: Date.now(),
     }
   }
+}
+
+function authorizationServerFor(offer: CredentialOfferObject, { authorizationServers }: IssuerMetadataResult) {
+  const issuer = offer.grants?.[preAuthorizedCodeGrantIdentifier]?.authorization_server
+  return issuer ? authorizationServers.find((server) => server.issuer === issuer) : authorizationServers[0]
+}
+
+/** How the issuer wants the keys to be proven. `attestation` is set when it needs a key attestation for that. */
+function keyProof({ proof_types_supported: types }: CredentialConfigurationSupported) {
+  if (!types || types.jwt) return { type: 'jwt', attestation: types?.jwt?.key_attestations_required } as const
+  if (types.attestation) {
+    return { type: 'attestation', attestation: types.attestation.key_attestations_required ?? {} } as const
+  }
+  throw new WalletError('unsupported', `The proof types '${Object.keys(types).join(', ')}' are not supported`)
 }
 
 function configurationName(id: string, configuration: CredentialConfigurationSupported | undefined): string {

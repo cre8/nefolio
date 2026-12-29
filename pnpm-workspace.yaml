@@ -2,8 +2,8 @@ packages:
   - apps/*
   - packages/*
 
-# Exact versions: most of these are below 1.0 and break in minor releases.
 catalog:
+  "@hono/node-server": 2.2.0
   "@openid4vc/oauth2": 0.12.0
   "@openid4vc/openid4vci": 0.12.0
   "@openid4vc/openid4vp": 0.12.0
@@ -11,10 +11,10 @@ catalog:
   "@owf/identity-common": 0.12.0
   "@owf/jose": 0.12.0
   "@owf/mdoc": 0.12.0
+  "@owf/token-status-list": 0.12.0
   "@owf/x509": 0.12.0
   "@sd-jwt/sd-jwt-vc": 0.25.2
   dcql: 6.0.0
   hono: 5.0.6
-  "@hono/node-server": 2.2.0
   jose: 6.3.1
   zod: 4.6.7

@@ -1,80 +1,155 @@
 import type { CredentialFormatId, PartyView } from '@wallet/core'
-import type { ComponentProps, ReactNode } from 'react'
+import { CircleAlert, ShieldAlert, ShieldCheck, X } from 'lucide-react'
+import { type ComponentProps, type ReactNode, useEffect, useRef } from 'react'
+import { claimLabel, claimText, isImage, shortIdentifier } from './format.ts'
 
 const BUTTON = {
-  primary: 'bg-blue-700 text-white hover:bg-blue-800',
-  secondary: 'border border-slate-300 bg-white hover:bg-slate-100',
+  primary: 'bg-action text-on-action hover:opacity-90',
+  secondary: 'bg-surface text-ink ring-1 ring-line ring-inset hover:bg-ground',
+  danger: 'bg-bad text-on-bad hover:opacity-90',
 }
+
+const BUTTON_BASE =
+  'flex min-h-12 w-full items-center justify-center gap-2 rounded-full px-5 py-3 font-semibold transition active:scale-[0.98]'
 
 export function Button({
   variant = 'primary',
   ...props
 }: Omit<ComponentProps<'button'>, 'className'> & { variant?: keyof typeof BUTTON }) {
+  return <button type="button" {...props} className={`${BUTTON_BASE} ${BUTTON[variant]} disabled:opacity-50`} />
+}
+
+export const LinkButton = (props: Omit<ComponentProps<'a'>, 'className'>) => (
+  <a {...props} className={`${BUTTON_BASE} ${BUTTON.primary}`} />
+)
+
+export const IconButton = ({ label, ...props }: Omit<ComponentProps<'button'>, 'className'> & { label: string }) => (
+  <button
+    type="button"
+    aria-label={label}
+    {...props}
+    className="grid size-11 shrink-0 place-items-center rounded-full bg-surface text-ink ring-1 ring-line ring-inset hover:bg-ground disabled:opacity-50"
+  />
+)
+
+export const INPUT = 'w-full rounded-xl border border-line bg-surface px-4 py-3 text-base placeholder:text-muted'
+
+export const Field = ({ label, children }: { label: string; children: ReactNode }) => (
+  // biome-ignore lint/a11y/noLabelWithoutControl: the control is in the children
+  <label className="flex flex-col gap-2">
+    <span className="font-medium text-sm">{label}</span>
+    {children}
+  </label>
+)
+
+/** A sheet over the wallet. As a native dialog it keeps the focus, and closes with Escape or the back button. */
+export function Sheet(props: {
+  title: string
+  onClose: () => void
+  /** While something is sent the sheet has to stay. */
+  busy?: boolean
+  footer?: ReactNode
+  children: ReactNode
+}) {
+  const { title, onClose, busy = false, footer, children } = props
+  const dialog = useRef<HTMLDialogElement>(null)
+
+  useEffect(() => {
+    const element = dialog.current
+    element?.showModal()
+    return () => element?.close()
+  }, [])
+
   return (
-    <button
-      type="button"
-      {...props}
-      className={`rounded-lg px-4 py-2.5 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-50 ${BUTTON[variant]}`}
-    />
+    <dialog
+      ref={dialog}
+      aria-label={title}
+      onCancel={(event) => {
+        event.preventDefault()
+        if (!busy) onClose()
+      }}
+      className="mx-auto mt-auto mb-0 max-h-[94dvh] w-full max-w-lg animate-rise overflow-hidden rounded-t-3xl bg-ground text-ink backdrop:bg-black/50 sm:mb-auto sm:rounded-3xl"
+    >
+      <div className="flex max-h-[94dvh] flex-col">
+        <header className="flex items-center justify-between gap-4 px-5 pt-5 pb-3">
+          <h2 className="font-semibold text-xl">{title}</h2>
+          <IconButton label="Close" onClick={onClose} disabled={busy}>
+            <X size={20} />
+          </IconButton>
+        </header>
+        <div className="min-h-0 space-y-4 overflow-y-auto px-5 pt-1 pb-5">{children}</div>
+        {footer && (
+          <footer className="border-line border-t bg-ground px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+            {footer}
+          </footer>
+        )}
+      </div>
+    </dialog>
   )
 }
 
-export const INPUT =
-  'w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 focus-visible:outline-2 focus-visible:outline-blue-700'
-
-export const Card = ({ children }: { children: ReactNode }) => (
-  <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">{children}</section>
+export const Panel = ({ children }: { children: ReactNode }) => (
+  <section className="rounded-2xl bg-surface p-4">{children}</section>
 )
 
 export const ErrorMessage = ({ error }: { error: Error | null }) =>
   error && (
-    <p role="alert" className="break-words rounded-lg bg-red-50 p-3 text-red-800 text-sm">
-      {error.message}
+    <p role="alert" className="flex gap-3 rounded-2xl bg-bad p-4 text-on-bad text-sm">
+      <CircleAlert size={20} className="shrink-0" />
+      <span className="min-w-0 break-words">{error.message}</span>
     </p>
   )
 
 export function Party({ label, party }: { label: string; party: PartyView }) {
+  const { trusted, reason } = party.trust
+
   return (
-    <Card>
-      <p className="text-slate-600 text-sm">{label}</p>
-      {party.name && <p className="font-semibold text-lg">{party.name}</p>}
-      <p className="break-all text-slate-600 text-sm">{party.identifier}</p>
+    <section className="overflow-hidden rounded-2xl bg-surface">
+      <div className="p-4">
+        <p className="text-muted text-sm">{label}</p>
+        <p className="break-words font-semibold text-lg">{party.name ?? shortIdentifier(party.identifier)}</p>
+        {party.name && <p className="break-all text-muted text-sm">{shortIdentifier(party.identifier)}</p>}
+      </div>
       <p
-        className={`rounded-lg p-3 text-sm ${party.trust.trusted ? 'bg-green-50 text-green-900' : 'bg-amber-50 text-amber-900'}`}
+        className={`flex items-center gap-2 px-4 py-3 text-sm ${trusted ? 'bg-good text-on-good' : 'bg-warn text-on-warn'}`}
       >
-        {party.trust.trusted ? 'Trusted' : 'Not verified'}: {party.trust.reason}
+        {trusted ? <ShieldCheck size={18} className="shrink-0" /> : <ShieldAlert size={18} className="shrink-0" />}
+        <span>
+          <strong className="font-semibold">{trusted ? 'Trusted' : 'Not verified'}.</strong> {reason}
+        </span>
       </p>
-    </Card>
+    </section>
   )
 }
 
-const isImage = (value: unknown): value is string => typeof value === 'string' && value.startsWith('data:image/')
+function ClaimValue({ name, value }: { name: string; value: unknown }) {
+  if (isImage(value)) return <img src={value} alt={claimLabel(name)} className="max-h-36 min-w-12 rounded-lg" />
+  if (Array.isArray(value) && value.every((entry) => typeof entry !== 'object')) return value.map(claimText).join(', ')
+  if (typeof value === 'object' && value !== null) {
+    return <ClaimList claims={value as Record<string, unknown>} nested />
+  }
+  return claimText(value)
+}
+
+function ClaimList({ claims, nested = false }: { claims: Record<string, unknown>; nested?: boolean }) {
+  return (
+    <dl className={nested ? 'mt-1 space-y-2 border-line border-l-2 pl-3' : 'divide-y divide-line'}>
+      {Object.entries(claims).map(([name, value]) => (
+        <div key={name} className={nested ? '' : 'py-3 first:pt-0 last:pb-0'}>
+          <dt className="text-muted text-sm">{claimLabel(name)}</dt>
+          <dd className="break-words font-medium">
+            <ClaimValue name={name} value={value} />
+          </dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
 
 export function Claims({ format, claims }: { format: CredentialFormatId; claims: Record<string, unknown> }) {
-  const groups = format === 'mso_mdoc' ? Object.entries(claims) : [['', claims] as const]
-  if (!groups.some(([, group]) => Object.keys(group as object).length > 0)) {
-    return <p className="text-slate-600 text-sm">No personal data</p>
-  }
-
-  return groups.map(([namespace, group]) => (
-    <div key={namespace} className="space-y-1">
-      {namespace && <p className="break-all text-slate-600 text-xs">{namespace}</p>}
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-        {Object.entries(group as Record<string, unknown>).map(([name, value]) => (
-          <div key={name} className="contents">
-            <dt className="text-slate-600">{name}</dt>
-            <dd className="min-w-0 break-words font-medium">
-              {isImage(value) ? (
-                <img src={value} alt={name} className="max-h-32 rounded" />
-              ) : typeof value === 'object' ? (
-                JSON.stringify(value)
-              ) : (
-                String(value)
-              )}
-            </dd>
-          </div>
-        ))}
-      </dl>
-    </div>
-  ))
+  const groups = format === 'mso_mdoc' ? Object.values(claims) : [claims]
+  const filled = groups.filter((group) => Object.keys(group as object).length > 0) as Record<string, unknown>[]
+  if (filled.length === 0) return <p className="text-muted">No personal data</p>
+  // biome-ignore lint/suspicious/noArrayIndexKey: the namespaces of one credential, which don't change
+  return filled.map((group, index) => <ClaimList key={index} claims={group} />)
 }

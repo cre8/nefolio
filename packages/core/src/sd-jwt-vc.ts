@@ -48,7 +48,7 @@ export class SdJwtVcFormat implements CredentialFormat {
     return this.options.crypto.hash
   }
 
-  async verifyIssued(compact: string, holderJwk: Jwk): Promise<IssuedCredential> {
+  async verifyIssued(compact: string): Promise<IssuedCredential> {
     let x5c: string[] | undefined
 
     const instance = new SdJwtVcInstance({
@@ -74,13 +74,10 @@ export class SdJwtVcFormat implements CredentialFormat {
 
     // `validate` leaves out the status list, which says whether the credential is still valid, not whether it is genuine
     const { payload } = await instance.validate(compact)
-    const cnfJwk = (payload.cnf as { jwk?: Jwk } | undefined)?.jwk
-    if (cnfJwk?.x !== holderJwk.x || cnfJwk?.y !== holderJwk.y) {
-      throw new WalletError('issuer_error', 'The credential is not bound to the key it was requested for')
-    }
     return {
       type: payload.vct,
       claims: payload as Record<string, unknown>,
+      holderJwk: (payload.cnf as { jwk?: Jwk } | undefined)?.jwk,
       issuer: typeof payload.iss === 'string' ? payload.iss : undefined,
       x5c,
     }

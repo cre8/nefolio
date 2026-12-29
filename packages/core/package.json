@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./provider": "./src/provider.ts",
     "./webcrypto": "./src/webcrypto.ts"
   },
   "scripts": {
@@ -17,6 +18,7 @@
     "@owf/identity-common": "catalog:",
     "@owf/jose": "catalog:",
     "@owf/mdoc": "catalog:",
+    "@owf/token-status-list": "catalog:",
     "@owf/x509": "catalog:",
     "@sd-jwt/sd-jwt-vc": "catalog:",
     "dcql": "catalog:",

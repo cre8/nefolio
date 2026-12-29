@@ -14,7 +14,7 @@ import {
 } from '@owf/mdoc'
 import { parseCertificate, toPem } from '@owf/x509'
 import type { ClaimQuery } from './disclosure.ts'
-import { WalletError, withErrorCode } from './error.ts'
+import { withErrorCode } from './error.ts'
 import type { CredentialFormat, IssuedCredential, PresentationBinding } from './format.ts'
 import type { KeyStore, WalletCrypto } from './types.ts'
 
@@ -43,7 +43,7 @@ export class MdocFormat implements CredentialFormat {
     this.options = options
   }
 
-  async verifyIssued(encoded: string, holderJwk: Jwk): Promise<IssuedCredential> {
+  async verifyIssued(encoded: string): Promise<IssuedCredential> {
     const issuerSigned = IssuerSigned.fromEncodedForOid4Vci(encoded)
     const { mobileSecurityObject, certificateChain } = issuerSigned.issuerAuth
 
@@ -52,13 +52,10 @@ export class MdocFormat implements CredentialFormat {
       { issuerSigned, disableCertificateChainValidation: true, status: { disableValidation: true } },
       this.context()
     )
-    const deviceKey = mobileSecurityObject.deviceKeyInfo.deviceKey.jwk
-    if (deviceKey.x !== holderJwk.x || deviceKey.y !== holderJwk.y) {
-      throw new WalletError('issuer_error', 'The credential is not bound to the key it was requested for')
-    }
     return {
       type: mobileSecurityObject.docType,
       claims: readClaims(issuerSigned),
+      holderJwk: mobileSecurityObject.deviceKeyInfo.deviceKey.jwk as Jwk,
       x5c: certificateChain.map((certificate) => base64.encode(certificate)),
     }
   }

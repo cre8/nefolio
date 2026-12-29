@@ -18,8 +18,8 @@ export default defineConfig(({ mode }) => ({
         short_name: 'Test Wallet',
         description: 'A wallet to test EUDI issuers and verifiers with',
         display: 'standalone',
-        theme_color: '#1d4ed8',
-        background_color: '#f8fafc',
+        theme_color: '#eceef3',
+        background_color: '#eceef3',
         icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
       },
       // Only the app itself is cached. Credentials stay on the server

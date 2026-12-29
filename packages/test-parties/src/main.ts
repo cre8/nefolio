@@ -1,10 +1,21 @@
 import { serve } from '@hono/node-server'
-import { createTestParties, MDOC_DCQL_QUERY } from './index.ts'
+import { type ConfigurationId, createTestParties, MDOC_DCQL_QUERY } from './index.ts'
 
 const port = Number(process.env.TEST_PARTIES_PORT ?? 3100)
-const parties = await createTestParties({ baseUrl: `http://localhost:${port}` })
+// The wallet that runs next to it, as set up by `pnpm dev`
+const walletUrl = process.env.WALLET_URL ?? 'http://localhost:5173'
+const parties = await createTestParties({
+  baseUrl: `http://localhost:${port}`,
+  trustedWalletProviders: async () => {
+    const response = await fetch(`${walletUrl}/api/wallet-provider/certificate.pem`)
+    if (!response.ok) throw new Error(`Could not get the certificate of the wallet provider: ${response.status}`)
+    return [await response.text()]
+  },
+})
 
 const isMdoc = (format: string | undefined) => format === 'mdoc'
+const configurationId = (mdoc: boolean, attested: boolean): ConfigurationId =>
+  attested ? (mdoc ? 'pid-attestation-proof' : 'pid-attested') : mdoc ? 'pid-mdoc' : 'pid'
 
 // Returns a fresh link on every request, to paste into the wallet
 parties.app
@@ -12,7 +23,7 @@ parties.app
     c.text(
       parties.createOffer({
         txCode: c.req.query('tx_code'),
-        configurationId: isMdoc(c.req.query('format')) ? 'pid-mdoc' : 'pid',
+        configurationId: configurationId(isMdoc(c.req.query('format')), c.req.query('attested') !== undefined),
       })
     )
   )
@@ -26,7 +37,9 @@ parties.app
   )
 
 serve({ fetch: parties.app.fetch, port }, () => {
-  console.log(`Credential offer:      curl http://localhost:${port}/offer   (?tx_code=1234 to require a code)`)
+  console.log(
+    `Credential offer:      curl http://localhost:${port}/offer   (?tx_code=1234 for a code, ?attested to require a key attestation)`
+  )
   console.log(`Presentation request:  curl http://localhost:${port}/request   (?signed for a signed request)`)
   console.log('Add format=mdoc to either for an mdoc instead of an SD-JWT VC')
 })

@@ -1,4 +1,5 @@
 import { createTestParties } from '@wallet/test-parties'
+import { decodeProtectedHeader } from 'jose'
 import { beforeEach, expect, test } from 'vitest'
 import { createApp } from './app.ts'
 import type { Auth } from './auth.ts'
@@ -17,9 +18,13 @@ beforeEach(async () => {
     .values(
       ['alice', 'bob'].map((id) => ({ id, name: id, email: `${id}@wallet.invalid`, createdAt: now, updatedAt: now }))
     )
-  parties = await createTestParties({ baseUrl: 'https://parties.example' })
+  parties = await createTestParties({
+    baseUrl: 'https://parties.example',
+    trustedWalletProviders: async () => [await (await app.request('/api/wallet-provider/certificate.pem')).text()],
+  })
   app = createApp({
     db,
+    webUrl: 'https://wallet.example',
     // The passkey login needs a browser. Here a header names the user that is signed in
     auth: {
       api: {
@@ -62,6 +67,27 @@ test('receives and presents a credential with the database stores', async () => 
   expect(JSON.stringify(list.body)).not.toContain('compact')
   expect(await call('alice', 'DELETE', `/api/credentials/${list.body[0].id}`)).toMatchObject({ status: 204 })
   expect((await call('alice', 'GET', '/api/credentials')).body).toEqual([])
+})
+
+test('attests the wallet with a provider that stays the same', async () => {
+  const [certificate, again] = await Promise.all(
+    [1, 2].map(async () => (await app.request('/api/wallet-provider/certificate.pem')).text())
+  )
+  expect(certificate).toContain('BEGIN CERTIFICATE')
+  expect(again).toBe(certificate)
+
+  parties.settings.requireWalletAttestation = true
+  const input = parties.createOffer({ configurationId: 'pid-attested' })
+  const offer = await call('alice', 'POST', '/api/requests', { input })
+  expect(await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})).toMatchObject({ status: 200 })
+
+  // The list that the attestations refer to
+  const { uri } = (parties.attestations.wallet[0] as { client_status: { status: { status_list: { uri: string } } } })
+    .client_status.status.status_list
+  expect(uri).toBe('https://wallet.example/api/wallet-provider/status-list')
+  const list = await app.request(new URL(uri).pathname)
+  expect(list.headers.get('Content-Type')).toBe('application/statuslist+jwt')
+  expect(decodeProtectedHeader(await list.text())).toMatchObject({ typ: 'statuslist+jwt', x5c: [expect.any(String)] })
 })
 
 test('keeps users apart', async () => {
