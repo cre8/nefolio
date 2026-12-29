@@ -1,6 +1,6 @@
 import type { Jwk } from '@owf/jose'
 import type { TrustListCache, TrustListState } from './trust-lists.ts'
-import type { KeyStore, PendingRequest, StoredCredential, WalletStorage } from './types.ts'
+import type { HistoryEntry, KeyStore, PendingRequest, StoredCredential, WalletStorage } from './types.ts'
 import { generateEs256KeyPair, signEs256 } from './webcrypto.ts'
 
 export function createMemoryTrustListCache(): TrustListCache {
@@ -15,6 +15,7 @@ export function createMemoryTrustListCache(): TrustListCache {
 export function createMemoryStores(): { storage: WalletStorage; keys: KeyStore; keyCount: () => number } {
   const credentials = new Map<string, StoredCredential>()
   const requests = new Map<string, PendingRequest>()
+  const history = new Map<string, HistoryEntry>()
   const privateJwks = new Map<string, Jwk>()
 
   return {
@@ -45,6 +46,10 @@ export function createMemoryStores(): { storage: WalletStorage; keys: KeyStore; 
         requests.delete(id)
         return request
       },
+      getRequest: async (id) => structuredClone(requests.get(id)),
+      listHistory: async () => structuredClone([...history.values()].sort((a, b) => b.createdAt - a.createdAt)),
+      saveHistoryEntry: async (entry) => void history.set(entry.id, structuredClone(entry)),
+      deleteHistoryEntry: async (id) => void history.delete(id),
     },
   }
 }

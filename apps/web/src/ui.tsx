@@ -1,7 +1,7 @@
 import type { ClaimLabel, CredentialFormatId, CredentialStatus, PartyView, RegistrationView } from '@wallet/core'
 import { CircleAlert, ShieldAlert, ShieldCheck, X } from 'lucide-react'
 import { type ComponentProps, type ReactNode, useEffect, useRef } from 'react'
-import { claimLabel, claimText, isImage, issuerLabel, shortIdentifier } from './format.ts'
+import { claimLabel, claimText, isImage, issuerLabel, partyName } from './format.ts'
 
 const BUTTON = {
   primary: 'bg-action text-on-action hover:opacity-90',
@@ -100,15 +100,14 @@ export const ErrorMessage = ({ error }: { error: Error | null }) =>
     </p>
   )
 
-export function Party({ label, party }: { label: string; party: PartyView }) {
+export function Party({ label, party }: { label: string; party: Omit<PartyView, 'signed'> }) {
   const { trusted, reason } = party.trust
 
   return (
     <section className="overflow-hidden rounded-2xl bg-surface">
       <div className="p-4">
         <p className="text-muted text-sm">{label}</p>
-        <p className="break-words font-semibold text-lg">{party.name ?? shortIdentifier(party.identifier)}</p>
-        {party.name && <p className="break-all text-muted text-sm">{shortIdentifier(party.identifier)}</p>}
+        <p className="break-words font-semibold text-lg">{partyName(party)}</p>
       </div>
       <p
         className={`flex items-center gap-2 px-4 py-3 text-sm ${trusted ? 'bg-good text-on-good' : 'bg-warn text-on-warn'}`}
@@ -220,6 +219,34 @@ export function Claims(props: {
   return filled.map(([path, group]) => (
     <ClaimList key={path.join()} labels={labels} path={path} claims={group as Record<string, unknown>} />
   ))
+}
+
+/** Which claims there are, when their values are not known. */
+export function ClaimNames({ format, claims }: { format: CredentialFormatId; claims: ClaimLabel[] }) {
+  const groups = new Map<string, { name?: string; parts: string[] }>()
+  for (const { path } of claims) {
+    // Without the namespace of an mdoc, and what stands for the entries of an array
+    const names = path.filter((part) => typeof part === 'string').slice(format === 'mso_mdoc' ? 1 : 0)
+    const [first, last] = [names[0], names.at(-1)]
+    if (first === undefined || last === undefined) continue
+    const group = groups.get(first) ?? { parts: [] }
+    groups.set(first, group)
+    const label = issuerLabel(claims, path as (string | number)[]) ?? claimLabel(last)
+    if (names.length > 1) group.parts.push(label)
+    else group.name ??= label
+  }
+  if (groups.size === 0) return <p className="text-muted">Not described by the issuer</p>
+
+  return (
+    <ul className="divide-y divide-line">
+      {[...groups].map(([key, { name, parts }]) => (
+        <li key={key} className="py-2.5 first:pt-0 last:pb-0">
+          <p className="break-words font-medium">{name ?? claimLabel(key)}</p>
+          {parts.length > 0 && <p className="break-words text-muted text-sm">{[...new Set(parts)].join(', ')}</p>}
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 const VALIDITY = {

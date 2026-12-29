@@ -1,9 +1,10 @@
 import { useMutation } from '@tanstack/react-query'
 import type { RequestView } from '@wallet/core'
-import { ScanLine, Settings as SettingsIcon } from 'lucide-react'
+import { History as HistoryIcon, ScanLine, Settings as SettingsIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, auth, unwrap } from './api.ts'
 import { Credentials } from './credentials.tsx'
+import { History } from './history.tsx'
 import { PasteLink, Scanner } from './receive-request.tsx'
 import { AuthorizationResponse, RequestSheet } from './request-sheet.tsx'
 import { Settings } from './settings.tsx'
@@ -22,7 +23,7 @@ export function App() {
 }
 
 function Home({ name }: { name: string }) {
-  const [sheet, setSheet] = useState<'scan' | 'paste' | 'settings'>()
+  const [sheet, setSheet] = useState<'scan' | 'paste' | 'history' | 'settings'>()
   const [request, setRequest] = useState<RequestView>()
   const [response, setResponse] = useState(authorizationResponse)
   // Only now, as the user may have to sign in first, and reload the page while they do. It is not kept in the history
@@ -51,9 +52,14 @@ function Home({ name }: { name: string }) {
           <p className="text-muted text-sm">Test wallet</p>
           <h1 className="truncate font-semibold text-2xl leading-tight">{name}</h1>
         </div>
-        <IconButton label="Settings" onClick={() => open('settings')}>
-          <SettingsIcon size={20} />
-        </IconButton>
+        <div className="flex gap-2">
+          <IconButton label="History" onClick={() => open('history')}>
+            <HistoryIcon size={20} />
+          </IconButton>
+          <IconButton label="Settings" onClick={() => open('settings')}>
+            <SettingsIcon size={20} />
+          </IconButton>
+        </div>
       </header>
 
       <main className="flex-1 px-5 pb-6">
@@ -91,6 +97,7 @@ function Home({ name }: { name: string }) {
           error={receive.error}
         />
       )}
+      {sheet === 'history' && <History onClose={close} />}
       {sheet === 'settings' && <Settings onClose={close} />}
       {response && <AuthorizationResponse url={response} onClose={() => setResponse(undefined)} />}
       {request && (

@@ -50,6 +50,20 @@ const json = <Schema extends z.ZodType>(schema: Schema) =>
     return result.data
   })
 
+function imageResponse(image: Response | undefined): Response {
+  const type = image?.headers.get('content-type') ?? ''
+  if (!image?.body || !type.startsWith('image/')) return new Response(null, { status: 404 })
+  return new Response(image.body, {
+    headers: {
+      'Content-Type': type,
+      'Cache-Control': 'private, max-age=604800, immutable',
+      // An SVG could have scripts, if it is opened by itself
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      'X-Content-Type-Options': 'nosniff',
+    },
+  })
+}
+
 export interface AppOptions {
   db: Database
   auth: Auth
@@ -102,16 +116,12 @@ export function createApp(options: AppOptions) {
     .get('/credentials/statuses', async (c) => c.json(await c.var.wallet.credentialStatuses()))
     // Not loaded from the issuer by the browser, as the issuer would then see when a user opens the wallet
     .get('/credentials/:id/image', async (c) => {
-      const image = await c.var.wallet.fetchImage(c.req.param('id'), c.req.query('url') ?? '')
-      const type = image?.headers.get('content-type') ?? ''
-      if (!image?.body || !type.startsWith('image/')) return c.body(null, 404)
-      return c.body(image.body as ReadableStream, 200, {
-        'Content-Type': type,
-        'Cache-Control': 'private, max-age=604800, immutable',
-        // An SVG could have scripts, if it is opened by itself
-        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
-        'X-Content-Type-Options': 'nosniff',
-      })
+      return imageResponse(await c.var.wallet.fetchImage(c.req.param('id'), c.req.query('url') ?? ''))
+    })
+    .get('/history', async (c) => c.json(await c.var.wallet.listHistory()))
+    .delete('/history/:id', async (c) => {
+      await c.var.wallet.deleteHistoryEntry(c.req.param('id'))
+      return c.body(null, 204)
     })
     .get('/trust-lists', async (c) =>
       c.json(
@@ -133,6 +143,9 @@ export function createApp(options: AppOptions) {
     // response is delivered, is up to the client: a scanned QR code here, the Digital Credentials API in a native app.
     .post('/requests', json(zReceive), async (c) =>
       c.json(await c.var.wallet.receiveRequest(c.req.valid('json').input), 201)
+    )
+    .get('/requests/:id/image', async (c) =>
+      imageResponse(await c.var.wallet.fetchOfferImage(c.req.param('id'), c.req.query('url') ?? ''))
     )
     // The user confirms with a passkey what they are about to share
     .post('/requests/:id/confirmation', json(zSelection), async (c) =>

@@ -1,7 +1,7 @@
 import type { KeyStore, WalletStorage } from '@wallet/core'
 import { generateEs256KeyPair, signEs256 } from '@wallet/core/webcrypto'
-import { and, asc, eq, inArray, lt } from 'drizzle-orm'
-import { credential, type Database, holderKey, pendingRequest } from './schema.ts'
+import { and, asc, desc, eq, inArray, lt } from 'drizzle-orm'
+import { credential, type Database, historyEntry, holderKey, pendingRequest } from './schema.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -9,6 +9,8 @@ const DAY_MS = 24 * 60 * 60 * 1000
 export function createStores(db: Database, userId: string): { storage: WalletStorage; keys: KeyStore } {
   const ownKey = (id: string) => and(eq(holderKey.userId, userId), eq(holderKey.id, id))
   const ownCredential = (id: string) => and(eq(credential.userId, userId), eq(credential.id, id))
+
+  const ownRequest = (id: string) => and(eq(pendingRequest.userId, userId), eq(pendingRequest.id, id))
 
   return {
     keys: {
@@ -57,11 +59,30 @@ export function createStores(db: Database, userId: string): { storage: WalletSto
         await db.insert(pendingRequest).values({ id: data.id, userId, data, createdAt: data.createdAt })
       },
       async takeRequest(id) {
-        const [row] = await db
-          .delete(pendingRequest)
-          .where(and(eq(pendingRequest.userId, userId), eq(pendingRequest.id, id)))
-          .returning()
+        const [row] = await db.delete(pendingRequest).where(ownRequest(id)).returning()
         return row?.data
+      },
+      async getRequest(id) {
+        const [row] = await db.select().from(pendingRequest).where(ownRequest(id))
+        return row?.data
+      },
+      async listHistory() {
+        const rows = await db
+          .select()
+          .from(historyEntry)
+          .where(eq(historyEntry.userId, userId))
+          .orderBy(desc(historyEntry.createdAt))
+        return rows.map(({ data }) => data)
+      },
+      async saveHistoryEntry(data) {
+        const { id, createdAt } = data
+        await db
+          .insert(historyEntry)
+          .values({ id, userId, data, createdAt })
+          .onConflictDoUpdate({ target: [historyEntry.userId, historyEntry.id], set: { data, createdAt } })
+      },
+      async deleteHistoryEntry(id) {
+        await db.delete(historyEntry).where(and(eq(historyEntry.userId, userId), eq(historyEntry.id, id)))
       },
     },
   }

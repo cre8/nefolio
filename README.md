@@ -17,11 +17,13 @@ A cloud wallet to test EUDI issuers and verifiers with. It is built on the packa
 - Choose between credentials when a verifier accepts several, and only offer those of the issuers it trusts
   (`trusted_authorities` with `aki` or `etsi_tl`)
 - Show credentials as their issuers design them, with names and labels in the language of the browser, and mark expired,
-  revoked and suspended ones
+  revoked and suspended ones. An offer shows the card and which data the credential will have
 - Check issuers and verifiers against trust lists, and what they registered, see [Trust](#trust)
 - Sign in with a passkey, scan or paste a request, and see the exact claims before they are shared
 - Confirm each presentation with the passkey. What it signs is bound to the request and to what you selected, so the server
   only signs what you confirmed
+- Look up in the history what you received, shared, declined and deleted, and what failed. As the Architecture and Reference
+  Framework requires, it has which data was shared but not the values
 
 Not yet: the Digital Credentials API and proximity (both need a native app), deferred issuance, encrypted credential
 responses, transaction data, getting new copies when they are used up, and telling the issuer that a credential was
@@ -57,7 +59,7 @@ For parties without a trust list, name the URL of a root certificate (PEM) and w
 - **Credentials** are trusted when their signer is on the list of PID providers for a PID, and on one of the lists of
   Pub-EAA, EAA or mDL providers for anything else.
 - **Registration certificates** (ETSI TS 119 475) in `verifier_info` or `issuer_info` show the registered purpose, and a
-  warning when the party asks for or offers more than it registered. They have to be from a registrar on a list of WRPRC
+  warning when the party asks for or offers more than it registered. The wallet calls the party what it is called there. They have to be from a registrar on a list of WRPRC
   providers, belong to the access certificate, and not be revoked.
 
 None of this blocks a request: the wallet shows the result, and the user decides. With `REQUIRE_TRUSTED_VERIFIERS=true`

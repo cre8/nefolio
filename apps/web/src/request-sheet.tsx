@@ -2,12 +2,24 @@ import { startAuthentication } from '@simplewebauthn/browser'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApproveResult, OfferResult, OfferView, PresentationView, RequestView } from '@wallet/core'
 import { BadgeCheck, Check, ExternalLink, Fingerprint, KeyRound } from 'lucide-react'
-import { type FormEvent, useEffect, useId, useState } from 'react'
+import { type FormEvent, Fragment, useEffect, useId, useState } from 'react'
 import { api, unwrap } from './api.ts'
-import { CredentialCard } from './credential-card.tsx'
+import { CredentialCard, StoredCredentialCard } from './credential-card.tsx'
 import { useCredentialNames, useProblems } from './credentials.tsx'
-import { claimLabel } from './format.ts'
-import { Button, Claims, ErrorMessage, Field, INPUT, LinkButton, Panel, Party, ProblemMessage, Sheet } from './ui.tsx'
+import { claimLabel, displayOf, partyName } from './format.ts'
+import {
+  Button,
+  ClaimNames,
+  Claims,
+  ErrorMessage,
+  Field,
+  INPUT,
+  LinkButton,
+  Panel,
+  Party,
+  ProblemMessage,
+  Sheet,
+} from './ui.tsx'
 
 export function RequestSheet(props: {
   request: RequestView
@@ -47,7 +59,7 @@ export function RequestSheet(props: {
   const receives = request.type === 'presentation' && request.forIssuance
 
   if (approve.data && approve.data.type !== 'authorization' && approve.data.type !== 'presentation_required') {
-    const verifier = request.type === 'presentation' ? request.verifier.name : undefined
+    const verifier = request.type === 'presentation' ? partyName(request.verifier) : undefined
     return <Result verifier={verifier} result={approve.data} onClose={onClose} />
   }
 
@@ -125,14 +137,20 @@ function Offer(props: { request: OfferView; txCode: string; onTxCode: (code: str
 
   return (
     <>
-      {request.credentials.map(({ configurationId, name, format, display }) => (
-        <CredentialCard
-          key={configurationId}
-          name={name}
-          format={format}
-          display={display}
-          issuer={request.issuer.identifier}
-        />
+      {request.credentials.map(({ configurationId, name, format, display, claims }) => (
+        <Fragment key={configurationId}>
+          <CredentialCard
+            images={{ type: 'requests', id: request.id }}
+            name={name}
+            format={format}
+            display={display}
+            issuer={partyName(request.issuer)}
+          />
+          <Panel>
+            <h3 className="mb-3 font-semibold">Data in this credential</h3>
+            <ClaimNames format={format} claims={claims} />
+          </Panel>
+        </Fragment>
       ))}
       {request.txCode && (
         <Panel>
@@ -336,10 +354,19 @@ function Result(props: {
         </span>
         <p className="text-balance text-lg">
           {result.type === 'offer'
-            ? `${result.credentials.map(({ name }) => name).join(', ')} is now in your wallet.`
+            ? `${result.credentials.map((credential) => displayOf(credential).name).join(', ')} is now in your wallet.`
             : `${verifier ?? 'The verifier'} received your data.`}
         </p>
       </div>
+      {result.type === 'offer' &&
+        result.credentials.map((credential) => (
+          <Fragment key={credential.id}>
+            <StoredCredentialCard credential={credential} />
+            <Panel>
+              <Claims format={credential.format} claims={credential.claims} labels={credential.claimLabels} />
+            </Panel>
+          </Fragment>
+        ))}
     </Sheet>
   )
 }

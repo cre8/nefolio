@@ -1,6 +1,6 @@
-import type { CredentialDisplay, CredentialFormatId } from '@wallet/core'
+import type { CredentialDisplay, CredentialFormatId, CredentialView } from '@wallet/core'
 import { useState } from 'react'
-import { displayOf, FORMAT_NAMES, flatClaims, imageUrl, shortIdentifier } from './format.ts'
+import { displayOf, FORMAT_NAMES, flatClaims, imageUrl, partyName } from './format.ts'
 import { type Problem, problemLabel } from './ui.tsx'
 
 const COLORS = ['#2743d6', '#0a6c68', '#86285f', '#b03e1f', '#4a3aa8', '#1f5c8f']
@@ -45,8 +45,8 @@ function Guilloche({ seed }: { seed: number }) {
 }
 
 export interface CardData {
-  /** Of a credential in the wallet. Without it the images of the issuer are not shown. */
-  id?: string
+  /** Where the images of the issuer are from: a credential in the wallet, or an offer. Without it they are not shown. */
+  images?: Parameters<typeof imageUrl>[0]
   name: string
   format: CredentialFormatId
   issuer: string
@@ -69,12 +69,22 @@ function IssuerImage({ src, className }: { src: string; className: string }) {
   return failed ? null : <img src={src} alt="" className={className} onError={() => setFailed(true)} />
 }
 
-export function CredentialCard({ id, name, format, issuer, claims = {}, display, problem }: CardData) {
+/** The card of a credential in the wallet. */
+export const StoredCredentialCard = ({ credential, problem }: { credential: CredentialView; problem?: Problem }) => (
+  <CredentialCard
+    {...credential}
+    images={{ type: 'credentials', id: credential.id }}
+    issuer={partyName({ name: credential.issuerName, identifier: credential.credentialIssuer })}
+    problem={problem}
+  />
+)
+
+export function CredentialCard({ images, name, format, issuer, claims = {}, display, problem }: CardData) {
   const seed = seedOf(`${format} ${name}`)
   const { given_name, family_name } = flatClaims(format, claims)
   const holder = [given_name, family_name].filter((part) => typeof part === 'string').join(' ')
   const look = displayOf({ name, display })
-  const background = id && look.backgroundImage ? imageUrl(id, look.backgroundImage) : undefined
+  const background = images && look.backgroundImage ? imageUrl(images, look.backgroundImage) : undefined
   const color = look.backgroundColor ?? (COLORS[seed % COLORS.length] as string)
   const textColor = (look.backgroundColor && look.textColor) ?? readableOn(color)
 
@@ -86,12 +96,12 @@ export function CredentialCard({ id, name, format, issuer, claims = {}, display,
       {!background && <Guilloche seed={seed} />}
       <div className={`relative flex items-start justify-between gap-3 px-5 ${background ? 'py-3.5' : 'pt-5'}`}>
         <div className="flex min-w-0 items-center gap-3">
-          {id && look.logo && (
-            <IssuerImage src={imageUrl(id, look.logo)} className="size-10 shrink-0 rounded-lg object-contain" />
+          {images && look.logo && (
+            <IssuerImage src={imageUrl(images, look.logo)} className="size-10 shrink-0 rounded-lg object-contain" />
           )}
           <div className="min-w-0">
             <p className="truncate font-semibold text-lg leading-tight">{look.name}</p>
-            <p className="truncate text-sm">{shortIdentifier(issuer)}</p>
+            <p className="truncate text-sm">{issuer}</p>
           </div>
         </div>
         <span className="shrink-0 rounded-full bg-black/60 px-2.5 py-1 font-medium text-white text-xs">

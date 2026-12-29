@@ -3,7 +3,7 @@ import type { CredentialStatus, CredentialView } from '@wallet/core'
 import { ChevronDown, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, unwrap } from './api.ts'
-import { CredentialCard } from './credential-card.tsx'
+import { StoredCredentialCard } from './credential-card.tsx'
 import { displayOf, FORMAT_NAMES } from './format.ts'
 import { Button, Claims, ErrorMessage, Panel, type Problem, ProblemMessage, problemOf, Sheet } from './ui.tsx'
 
@@ -71,7 +71,7 @@ export function Credentials() {
               onClick={() => setOpenId(credential.id)}
               className="block w-full rounded-2xl transition-transform hover:-translate-y-1.5 focus-visible:-translate-y-1.5"
             >
-              <CredentialCard {...credential} issuer={credential.credentialIssuer} problem={problem(credential.id)} />
+              <StoredCredentialCard credential={credential} problem={problem(credential.id)} />
             </button>
           </li>
         ))}
@@ -115,7 +115,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
         )
       }
     >
-      <CredentialCard {...credential} issuer={credential.credentialIssuer} problem={problem} />
+      <StoredCredentialCard credential={credential} problem={problem} />
       {description && <p className="text-muted">{description}</p>}
       <ProblemMessage problem={problem} />
       <ErrorMessage error={remove.error} />

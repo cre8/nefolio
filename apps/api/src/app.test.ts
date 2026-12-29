@@ -112,7 +112,7 @@ test('attests the wallet with a provider that stays the same', async () => {
 test('trusts the parties on the trust lists, and keeps the lists in the database', async () => {
   const { url } = parties.createPresentationRequest({ signed: true })
   expect(await call('alice', 'POST', '/api/requests', { input: url })).toMatchObject({
-    body: { verifier: { name: 'Test Verifier', trust: { trusted: true }, registration: { valid: true } } },
+    body: { verifier: { name: 'Registered Verifier', trust: { trusted: true }, registration: { valid: true } } },
   })
   expect(await db.select().from(trustList)).toHaveLength(3)
   expect(await call(undefined, 'GET', '/api/trust-lists')).toMatchObject({ status: 401 })
@@ -264,4 +264,27 @@ test('asks for the passkey as well when an issuer asks for a presentation', asyn
   const { request } = await receive({ grant: 'authorization_code', configurationId: 'pid-mdoc' })
   expect(await call('alice', 'POST', `/api/requests/${request.id}/approve`, {})).toMatchObject({ status: 403 })
   expect(await share('alice', request.id)).toMatchObject({ status: 200, body: { type: 'offer' } })
+})
+
+test('keeps the history and the images of an offer to the user', async () => {
+  const offer = await call('alice', 'POST', '/api/requests', { input: parties.createOffer() })
+  const [{ display, claims }] = offer.body.credentials
+  expect(claims).toMatchObject([{ path: ['given_name'] }, { path: ['birthdate'] }])
+  const image = (userId: string, url: string) =>
+    app.request(`/api/requests/${offer.body.id}/image?${new URLSearchParams({ url })}`, {
+      headers: { 'x-user': userId },
+    })
+  const response = await image('alice', display[0].logo)
+  expect([response.status, response.headers.get('content-type')]).toEqual([200, 'image/png'])
+  expect((await image('bob', display[0].logo)).status).toBe(404)
+  expect((await image('alice', 'https://parties.example/other.png')).status).toBe(404)
+
+  await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})
+  const history = await call('alice', 'GET', '/api/history')
+  expect(history.body).toMatchObject([{ id: offer.body.id, type: 'issuance', status: 'completed' }])
+  expect((await call('bob', 'GET', '/api/history')).body).toEqual([])
+  await call('bob', 'DELETE', `/api/history/${offer.body.id}`)
+  expect((await call('alice', 'GET', '/api/history')).body).toHaveLength(1)
+  await call('alice', 'DELETE', `/api/history/${offer.body.id}`)
+  expect((await call('alice', 'GET', '/api/history')).body).toEqual([])
 })

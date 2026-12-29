@@ -31,13 +31,14 @@ export function readDisplay(id: string, configuration: CredentialConfigurationSu
   return display.length > 0 ? display : [{ name: id }]
 }
 
+/** The claims that the issuer describes. Those without a name have no `names`. */
 export function readClaimLabels(configuration: CredentialConfigurationSupported): ClaimLabel[] {
   const metadata = configuration.credential_metadata as Entry | undefined
   return entries(metadata?.claims ?? configuration.claims).flatMap(({ path, display }) => {
     const names = entries(display).flatMap(({ locale, name }) =>
       text(name) ? [{ locale: text(locale), name: String(name) }] : []
     )
-    return Array.isArray(path) && names.length > 0 ? [{ path, names }] : []
+    return Array.isArray(path) && path.length > 0 ? [{ path, names }] : []
   })
 }
 

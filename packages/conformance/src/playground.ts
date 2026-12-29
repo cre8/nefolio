@@ -10,13 +10,6 @@ import { createWallet, REDIRECT_URI } from './wallet.ts'
 const PLAYGROUND_URL = process.env.PLAYGROUND_URL ?? 'http://localhost:8080'
 
 const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString()
-const eudimon = (name: string) => ({
-  credentialId: `eudimon-${name.toLowerCase()}`,
-  claims: {
-    ...{ species: name, nickname: name.toUpperCase(), dex_number: 1, type: 'Test', level: 5 },
-    ...{ trainer_name: 'ERIKA', trainer_id: '00001', move_1: 'One', move_2: 'Two', move_3: 'Three', move_4: 'Four' },
-  },
-})
 
 /** What the pages of the playground send. The mDL is last, as its issuer asks for the PID. */
 const CREDENTIALS: { credentialId: string; [option: string]: unknown }[] = [
@@ -60,14 +53,13 @@ const CREDENTIALS: { credentialId: string; [option: string]: unknown }[] = [
       ...{ training_provider: 'Test', course_date: day(-10).slice(0, 10), valid_until: day(300).slice(0, 10) },
     },
   },
-  eudimon('Ferndon'),
-  eudimon('Cindrex'),
-  eudimon('Ripplo'),
   { credentialId: 'university-diploma' },
   { credentialId: 'mdl-issuance' },
 ]
-/** The playground doesn't issue what these ask for, or only after a won battle. */
-const NOT_ISSUED = /^(supplier-onboarding|eudimon-battle-zaptero|eudimon-zaptero-.+)$/
+/** The playground doesn't issue what these ask for. */
+const NOT_ISSUED = /^supplier-onboarding$/
+/** A game, which is not there to test wallets. */
+const IGNORED = /^eudimon-/
 
 async function api<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(`${PLAYGROUND_URL}/api${path}`, {
@@ -160,5 +152,5 @@ async function present(wallet: Wallet, useCase: string): Promise<string> {
 const wallet = createWallet((process.env.TRUST_LISTS ?? '').split(/\s+/).filter(Boolean))
 for (const credential of CREDENTIALS) await report(credential.credentialId, () => receive(wallet, credential))
 const useCases = await api<{ id: string }[]>('/use-cases')
-for (const { id } of useCases) await report(id, () => present(wallet, id))
+for (const { id } of useCases.filter(({ id }) => !IGNORED.test(id))) await report(id, () => present(wallet, id))
 process.exitCode = failures > 0 ? 1 : 0

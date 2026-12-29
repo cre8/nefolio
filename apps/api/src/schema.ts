@@ -1,4 +1,4 @@
-import type { PendingRequest, StoredCredential, TrustListState } from '@wallet/core'
+import type { HistoryEntry, PendingRequest, StoredCredential, TrustListState } from '@wallet/core'
 import type { WalletProviderIdentity } from '@wallet/core/provider'
 import { type BaseSQLiteDatabase, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
@@ -117,6 +117,17 @@ export const pendingRequest = sqliteTable(
     id: text('id').notNull(),
     userId: userId(),
     data: text('data', { mode: 'json' }).$type<PendingRequest>().notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.id] })]
+)
+
+export const historyEntry = sqliteTable(
+  'history_entry',
+  {
+    id: text('id').notNull(),
+    userId: userId(),
+    data: text('data', { mode: 'json' }).$type<HistoryEntry>().notNull(),
     createdAt: integer('created_at').notNull(),
   },
   (table) => [primaryKey({ columns: [table.userId, table.id] })]

@@ -19,7 +19,7 @@ import { type createCallbacks, randomId, signerFor, type WalletFetch } from './c
 import { inLanguage, readClaimLabels, readDisplay } from './display.ts'
 import { WalletError, withErrorCode } from './error.ts'
 import type { CredentialFormats, IssuedCredential } from './format.ts'
-import { checkRegistration } from './registration.ts'
+import { checkRegistration, registeredName } from './registration.ts'
 import type {
   CredentialCopy,
   CredentialFormatId,
@@ -36,7 +36,7 @@ import type {
 type OfferRequest = Extract<PendingRequest, { type: 'offer' }>
 type AuthorizationRequest = Extract<PendingRequest, { type: 'authorization' }>
 type AccessToken = Awaited<ReturnType<Openid4vciClient['retrievePreAuthorizedCodeAccessTokenFromOffer']>>
-type Offer = Pick<OfferRequest, 'offer' | 'issuerMetadata'>
+type Offer = Pick<OfferRequest, 'offer' | 'issuerMetadata' | 'view'>
 
 /** How many copies of a credential are requested when the issuer supports batches. */
 const BATCH_SIZE = 5
@@ -142,7 +142,7 @@ export class IssuanceFlow {
         id: base.id,
         issuer: {
           identifier,
-          name: trustResult.name ?? displayName(credentialIssuer.display),
+          name: registeredName(registration) ?? trustResult.name ?? displayName(credentialIssuer.display),
           signed: signer !== undefined,
           trust: trustResult,
           registration,
@@ -152,6 +152,7 @@ export class IssuanceFlow {
           name: configurationName(configurationId, configuration),
           format: FORMATS[String(configuration.format)] as CredentialFormatId,
           display: readDisplay(configurationId, configuration),
+          claims: readClaimLabels(configuration),
         })),
         attestations: {
           wallet: this.usesWalletAttestation(authorizationServer),
@@ -208,6 +209,7 @@ export class IssuanceFlow {
   private async requestAuthorization({
     offer,
     issuerMetadata,
+    view,
   }: OfferRequest): Promise<{ request: AuthorizationRequest; url: string }> {
     const { clientId, crypto, keys, redirectUri } = this.options
     if (!redirectUri) throw new WalletError('unsupported', 'This wallet has no redirect URI')
@@ -235,6 +237,7 @@ export class IssuanceFlow {
             createdAt: Date.now(),
             offer,
             issuerMetadata,
+            view,
             key,
             pkceCodeVerifier: pkce?.codeVerifier,
             redirectUri,
@@ -272,7 +275,7 @@ export class IssuanceFlow {
 
   /** `instanceKey` and the keys that no credential is bound to are deleted, also when it fails. */
   private async receiveCredentials(
-    { offer, issuerMetadata }: Offer,
+    { offer, issuerMetadata, view }: Offer,
     instanceKey: KeyRef,
     retrieveToken: (
       client: Openid4vciClient,
@@ -295,7 +298,9 @@ export class IssuanceFlow {
         const token = await retrieveToken(client, this.dpopFor(authorizationServer, instanceKey))
 
         for (const granted of grantedCredentials(offer, token)) {
-          credentials.push(await this.retrieve({ issuerMetadata, ...granted, token, createKey }))
+          credentials.push(
+            await this.retrieve({ issuerMetadata, issuerName: view.issuer.name, ...granted, token, createKey })
+          )
         }
       })
     } finally {
@@ -403,6 +408,7 @@ export class IssuanceFlow {
 
   private async retrieve(options: {
     issuerMetadata: IssuerMetadataResult
+    issuerName?: string
     configurationId: string
     credentialIdentifier?: string
     token: AccessToken
@@ -463,6 +469,7 @@ export class IssuanceFlow {
       format,
       type: first.type,
       credentialIssuer: credentialIssuer.credential_issuer,
+      issuerName: options.issuerName,
       trust: await trust.evaluate({
         role: PID_TYPES.test(first.type) ? 'pid' : 'attestation',
         x5c: first.x5c,
@@ -476,7 +483,10 @@ export class IssuanceFlow {
   }
 }
 
-function authorizationServerFor({ offer, issuerMetadata: { authorizationServers } }: Offer) {
+function authorizationServerFor({
+  offer,
+  issuerMetadata: { authorizationServers },
+}: Pick<Offer, 'offer' | 'issuerMetadata'>) {
   const grant = offer.grants?.[preAuthorizedCodeGrantIdentifier] ?? offer.grants?.[authorizationCodeGrantIdentifier]
   const issuer = grant?.authorization_server
   return issuer ? authorizationServers.find((server) => server.issuer === issuer) : authorizationServers[0]

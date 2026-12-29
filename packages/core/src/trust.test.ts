@@ -62,7 +62,7 @@ describe('issuers', () => {
     const { issuer } = await receiveOffer()
     expect(issuer).toEqual({
       identifier: 'https://parties.example/issuer',
-      name: 'Test PID Issuer',
+      name: 'Registered Issuer',
       signed: true,
       trust: {
         trusted: true,
@@ -72,7 +72,7 @@ describe('issuers', () => {
       },
       registration: {
         valid: true,
-        name: 'Test PID Issuer',
+        name: 'Registered Issuer',
         purpose: 'Issues test PIDs',
         privacyPolicy: 'https://parties.example/privacy',
         issues: [],
@@ -91,6 +91,7 @@ describe('issuers', () => {
     parties.settings.identifyIssuer = false
     const { issuer } = await receiveOffer()
     expect(issuer).toMatchObject({ signed: false, trust: { trusted: false }, registration: { valid: false } })
+    expect(issuer.name).toBe('Test PID Issuer')
     expect((await receivePid())?.trust.trusted).toBe(false)
   })
 
@@ -103,7 +104,7 @@ describe('issuers', () => {
 describe('verifiers', () => {
   test('are trusted by their access certificate, and registered', async () => {
     expect(await verifierOf({ signed: true })).toMatchObject({
-      name: 'Test Verifier',
+      name: 'Registered Verifier',
       trust: { trusted: true },
       registration: { valid: true, purpose: 'To check that you are old enough for this test', issues: [] },
     })

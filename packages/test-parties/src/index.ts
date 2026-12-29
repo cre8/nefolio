@@ -344,6 +344,7 @@ export async function createTestParties(options: TestPartiesOptions) {
                     { name: 'Vorname', locale: 'de' },
                   ],
                 },
+                { path: ['birthdate'] },
               ],
             },
           },
@@ -385,7 +386,7 @@ export async function createTestParties(options: TestPartiesOptions) {
             credential_metadata: { display: [{ name: 'Test PID (mdoc)', locale: 'en' }] },
           },
         },
-        issuer_info: [await trust.registrationCertificate('Test PID Issuer', 'issuer')],
+        issuer_info: [await trust.registrationCertificate('Registered Issuer', 'issuer')],
       }
       if (!settings.identifyIssuer || !c.req.header('Accept')?.includes('application/jwt')) return c.json(metadata)
 
@@ -605,7 +606,7 @@ export async function createTestParties(options: TestPartiesOptions) {
       requestObjects.delete(c.req.param('id'))
       const jwt = await new SignJWT({
         ...params,
-        verifier_info: [await trust.registrationCertificate('Test Verifier', 'verifier')],
+        verifier_info: [await trust.registrationCertificate('Registered Verifier', 'verifier')],
         aud: 'https://self-issued.me/v2',
       })
         .setProtectedHeader({ alg: 'ES256', typ: 'oauth-authz-req+jwt', x5c: [verifierCertificate] })

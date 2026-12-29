@@ -13,7 +13,7 @@ import type { WalletFetch } from './callbacks.ts'
 import type { ClaimQuery } from './disclosure.ts'
 import { WalletError, withErrorCode } from './error.ts'
 import type { CredentialFormats, CredentialInfo } from './format.ts'
-import { checkRegistration } from './registration.ts'
+import { checkRegistration, registeredName } from './registration.ts'
 import type {
   PendingRequest,
   PresentationOption,
@@ -132,6 +132,28 @@ export async function matchCredentials(
   return { queries, choices }
 }
 
+const cannotUse = (queryId: string) =>
+  new WalletError('no_matching_credential', `The selected credential can't be used for '${queryId}'`)
+
+/** What the user agreed to: by default the first alternative for each choice, with the first credential of each query. */
+export function selectedOptions(
+  view: PresentationView,
+  { selection = {}, choices = [] }: PresentationSelection = {}
+): { queryId: string; option: PresentationOption }[] {
+  const queryIds = view.choices.flatMap((alternatives, index) => {
+    const chosen = alternatives[choices[index] ?? 0]
+    if (!chosen) throw new WalletError('invalid_request', 'The request does not have this choice')
+    return chosen
+  })
+  return [...new Set(queryIds)].map((queryId) => {
+    const options = view.queries.find((query) => query.queryId === queryId)?.options ?? []
+    const credentialId = selection[queryId] ?? options[0]?.credentialId
+    const option = options.find((option) => option.credentialId === credentialId)
+    if (!option) throw cannotUse(queryId)
+    return { queryId, option }
+  })
+}
+
 export class PresentationFlow {
   private readonly options: {
     client: Openid4vpClient
@@ -217,23 +239,24 @@ export class PresentationFlow {
       )
     }
     const name = client.clientMetadata?.client_name
+    const registration = await checkRegistration({
+      info: resolved.authorizationRequestPayload.verifier_info,
+      x5c,
+      findUnregistered: ({ credentials }) => checkOverAsking(dcql?.query, credentials).issues,
+      trust,
+      crypto,
+      fetch,
+    })
 
     return {
       type: 'presentation',
       id,
       verifier: {
         identifier: client.effective,
-        name: trustResult.name ?? (typeof name === 'string' ? name : undefined),
+        name: registeredName(registration) ?? trustResult.name ?? (typeof name === 'string' ? name : undefined),
         signed: jar?.signer !== undefined,
         trust: trustResult,
-        registration: await checkRegistration({
-          info: resolved.authorizationRequestPayload.verifier_info,
-          x5c,
-          findUnregistered: ({ credentials }) => checkOverAsking(dcql?.query, credentials).issues,
-          trust,
-          crypto,
-          fetch,
-        }),
+        registration,
       },
       satisfiable: matches !== undefined,
       queries: await Promise.all(
@@ -266,27 +289,17 @@ export class PresentationFlow {
    */
   async approve(
     pending: PresentationRequest,
-    { selection = {}, choices = [] }: PresentationSelection = {}
+    { selection, choices }: PresentationSelection = {}
   ): Promise<{ redirectUri?: string }> {
     const { storage, formats } = this.options
     const matches = await this.match(pending.request.dcql_query)
     if (!matches) throw new WalletError('no_matching_credential', 'No credential matches the request')
 
-    const queryIds = pending.view.choices.flatMap((alternatives, index) => {
-      const chosen = alternatives[choices[index] ?? 0]
-      if (!chosen) throw new WalletError('invalid_request', 'The request does not have this choice')
-      return chosen
-    })
     const vpToken: Record<string, [string]> = {}
-    for (const queryId of new Set(queryIds)) {
+    for (const { queryId, option: shown } of selectedOptions(pending.view, { selection, choices })) {
       const options = matches.queries.find((query) => query.queryId === queryId)?.options ?? []
-      // The view is what the user agreed to, so the first option of the view and not of the new match
-      const shown = pending.view.queries.find((query) => query.queryId === queryId)
-      const credentialId = selection[queryId] ?? shown?.options[0]?.credentialId
-      const option = options.find(({ credential }) => credential.id === credentialId)
-      if (!option || !shown?.options.some((option) => option.credentialId === credentialId)) {
-        throw new WalletError('no_matching_credential', `The selected credential can't be used for '${queryId}'`)
-      }
+      const option = options.find(({ credential }) => credential.id === shown.credentialId)
+      if (!option) throw cannotUse(queryId)
 
       const { credential, claims } = option
       const copy = credential.copies.reduce((least, copy) => (copy.uses < least.uses ? copy : least))

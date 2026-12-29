@@ -4,17 +4,21 @@ import { followToWallet } from './authorization-page.ts'
 import { createCallbacks, randomId, type WalletFetch } from './callbacks.ts'
 import { WalletError } from './error.ts'
 import type { CredentialFormats } from './format.ts'
+import { describeClaims, offered, presented, stored } from './history.ts'
 import { IssuanceFlow } from './issuance.ts'
 import { MdocFormat } from './mdoc.ts'
-import { PresentationFlow, type PresentationSelection, userClaims } from './presentation.ts'
+import { PresentationFlow, type PresentationSelection, selectedOptions, userClaims } from './presentation.ts'
 import { SdJwtVcFormat } from './sd-jwt-vc.ts'
 import { noTrustAnchors } from './trust.ts'
 import type {
   ApproveResult,
+  CredentialDisplay,
   CredentialStatus,
   CredentialView,
+  HistoryEntry,
   KeyStore,
   OfferResult,
+  OfferView,
   PendingRequest,
   RequestView,
   StoredCredential,
@@ -138,15 +142,25 @@ export class Wallet {
         throw new WalletError('request_not_found', 'The request waits for the user to sign in at the issuer')
       }
       if (request.type === 'offer' && request.view.signIn) {
-        return await this.authorize(request)
+        return await this.logFailure(request, () => this.authorize(request))
       }
       if (request.type === 'offer') {
-        const credentials = await this.issuance.approve(request, options.txCode)
-        return { type: 'offer', credentials: credentials.map((credential) => this.toView(credential)) }
+        return await this.issue(request, () => this.issuance.approve(request, options.txCode))
       }
       const { selection, choices, confirmation } = options
       await this.confirmPresentation?.(request, { selection, choices }, confirmation)
-      redirectUri = (await this.presentation.approve(request, { selection, choices })).redirectUri
+      const party = request.view.verifier
+      const credentials = presented(selectedOptions(request.view, { selection, choices }).map(({ option }) => option))
+      try {
+        redirectUri = (await this.presentation.approve(request, { selection, choices })).redirectUri
+      } catch (error) {
+        // Any other error is from before something was sent
+        if (error instanceof WalletError && error.code === 'verifier_error') {
+          await this.log({ id, type: 'presentation', status: 'failed', reason: error.message, party, credentials })
+        }
+        throw error
+      }
+      await this.log({ id, type: 'presentation', status: 'completed', party, credentials })
     } catch (error) {
       await this.storage.saveRequest(request)
       throw error
@@ -155,6 +169,35 @@ export class Wallet {
     // From here on the presentation is sent, so it can't be approved again
     if (!request.authorizationId) return { type: 'presentation', redirectUri }
     return this.continueIssuance(request.authorizationId, redirectUri)
+  }
+
+  /** Receives credentials, and keeps in the history how that went. */
+  private async issue(request: { view: OfferView }, receive: () => Promise<StoredCredential[]>): Promise<OfferResult> {
+    const credentials = await this.logFailure(request, receive)
+    const views = credentials.map((credential) => this.toView(credential))
+    await this.log({
+      id: request.view.id,
+      type: 'issuance',
+      status: 'completed',
+      party: request.view.issuer,
+      credentials: views.map((view) => ({ ...stored(view), claims: describeClaims(view.claims, view.claimLabels) })),
+    })
+    return { type: 'offer', credentials: views }
+  }
+
+  private async logFailure<T>({ view }: { view: OfferView }, action: () => Promise<T>): Promise<T> {
+    try {
+      return await action()
+    } catch (error) {
+      const reason = error instanceof WalletError ? error.message : 'Something went wrong'
+      const credentials = offered(view)
+      await this.log({ id: view.id, type: 'issuance', status: 'failed', reason, party: view.issuer, credentials })
+      throw error
+    }
+  }
+
+  private log(entry: Omit<HistoryEntry, 'createdAt'>): Promise<void> {
+    return this.storage.saveHistoryEntry({ ...entry, createdAt: Date.now() })
   }
 
   private async authorize(offer: Extract<PendingRequest, { type: 'offer' }>): Promise<ApproveResult> {
@@ -180,13 +223,14 @@ export class Wallet {
   /** The issuer has what it asked for, and now returns the user to the wallet. That is done here, without a browser. */
   private async continueIssuance(authorizationId: string, start: string | undefined): Promise<OfferResult> {
     const authorization = await this.takeRequest(authorizationId)
-    const redirectUri = authorization.type === 'authorization' ? authorization.redirectUri : ''
+    if (authorization.type !== 'authorization') throw new Error('Not an authorization')
     await this.storage.saveRequest(authorization)
-    const url = start && (await followToWallet(this.fetch, start, redirectUri).catch(() => undefined))
-    if (!url) {
-      await this.decline(authorizationId)
+    const url = await this.logFailure(authorization, async () => {
+      const url = start && (await followToWallet(this.fetch, start, authorization.redirectUri).catch(() => undefined))
+      if (url) return url
+      await this.abandon(authorizationId)
       throw new WalletError('issuer_error', 'The issuer did not continue after the presentation')
-    }
+    })
     return this.completeAuthorization(url)
   }
 
@@ -200,21 +244,37 @@ export class Wallet {
       await this.storage.saveRequest(request)
       throw new WalletError('invalid_request', 'The link is not a response of an issuer')
     }
-    return {
-      type: 'offer',
-      credentials: (await this.issuance.complete(request, url)).map((credential) => this.toView(credential)),
-    }
+    return this.issue(request, () => this.issuance.complete(request, url))
   }
 
   /** Tells a verifier that the user declined. An issuer is not told. */
   async decline(id: string): Promise<void> {
     const request = await this.takeRequest(id)
-    if (request.type === 'presentation') {
-      // The offer that the presentation is for is over as well
-      if (request.authorizationId) await this.decline(request.authorizationId)
-      await this.presentation.decline(request)
+    if (request.type === 'authorization') return this.keys.delete(request.key.keyId)
+    if (request.type === 'offer') {
+      const { view } = request
+      return this.log({ id, type: 'issuance', status: 'declined', party: view.issuer, credentials: offered(view) })
     }
-    if (request.type === 'authorization') await this.keys.delete(request.key.keyId)
+
+    const credentials = presented(selectedOptions(request.view).map(({ option }) => option))
+    await this.log({ id, type: 'presentation', status: 'declined', party: request.view.verifier, credentials })
+    // The offer that the presentation is for is over as well
+    if (request.authorizationId) await this.abandon(request.authorizationId)
+    await this.presentation.decline(request)
+  }
+
+  private async abandon(authorizationId: string): Promise<void> {
+    const request = await this.storage.takeRequest(authorizationId)
+    if (request?.type === 'authorization') await this.keys.delete(request.key.keyId)
+  }
+
+  /** What the user did with the wallet, the newest first. It has which data was shared, but not the values. */
+  listHistory(): Promise<HistoryEntry[]> {
+    return this.storage.listHistory()
+  }
+
+  deleteHistoryEntry(id: string): Promise<void> {
+    return this.storage.deleteHistoryEntry(id)
   }
 
   async listCredentials(): Promise<CredentialView[]> {
@@ -236,9 +296,19 @@ export class Wallet {
   /** Loads an image of a credential, or `undefined` when the credential doesn't have it. */
   async fetchImage(id: string, url: string): Promise<Response | undefined> {
     const credential = (await this.storage.listCredentials()).find((credential) => credential.id === id)
-    if (!credential?.display?.some(({ logo, backgroundImage }) => url === logo || url === backgroundImage)) {
-      return undefined
-    }
+    return this.loadImage(credential?.display, url)
+  }
+
+  /** The same for a credential that is offered, by the id of the request. */
+  async fetchOfferImage(id: string, url: string): Promise<Response | undefined> {
+    const request = await this.storage.getRequest(id)
+    if (request?.type !== 'offer') return undefined
+    const displays = request.view.credentials.flatMap(({ display }) => display)
+    return this.loadImage(displays, url)
+  }
+
+  private async loadImage(displays: CredentialDisplay[] = [], url: string): Promise<Response | undefined> {
+    if (!displays.some(({ logo, backgroundImage }) => url === logo || url === backgroundImage)) return undefined
     const response = await this.fetch(url, { headers: { Accept: 'image/*' } }, { type: 'jwks' })
     return response.ok ? (response as unknown as Response) : undefined
   }
@@ -248,6 +318,14 @@ export class Wallet {
     if (!credential) return
     await this.storage.deleteCredential(id)
     await Promise.all(credential.copies.map(({ keyId }) => this.keys.delete(keyId)))
+    const { credentialIssuer: identifier, issuerName: name, trust } = credential
+    await this.log({
+      id: await randomId(this.crypto),
+      type: 'deletion',
+      status: 'completed',
+      party: { identifier, name, trust },
+      credentials: [stored(credential)],
+    })
   }
 
   private async takeRequest(id: string): Promise<PendingRequest> {

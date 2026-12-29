@@ -1,4 +1,4 @@
-import type { ClaimLabel, CredentialDisplay, CredentialFormatId } from '@wallet/core'
+import type { ClaimLabel, CredentialDisplay, CredentialFormatId, PartyView } from '@wallet/core'
 import { inLanguage } from '@wallet/core/display'
 
 export const FORMAT_NAMES: Record<CredentialFormatId, string> = { 'dc+sd-jwt': 'SD-JWT VC', mso_mdoc: 'mdoc' }
@@ -26,9 +26,13 @@ export function flatClaims(format: CredentialFormatId, claims: Record<string, un
   return format === 'mso_mdoc' ? Object.assign({}, ...Object.values(claims)) : claims
 }
 
-/** `https://issuer.example/tenant` as `issuer.example/tenant`, and `x509_san_dns:verifier.example` as `verifier.example`. */
-export const shortIdentifier = (identifier: string) =>
-  identifier.replace(/^(redirect_uri|x509_san_dns):/, '').replace(/^https?:\/\//, '')
+/** What to call a party. Its identifier says little to a user, so only the host in it is used when it has no name. */
+export function partyName({ name, identifier }: Pick<PartyView, 'name' | 'identifier'>): string {
+  if (name) return name
+  const address = identifier.replace(/^(redirect_uri|x509_san_dns):/, '')
+  if (URL.canParse(address) && new URL(address).host) return new URL(address).host
+  return identifier.startsWith('x509_san_dns:') ? address : 'Unknown'
+}
 
 /** How the issuer wants the credential to look, in the language of the browser. */
 export const displayOf = ({ name, display = [] }: { name: string; display?: CredentialDisplay[] }): CredentialDisplay =>
@@ -43,6 +47,6 @@ export function issuerLabel(labels: ClaimLabel[] | undefined, path: (string | nu
   return label && inLanguage(label.names, navigator.languages)?.name
 }
 
-/** Where to load an image of a credential from. The server fetches it, so that the issuer doesn't see the browser. */
-export const imageUrl = (credentialId: string, url: string) =>
-  url.startsWith('data:') ? url : `/api/credentials/${credentialId}/image?${new URLSearchParams({ url })}`
+/** Where to load an image of the issuer from. The server fetches it, so that the issuer doesn't see the browser. */
+export const imageUrl = (source: { type: 'credentials' | 'requests'; id: string }, url: string) =>
+  url.startsWith('data:') ? url : `/api/${source.type}/${source.id}/image?${new URLSearchParams({ url })}`

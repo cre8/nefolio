@@ -86,7 +86,7 @@ export interface CredentialDisplay {
   textColor?: string
 }
 
-/** What the issuer calls a claim. */
+/** A claim, and what the issuer calls it. `null` in the path stands for every entry of an array. */
 export interface ClaimLabel {
   path: (string | number | null)[]
   names: { locale?: string; name: string }[]
@@ -109,6 +109,8 @@ export interface StoredCredential {
   /** The `vct` of an SD-JWT VC, or the doctype of an mdoc. */
   type: string
   credentialIssuer: string
+  /** Not set for credentials from before the wallet kept it. */
+  issuerName?: string
   trust: TrustResult
   /** JSON values. Those of an mdoc are grouped by namespace. */
   claims: Record<string, unknown>
@@ -131,6 +133,8 @@ export type PendingRequest = { id: string; createdAt: number } & (
       type: 'authorization'
       offer: CredentialOfferObject
       issuerMetadata: IssuerMetadataResult
+      /** What the user approved. */
+      view: OfferView
       /** The key of the DPoP proofs and the wallet attestation, which the authorization is bound to. */
       key: KeyRef
       pkceCodeVerifier?: string
@@ -155,11 +159,20 @@ export interface WalletStorage {
   saveRequest(request: PendingRequest): Promise<void>
   /** Returns and removes the request in one step, so that a request can't be approved twice at once. */
   takeRequest(id: string): Promise<PendingRequest | undefined>
+  getRequest(id: string): Promise<PendingRequest | undefined>
+  /** The newest first. */
+  listHistory(): Promise<HistoryEntry[]>
+  /** Replaces the entry with the same id, if there is one. */
+  saveHistoryEntry(entry: HistoryEntry): Promise<void>
+  deleteHistoryEntry(id: string): Promise<void>
 }
 
 export interface PartyView {
   identifier: string
-  /** From the certificate when that is trusted. Otherwise chosen by the party itself, so it can be anything. */
+  /**
+   * From the registration certificate, or else from the access certificate. When neither is trusted it was chosen by the
+   * party itself, so it can be anything.
+   */
   name?: string
   /** Whether the request was signed by the party. */
   signed: boolean
@@ -172,7 +185,14 @@ export interface OfferView {
   type: 'offer'
   id: string
   issuer: PartyView
-  credentials: { configurationId: string; name: string; format: CredentialFormatId; display: CredentialDisplay[] }[]
+  credentials: {
+    configurationId: string
+    name: string
+    format: CredentialFormatId
+    display: CredentialDisplay[]
+    /** What the issuer says is in the credential. The values are only known once it is issued. */
+    claims: ClaimLabel[]
+  }[]
   /** What the wallet provider will confirm to the issuer: that this is a wallet of it, and how it stores its keys. */
   attestations: { wallet: boolean; keys: boolean }
   /** Set when the user has to sign in on the website of the issuer, after approving the offer. */
@@ -212,6 +232,7 @@ export interface CredentialView {
   format: CredentialFormatId
   type: string
   credentialIssuer: string
+  issuerName?: string
   trust: TrustResult
   claims: Record<string, unknown>
   unusedCopies: number
@@ -233,4 +254,28 @@ export type ApproveResult =
 export interface OfferResult {
   type: 'offer'
   credentials: CredentialView[]
+}
+
+/** Something the user did with the wallet, as it was at that time. */
+export interface HistoryEntry {
+  /** That of the request, so that trying it again replaces the entry. */
+  id: string
+  createdAt: number
+  type: 'issuance' | 'presentation' | 'deletion'
+  /** A presentation that failed can have been received nonetheless. */
+  status: 'completed' | 'declined' | 'failed'
+  /** Why it failed. */
+  reason?: string
+  /** The issuer or the verifier. */
+  party: Omit<PartyView, 'signed'>
+  credentials: HistoryCredential[]
+}
+
+export interface HistoryCredential {
+  /** Not set when there was none yet. The credential can be deleted by now. */
+  credentialId?: string
+  name: string
+  format: CredentialFormatId
+  /** What was issued, presented or asked for, without the values. */
+  claims: ClaimLabel[]
 }

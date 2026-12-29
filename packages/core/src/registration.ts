@@ -74,3 +74,7 @@ export async function checkRegistration(options: {
     return { valid: false, reason: untrusted ?? (error as Error).message.split('\n')[0], issues: [] }
   }
 }
+
+/** What a party is called in its registration certificate, when that is valid. */
+export const registeredName = (registration: RegistrationView | undefined) =>
+  registration?.valid ? registration.name : undefined

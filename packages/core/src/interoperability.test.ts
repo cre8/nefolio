@@ -189,7 +189,10 @@ describe('display', () => {
     ])
     expect(inLanguage(credential?.display ?? [], ['de-AT', 'en'])?.name).toBe('Test-PID')
     expect(inLanguage(credential?.display ?? [], ['fr'])?.name).toBe('Test PID')
-    expect(credential?.claimLabels).toMatchObject([{ path: ['given_name'], names: [{}, { name: 'Vorname' }] }])
+    expect(credential?.claimLabels).toMatchObject([
+      { path: ['given_name'], names: [{}, { name: 'Vorname' }] },
+      { path: ['birthdate'], names: [] },
+    ])
   })
 
   test('reads the metadata of older drafts', () => {
