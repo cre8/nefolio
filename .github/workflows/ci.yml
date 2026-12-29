@@ -35,7 +35,7 @@ jobs:
       run:
         working-directory: apps/web
     env:
-      CF_SEND_TELEMETRY: 'false'
+      CF_SEND_TELEMETRY: "false"
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -48,7 +48,7 @@ jobs:
         run: pnpm cf:build
         env:
           # The settings of the deployed wallet, see the README
-          REQUIRE_TRUSTED_VERIFIERS: 'true'
+          REQUIRE_TRUSTED_VERIFIERS: "true"
           TRUST_LISTS: >-
             https://trustlists-sandbox.eudihub.de/wrpac-provider.jwt
             https://trustlists-sandbox.eudihub.de/wrprc-provider.jwt
