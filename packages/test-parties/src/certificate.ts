@@ -1,6 +1,7 @@
 // @peculiar/x509 needs it
 import 'reflect-metadata'
 import {
+  AuthorityKeyIdentifierExtension,
   BasicConstraintsExtension,
   type Extension,
   KeyUsageFlags,
@@ -18,6 +19,8 @@ export const dnsName = (value: string) => new SubjectAlternativeNameExtension([{
 /** A certificate authority. Certificates are base64 encoded DER, as in an `x5c` header. */
 export interface Authority {
   certificate: string
+  /** Its key identifier (base64url), as a DCQL query names trusted authorities with `aki`. */
+  keyIdentifier: string
   issue(publicKey: CryptoKey, subject: string, extensions?: Extension[]): Promise<string>
 }
 
@@ -38,8 +41,10 @@ export async function createAuthority(name: string): Promise<Authority> {
     ],
   })
 
+  const keyIdentifier = await AuthorityKeyIdentifierExtension.create(keys.publicKey)
   return {
     certificate: certificate.toString('base64'),
+    keyIdentifier: Buffer.from(keyIdentifier.keyId ?? '', 'hex').toString('base64url'),
     issue: async (publicKey, subject, extensions = []) => {
       const issued = await X509CertificateGenerator.create({
         ...validity,
@@ -48,7 +53,7 @@ export async function createAuthority(name: string): Promise<Authority> {
         publicKey,
         signingKey: keys.privateKey,
         signingAlgorithm: SIGNING_ALGORITHM,
-        extensions: [new KeyUsagesExtension(KeyUsageFlags.digitalSignature, true), ...extensions],
+        extensions: [new KeyUsagesExtension(KeyUsageFlags.digitalSignature, true), keyIdentifier, ...extensions],
       })
       return issued.toString('base64')
     },

@@ -1,4 +1,4 @@
-import { createTestParties } from '@wallet/test-parties'
+import { createTestParties, DEFAULT_DCQL_QUERY, MDOC_DCQL_QUERY } from '@wallet/test-parties'
 import { decodeProtectedHeader } from 'jose'
 import { beforeEach, expect, test } from 'vitest'
 import { createApp } from './app.ts'
@@ -151,4 +151,35 @@ test('reports wallet errors with their code', async () => {
     status: 400,
     body: { error: 'invalid_request', message: expect.stringContaining('input') },
   })
+})
+
+test('serves what the issuer says about a credential: its images and status', async () => {
+  const offer = await call('alice', 'POST', '/api/requests', { input: parties.createOffer() })
+  await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})
+  const { id, display } = (await call('alice', 'GET', '/api/credentials')).body[0]
+  parties.faults.credentialStatus = 1
+  expect((await call('alice', 'GET', '/api/credentials/statuses')).body).toEqual({ [id]: 'revoked' })
+
+  const image = (userId: string, url: string) =>
+    app.request(`/api/credentials/${id}/image?url=${encodeURIComponent(url)}`, { headers: { 'x-user': userId } })
+  const response = await image('alice', display[0].logo)
+  expect(response.headers.get('content-type')).toBe('image/png')
+  expect((await image('alice', 'https://parties.example/registrar/status-list')).status).toBe(404)
+  expect((await image('bob', display[0].logo)).status).toBe(404)
+})
+
+test('lets the user choose between credentials', async () => {
+  for (const configurationId of ['pid', 'pid-mdoc'] as const) {
+    const offer = await call('alice', 'POST', '/api/requests', { input: parties.createOffer({ configurationId }) })
+    await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})
+  }
+  const { id, url } = parties.createPresentationRequest({
+    dcqlQuery: {
+      credentials: [...DEFAULT_DCQL_QUERY.credentials, ...MDOC_DCQL_QUERY.credentials],
+      credential_sets: [{ options: [['pid'], ['pid-mdoc']] }],
+    },
+  })
+  const request = await call('alice', 'POST', '/api/requests', { input: url })
+  await call('alice', 'POST', `/api/requests/${request.body.id}/approve`, { choices: [1] })
+  expect(parties.outcome(id)).toMatchObject({ status: 'verified', claims: { birth_date: '1984-08-12' } })
 })

@@ -1,0 +1,13 @@
+{
+  "name": "@wallet/conformance",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "wallet-qa": "node src/main.ts",
+    "playground": "node src/playground.ts",
+    "types:check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@wallet/core": "workspace:*"
+  }
+}

@@ -38,6 +38,8 @@ const PID_CLAIMS = {
   nationalities: ['DE'],
 }
 
+const LOGO = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
+
 const encode = (value: unknown) => base64url.encode(JSON.stringify(value))
 const randomId = () => base64url.encode(crypto.getRandomValues(new Uint8Array(24)))
 const sha256 = async (value: string) =>
@@ -132,7 +134,15 @@ export async function createTestParties(options: TestPartiesOptions) {
   const challenges = new Set<string>()
   const sessions = new Map<
     string,
-    { nonce: string; clientId: string; responseUri: string; encrypted: boolean; outcome: PresentationOutcome }
+    {
+      nonce: string
+      clientId: string
+      responseUri: string
+      encrypted: boolean
+      outcome: PresentationOutcome
+      /** The authorization request that the presentation is for. */
+      authorization?: string
+    }
   >()
 
   /** What a test can change to see how the wallet handles a wrong issuer. */
@@ -155,6 +165,12 @@ export async function createTestParties(options: TestPartiesOptions) {
     pushedAuthorizationRequests: true,
     /** Let the wallet ask for a credential by scope. Otherwise it has to use `authorization_details`. */
     scopes: true,
+    /** Without it the credentials belong to whoever has them. */
+    keyBinding: true,
+    /** How long credentials are valid. */
+    validity: '30d',
+    /** Ask for a presentation in place of signing in. */
+    presentationDuringIssuance: false,
   }
   /** The payloads of the attestations that were accepted. */
   const attestations: { wallet: JWTPayload[]; key: JWTPayload[] } = { wallet: [], key: [] }
@@ -233,6 +249,7 @@ export async function createTestParties(options: TestPartiesOptions) {
       cnf: { jwk: faults.bindToWrongKey ? issuerKey.publicJwk : holderJwk },
       _sd: await Promise.all(disclosures.map(sha256)),
       _sd_alg: 'sha-256',
+      status: { status_list: { idx: 0, uri: `${issuerUrl}/status-list` } },
     })
       .setProtectedHeader({
         alg: 'ES256',
@@ -240,7 +257,7 @@ export async function createTestParties(options: TestPartiesOptions) {
         ...(settings.identifyIssuer ? { x5c: [issuerCertificate] } : { kid: 'issuer-key' }),
       })
       .setIssuedAt()
-      .setExpirationTime('30d')
+      .setExpirationTime(settings.validity)
       .sign(faults.invalidSignature ? wrongKey : issuerKey.privateKey)
     return [jwt, ...disclosures, ''].join('~')
   }
@@ -272,6 +289,27 @@ export async function createTestParties(options: TestPartiesOptions) {
     return { claims, holderKey: await calculateJwkThumbprint(jwk) }
   }
 
+  /** Where to return the user to. */
+  function finishAuthorization(requestId = '', approved = false): string | undefined {
+    const request = authorizationRequests.get(requestId)
+    const configurationId = request && requestedConfiguration(request)
+    if (!configurationId) return undefined
+    authorizationRequests.delete(requestId)
+
+    const redirect = new URL(request.redirect_uri ?? '')
+    if (request.state) redirect.searchParams.set('state', request.state)
+    redirect.searchParams.set('iss', faults.wrongAuthorizationIssuer ? 'https://other.example' : issuerUrl)
+    if (approved) {
+      const code = randomId()
+      authorizationCodes.set(code, { request, configurationId })
+      redirect.searchParams.set('code', code)
+    } else {
+      redirect.searchParams.set('error', 'access_denied')
+      redirect.searchParams.set('error_description', 'The user cancelled')
+    }
+    return redirect.href
+  }
+
   const app = new Hono()
     // The well-known path goes between the host and the path of the issuer
     .get('/.well-known/openid-credential-issuer/issuer', async (c) => {
@@ -286,10 +324,28 @@ export async function createTestParties(options: TestPartiesOptions) {
             ...(settings.scopes ? { scope: 'pid' } : {}),
             format: 'dc+sd-jwt',
             vct: VCT,
-            cryptographic_binding_methods_supported: ['jwk'],
             credential_signing_alg_values_supported: ['ES256'],
-            proof_types_supported: { jwt: { proof_signing_alg_values_supported: ['ES256'] } },
-            credential_metadata: { display: [{ name: 'Test PID', locale: 'en' }] },
+            ...(settings.keyBinding
+              ? {
+                  cryptographic_binding_methods_supported: ['jwk'],
+                  proof_types_supported: { jwt: { proof_signing_alg_values_supported: ['ES256'] } },
+                }
+              : {}),
+            credential_metadata: {
+              display: [
+                { name: 'Test PID', locale: 'en', background_color: '#1d4ed8', logo: { uri: `${issuerUrl}/logo.png` } },
+                { name: 'Test-PID', locale: 'de-DE', background_color: 'url(https://evil.example)' },
+              ],
+              claims: [
+                {
+                  path: ['given_name'],
+                  display: [
+                    { name: 'First name', locale: 'en' },
+                    { name: 'Vorname', locale: 'de' },
+                  ],
+                },
+              ],
+            },
           },
           'pid-attested': {
             ...(settings.scopes ? { scope: 'pid-attested' } : {}),
@@ -348,6 +404,10 @@ export async function createTestParties(options: TestPartiesOptions) {
     .get('/registrar/status-list', async (c) =>
       c.body(await trust.statusList(), 200, { 'Content-Type': 'application/statuslist+jwt' })
     )
+    .get('/issuer/status-list', async (c) =>
+      c.body(await trust.credentialStatusList(), 200, { 'Content-Type': 'application/statuslist+jwt' })
+    )
+    .get('/issuer/logo.png', (c) => c.body(LOGO, 200, { 'Content-Type': 'image/png' }))
     .get('/.well-known/oauth-authorization-server/issuer', (c) =>
       c.json({
         issuer: issuerUrl,
@@ -400,6 +460,11 @@ export async function createTestParties(options: TestPartiesOptions) {
         requestUri = randomId()
         authorizationRequests.set(requestUri, request)
       }
+      if (settings.presentationDuringIssuance) {
+        const { id, url } = createPresentationRequest({ signed: true })
+        Object.assign(sessions.get(id) ?? {}, { authorization: requestUri })
+        return c.html(html`<!doctype html><title>Test PID Issuer</title><a href="${url}">Open your wallet</a>`)
+      }
       return c.html(html`<!doctype html>
         <html lang="en">
           <meta name="viewport" content="width=device-width" />
@@ -417,23 +482,13 @@ export async function createTestParties(options: TestPartiesOptions) {
     })
     .post('/issuer/authorize', async (c) => {
       const form = (await c.req.parseBody()) as Record<string, string>
-      const request = authorizationRequests.get(form.request ?? '')
-      const configurationId = request && requestedConfiguration(request)
-      if (!configurationId) return c.text('Unknown request', 400)
-      authorizationRequests.delete(form.request ?? '')
-
-      const redirect = new URL(request.redirect_uri ?? '')
-      if (request.state) redirect.searchParams.set('state', request.state)
-      redirect.searchParams.set('iss', faults.wrongAuthorizationIssuer ? 'https://other.example' : issuerUrl)
-      if (form.action === 'approve') {
-        const code = randomId()
-        authorizationCodes.set(code, { request, configurationId })
-        redirect.searchParams.set('code', code)
-      } else {
-        redirect.searchParams.set('error', 'access_denied')
-        redirect.searchParams.set('error_description', 'The user cancelled')
-      }
-      return c.redirect(redirect.href)
+      const redirect = finishAuthorization(form.request, form.action === 'approve')
+      return redirect ? c.redirect(redirect) : c.text('Unknown request', 400)
+    })
+    .get('/issuer/continue/:id', (c) => {
+      const session = sessions.get(c.req.param('id'))
+      const redirect = finishAuthorization(session?.authorization, session?.outcome.status === 'verified')
+      return redirect ? c.redirect(redirect) : c.text('Unknown request', 400)
     })
     .post('/issuer/token', async (c) => {
       const form = (await c.req.parseBody()) as Record<string, string>
@@ -594,10 +649,11 @@ export async function createTestParties(options: TestPartiesOptions) {
         const [first] = results
         if (!first) throw new Error('No presentation')
         session.outcome = { status: 'verified', encrypted, ...first }
-        return c.json({ redirect_uri: `${baseUrl}/verifier/result/${c.req.param('id')}` })
+        const next = session.authorization ? `${issuerUrl}/continue` : `${baseUrl}/verifier/result`
+        return c.json({ redirect_uri: `${next}/${c.req.param('id')}` })
       } catch (error) {
         session.outcome = { status: 'invalid', error: error instanceof Error ? error.message : String(error) }
-        return c.json({ error: 'invalid_request' }, 400)
+        return c.json({ error: 'invalid_request', error_description: 'This is not what I asked for' }, 400)
       }
     })
     .get('/verifier/result/:id', (c) => c.json(outcome(c.req.param('id'))))
@@ -693,6 +749,8 @@ export async function createTestParties(options: TestPartiesOptions) {
     settings,
     attestations,
     trustListUrls: trust.trustListUrls,
+    /** The authorities behind the parties, for example to ask only for credentials of one of them. */
+    authorities,
   }
 }
 

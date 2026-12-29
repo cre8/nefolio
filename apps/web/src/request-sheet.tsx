@@ -4,23 +4,33 @@ import { BadgeCheck, Check, ExternalLink, KeyRound } from 'lucide-react'
 import { type FormEvent, useEffect, useId, useState } from 'react'
 import { api, unwrap } from './api.ts'
 import { CredentialCard } from './credential-card.tsx'
-import { Button, Claims, ErrorMessage, Field, INPUT, LinkButton, Panel, Party, Sheet } from './ui.tsx'
+import { useCredentialNames, useProblems } from './credentials.tsx'
+import { claimLabel } from './format.ts'
+import { Button, Claims, ErrorMessage, Field, INPUT, LinkButton, Panel, Party, ProblemMessage, Sheet } from './ui.tsx'
 
-export function RequestSheet({ request, onClose }: { request: RequestView; onClose: () => void }) {
+export function RequestSheet(props: {
+  request: RequestView
+  /** Another request has to be answered first. */
+  onNext: (request: RequestView) => void
+  onClose: () => void
+}) {
+  const { request, onNext, onClose } = props
   const queryClient = useQueryClient()
   const formId = useId()
   const [txCode, setTxCode] = useState('')
   const [selection, setSelection] = useState<Record<string, string>>({})
+  const [choices, setChoices] = useState<number[]>([])
   const param = { id: request.id }
 
   const approve = useMutation({
     mutationFn: () =>
       unwrap(
-        api.requests[':id'].approve.$post({ param, json: { txCode: txCode || undefined, selection } })
+        api.requests[':id'].approve.$post({ param, json: { txCode: txCode || undefined, selection, choices } })
       ) as Promise<ApproveResult>,
     onSuccess: (result) => {
       // The issuer returns the user to `/callback`, see `AuthorizationResponse`
       if (result.type === 'authorization') window.location.assign(result.url)
+      else if (result.type === 'presentation_required') onNext(result.request)
       else queryClient.invalidateQueries({ queryKey: ['credentials'] })
     },
   })
@@ -31,8 +41,10 @@ export function RequestSheet({ request, onClose }: { request: RequestView; onClo
   const leaving = approve.data?.type === 'authorization'
   const pending = approve.isPending || decline.isPending || leaving
   const isOffer = request.type === 'offer'
+  // The credentials that are received with this presentation
+  const receives = request.type === 'presentation' && request.forIssuance
 
-  if (approve.data && approve.data.type !== 'authorization') {
+  if (approve.data && approve.data.type !== 'authorization' && approve.data.type !== 'presentation_required') {
     const verifier = request.type === 'presentation' ? request.verifier.name : undefined
     return <Result verifier={verifier} result={approve.data} onClose={onClose} />
   }
@@ -73,7 +85,21 @@ export function RequestSheet({ request, onClose }: { request: RequestView; onClo
         {isOffer ? (
           <Offer request={request} txCode={txCode} onTxCode={setTxCode} />
         ) : (
-          <Presentation request={request} selection={selection} onSelect={setSelection} />
+          <>
+            {receives && (
+              <Panel>
+                <h3 className="font-semibold">The issuer asks for this first</h3>
+                <p className="mt-1 text-sm">Once you share it, the new credential is added to your wallet.</p>
+              </Panel>
+            )}
+            <Presentation
+              request={request}
+              selection={selection}
+              onSelect={setSelection}
+              choices={choices}
+              onChoose={setChoices}
+            />
+          </>
         )}
       </form>
     </Sheet>
@@ -86,8 +112,14 @@ function Offer(props: { request: OfferView; txCode: string; onTxCode: (code: str
 
   return (
     <>
-      {request.credentials.map(({ configurationId, name, format }) => (
-        <CredentialCard key={configurationId} name={name} format={format} issuer={request.issuer.identifier} />
+      {request.credentials.map(({ configurationId, name, format, display }) => (
+        <CredentialCard
+          key={configurationId}
+          name={name}
+          format={format}
+          display={display}
+          issuer={request.issuer.identifier}
+        />
       ))}
       {request.txCode && (
         <Panel>
@@ -143,8 +175,19 @@ function Presentation(props: {
   request: PresentationView
   selection: Record<string, string>
   onSelect: (selection: Record<string, string>) => void
+  choices: number[]
+  onChoose: (choices: number[]) => void
 }) {
-  const { request, selection, onSelect } = props
+  const { request, selection, onSelect, choices, onChoose } = props
+  const problem = useProblems()
+  const chosen = new Set(request.choices.flatMap((alternatives, index) => alternatives[choices[index] ?? 0] ?? []))
+  const credentialName = useCredentialNames()
+  const nameOf = ({ credentialId, name }: PresentationView['queries'][number]['options'][number]) =>
+    credentialName(credentialId) ?? name
+  const queryName = (queryId: string) => {
+    const option = request.queries.find((query) => query.queryId === queryId)?.options[0]
+    return option ? nameOf(option) : claimLabel(queryId)
+  }
 
   return (
     <>
@@ -155,7 +198,33 @@ function Presentation(props: {
           <p className="text-muted text-sm">Add the credential this verifier asks for, then open the request again.</p>
         </Panel>
       )}
+      {request.choices.map(
+        (alternatives, index) =>
+          alternatives.length > 1 && (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one request, which don't change
+            <Panel key={index}>
+              <Field label="You can choose what to use">
+                <select
+                  className={INPUT}
+                  value={choices[index] ?? 0}
+                  onChange={(event) =>
+                    onChoose(
+                      request.choices.map((_, i) => (i === index ? Number(event.target.value) : (choices[i] ?? 0)))
+                    )
+                  }
+                >
+                  {alternatives.map((queryIds, alternative) => (
+                    <option key={queryIds.join()} value={alternative}>
+                      {queryIds.map(queryName).join(' and ')}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </Panel>
+          )
+      )}
       {request.queries.map(({ queryId, options }) => {
+        if (!chosen.has(queryId)) return null
         const selected = options.find((option) => option.credentialId === selection[queryId]) ?? options[0]
         if (!selected) return null
         return (
@@ -167,18 +236,19 @@ function Presentation(props: {
                   value={selected.credentialId}
                   onChange={(event) => onSelect({ ...selection, [queryId]: event.target.value })}
                 >
-                  {options.map(({ credentialId, name }, index) => (
-                    <option key={credentialId} value={credentialId}>
-                      {name} ({index + 1})
+                  {options.map((option, index) => (
+                    <option key={option.credentialId} value={option.credentialId}>
+                      {nameOf(option)} ({index + 1})
                     </option>
                   ))}
                 </select>
               </Field>
             ) : (
-              <h3 className="font-semibold">From {selected.name}</h3>
+              <h3 className="font-semibold">From {nameOf(selected)}</h3>
             )}
             <p className="mt-1 mb-4 text-muted text-sm">Only this will be shared:</p>
-            <Claims format={selected.format} claims={selected.disclosedClaims} />
+            <Claims format={selected.format} claims={selected.disclosedClaims} labels={selected.claimLabels} />
+            <ProblemMessage problem={problem(selected.credentialId)} />
           </Panel>
         )
       })}
@@ -222,7 +292,7 @@ export function AuthorizationResponse({ url, onClose }: { url: string; onClose: 
 function Result(props: {
   /** The name of the verifier, for a presentation. */
   verifier?: string
-  result: Exclude<ApproveResult, { type: 'authorization' }>
+  result: Exclude<ApproveResult, { type: 'authorization' | 'presentation_required' }>
   onClose: () => void
 }) {
   const { verifier, result, onClose } = props

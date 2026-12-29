@@ -1,5 +1,7 @@
-import type { CredentialFormatId } from '@wallet/core'
-import { FORMAT_NAMES, flatClaims, shortIdentifier } from './format.ts'
+import type { CredentialDisplay, CredentialFormatId } from '@wallet/core'
+import { useState } from 'react'
+import { displayOf, FORMAT_NAMES, flatClaims, imageUrl, shortIdentifier } from './format.ts'
+import { type Problem, problemLabel } from './ui.tsx'
 
 const COLORS = ['#2743d6', '#0a6c68', '#86285f', '#b03e1f', '#4a3aa8', '#1f5c8f']
 
@@ -43,33 +45,65 @@ function Guilloche({ seed }: { seed: number }) {
 }
 
 export interface CardData {
+  /** Of a credential in the wallet. Without it the images of the issuer are not shown. */
+  id?: string
   name: string
   format: CredentialFormatId
   issuer: string
   claims?: Record<string, unknown>
+  display?: CredentialDisplay[]
+  problem?: Problem
 }
 
-export function CredentialCard({ name, format, issuer, claims = {} }: CardData) {
+/** An issuer that only chose the background could make the text unreadable. */
+const readableOn = (color: string) => {
+  const [, r = '0', g = '0', b = '0'] =
+    /^#(..)(..)(..)/.exec(color) ?? /^#(.)(.)(.)/.exec(color)?.map((part) => part + part) ?? []
+  const [red, green, blue] = [r, g, b].map((part) => Number.parseInt(part, 16)) as [number, number, number]
+  return red * 0.299 + green * 0.587 + blue * 0.114 > 150 ? '#000000' : '#ffffff'
+}
+
+/** An image of the issuer, which may be gone by now. */
+function IssuerImage({ src, className }: { src: string; className: string }) {
+  const [failed, setFailed] = useState(false)
+  return failed ? null : <img src={src} alt="" className={className} onError={() => setFailed(true)} />
+}
+
+export function CredentialCard({ id, name, format, issuer, claims = {}, display, problem }: CardData) {
   const seed = seedOf(`${format} ${name}`)
   const { given_name, family_name } = flatClaims(format, claims)
   const holder = [given_name, family_name].filter((part) => typeof part === 'string').join(' ')
+  const look = displayOf({ name, display })
+  const background = id && look.backgroundImage ? imageUrl(id, look.backgroundImage) : undefined
+  const color = look.backgroundColor ?? (COLORS[seed % COLORS.length] as string)
+  const textColor = (look.backgroundColor && look.textColor) ?? readableOn(color)
 
   return (
     <div
-      className="relative flex aspect-[1.586] w-full flex-col justify-between overflow-hidden rounded-2xl p-5 text-left text-white shadow-[0_-1px_0_rgb(255_255_255/0.25)_inset,0_10px_24px_-12px_rgb(0_0_0/0.55)] ring-1 ring-white/15 ring-inset"
-      style={{ backgroundColor: COLORS[seed % COLORS.length] }}
+      className="relative flex aspect-[1.586] w-full flex-col justify-between overflow-hidden rounded-2xl text-left shadow-[0_-1px_0_rgb(255_255_255/0.25)_inset,0_10px_24px_-12px_rgb(0_0_0/0.55)] ring-1 ring-white/15 ring-inset"
+      style={{ backgroundColor: color, color: textColor }}
     >
-      <Guilloche seed={seed} />
-      <div className="relative flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="truncate font-semibold text-lg leading-tight">{name}</p>
-          <p className="truncate text-sm text-white/85">{shortIdentifier(issuer)}</p>
+      {!background && <Guilloche seed={seed} />}
+      <div className={`relative flex items-start justify-between gap-3 px-5 ${background ? 'py-3.5' : 'pt-5'}`}>
+        <div className="flex min-w-0 items-center gap-3">
+          {id && look.logo && (
+            <IssuerImage src={imageUrl(id, look.logo)} className="size-10 shrink-0 rounded-lg object-contain" />
+          )}
+          <div className="min-w-0">
+            <p className="truncate font-semibold text-lg leading-tight">{look.name}</p>
+            <p className="truncate text-sm">{shortIdentifier(issuer)}</p>
+          </div>
         </div>
-        <span className="shrink-0 rounded-full bg-black/25 px-2.5 py-1 font-medium text-xs">
-          {FORMAT_NAMES[format]}
+        <span className="shrink-0 rounded-full bg-black/60 px-2.5 py-1 font-medium text-white text-xs">
+          {problem ? problemLabel(problem) : FORMAT_NAMES[format]}
         </span>
       </div>
-      <p className="relative truncate font-medium text-xl">{holder}</p>
+      {background ? (
+        // Below the name and not behind it, as most of these images have a logo and text themselves
+        <IssuerImage src={background} className="min-h-0 w-full flex-1 object-cover object-bottom" />
+      ) : (
+        <p className="relative truncate px-5 pb-5 font-medium text-xl">{holder}</p>
+      )}
     </div>
   )
 }

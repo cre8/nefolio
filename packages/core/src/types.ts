@@ -53,6 +53,8 @@ export type TrustRole = 'pid' | 'attestation' | 'access' | 'registration'
 
 /** Decides whether a party is trusted. The result is shown to the user, and does not block a flow. */
 export interface TrustPolicy {
+  /** Whether a trust list, by its URL, has an issuer. Verifiers can ask for credentials of the issuers on a list. */
+  isListed?(options: { url: string; x5c: string[] }): Promise<boolean>
   /** `x5c` is the chain the party signed with. That it did is already verified. */
   evaluate(party: { role: TrustRole; x5c?: string[] }): Promise<TrustResult>
 }
@@ -67,6 +69,27 @@ export interface RegistrationView {
   privacyPolicy?: string
   /** What the party asks for or offers without having registered it. */
   issues: string[]
+}
+
+/** `unknown` when the issuer publishes a status, but it can't be read right now. */
+export type CredentialStatus = 'valid' | 'revoked' | 'suspended' | 'unknown'
+
+/** How the issuer wants a credential to look, in one language. */
+export interface CredentialDisplay {
+  locale?: string
+  name: string
+  description?: string
+  /** URLs, which the client loads with `Wallet.fetchImage` so that the issuer doesn't see when a user opens the wallet. */
+  logo?: string
+  backgroundImage?: string
+  backgroundColor?: string
+  textColor?: string
+}
+
+/** What the issuer calls a claim. */
+export interface ClaimLabel {
+  path: (string | number | null)[]
+  names: { locale?: string; name: string }[]
 }
 
 export type CredentialFormatId = 'dc+sd-jwt' | 'mso_mdoc'
@@ -91,6 +114,9 @@ export interface StoredCredential {
   claims: Record<string, unknown>
   copies: CredentialCopy[]
   createdAt: number
+  /** Not set for credentials from before the wallet kept it. */
+  display?: CredentialDisplay[]
+  claimLabels?: ClaimLabel[]
 }
 
 export type PendingRequest = { id: string; createdAt: number } & (
@@ -116,6 +142,8 @@ export type PendingRequest = { id: string; createdAt: number } & (
       request: Openid4vpAuthorizationRequest
       clientId: string
       view: PresentationView
+      /** The authorization that waits for this presentation, when an issuer asked for it before issuing a credential. */
+      authorizationId?: string
     }
 )
 
@@ -144,7 +172,7 @@ export interface OfferView {
   type: 'offer'
   id: string
   issuer: PartyView
-  credentials: { configurationId: string; name: string; format: CredentialFormatId }[]
+  credentials: { configurationId: string; name: string; format: CredentialFormatId; display: CredentialDisplay[] }[]
   /** What the wallet provider will confirm to the issuer: that this is a wallet of it, and how it stores its keys. */
   attestations: { wallet: boolean; keys: boolean }
   /** Set when the user has to sign in on the website of the issuer, after approving the offer. */
@@ -159,8 +187,12 @@ export interface PresentationView {
   verifier: PartyView
   /** `false` when the wallet lacks a credential for the request, which can then only be declined. */
   satisfiable: boolean
-  /** What is presented for each credential query, with the credentials the user can choose from. */
+  /** What can be presented for each credential query, with the credentials the user can choose from. */
   queries: { queryId: string; options: PresentationOption[] }[]
+  /** The alternatives for each part of the request, as ids of queries. The first is what the verifier prefers. */
+  choices: string[][][]
+  /** Set when an issuer asks for this before it issues a credential. Approving it then also receives the credential. */
+  forIssuance?: boolean
 }
 
 export interface PresentationOption {
@@ -169,6 +201,7 @@ export interface PresentationOption {
   format: CredentialFormatId
   /** Exactly what the verifier will learn, including claims that are always disclosed. */
   disclosedClaims: Record<string, unknown>
+  claimLabels?: ClaimLabel[]
 }
 
 export type RequestView = OfferView | PresentationView
@@ -183,12 +216,18 @@ export interface CredentialView {
   claims: Record<string, unknown>
   unusedCopies: number
   createdAt: number
+  display?: CredentialDisplay[]
+  claimLabels?: ClaimLabel[]
+  /** In milliseconds. Not set when it doesn't expire. */
+  validUntil?: number
 }
 
 export type ApproveResult =
   | OfferResult
   /** The user has to sign in at this URL. The issuer then redirects to the wallet, see `Wallet.completeAuthorization`. */
   | { type: 'authorization'; url: string }
+  /** The issuer first asks for a credential the user already has. This request also has to be approved. */
+  | { type: 'presentation_required'; request: PresentationView }
   | { type: 'presentation'; redirectUri?: string }
 
 export interface OfferResult {

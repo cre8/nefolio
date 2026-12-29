@@ -1,6 +1,7 @@
 import type { Jwk } from '@owf/jose'
 import type { ClaimQuery } from './disclosure.ts'
 import type { CredentialFormatId } from './types.ts'
+import type { StatusReference } from './validity.ts'
 
 export interface IssuedCredential {
   /** The `vct` or doctype. */
@@ -10,6 +11,14 @@ export interface IssuedCredential {
   holderJwk?: Jwk
   /** The certificate chain the credential is signed with. */
   x5c?: string[]
+}
+
+/** What a credential says about itself. */
+export interface CredentialInfo {
+  /** The certificate chain the credential is signed with. */
+  x5c?: string[]
+  validUntil?: Date
+  status?: StatusReference
 }
 
 /** What a presentation is bound to, so that it can't be used for another request. */
@@ -26,6 +35,8 @@ export interface PresentationBinding {
 export interface CredentialFormat {
   /** Verifies a received credential, except for whether its `holderJwk` is a key of the wallet. */
   verifyIssued(encoded: string): Promise<IssuedCredential>
+  /** Reads a stored credential, which was verified when it was received. */
+  inspect(encoded: string): CredentialInfo
   /** Discloses the queried claims. Without a `binding` the result is only good to read the claims of. */
   present(encoded: string, queries: ClaimQuery[], binding?: PresentationBinding): Promise<string>
   /** The claims in a presentation. */

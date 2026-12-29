@@ -13,11 +13,18 @@ A cloud wallet to test EUDI issuers and verifiers with. It is built on the packa
 - Identify itself to issuers with a wallet attestation, and attest its keys, see [Attestations](#attestations)
 - Present them with OpenID4VP 1.0: DCQL, `direct_post` and `direct_post.jwt`, unsigned (`redirect_uri`) and signed
   (`x509_san_dns`, `x509_hash`) requests
+- Present a credential to an issuer that asks for it in place of signing in, such as a PID for a driving licence
+- Choose between credentials when a verifier accepts several, and only offer those of the issuers it trusts
+  (`trusted_authorities` with `aki` or `etsi_tl`)
+- Show credentials as their issuers design them, with names and labels in the language of the browser, and mark expired,
+  revoked and suspended ones
 - Check issuers and verifiers against trust lists, and what they registered, see [Trust](#trust)
 - Sign in with a passkey, scan or paste a request, and see the exact claims before they are shared
 
-Not yet: a presentation during issuance, deferred issuance, encrypted credential responses, transaction data, revocation
-checks, proximity and the Digital Credentials API. A request that needs one of the protocol features is rejected with a message.
+Not yet: the Digital Credentials API and proximity (both need a native app), deferred issuance, encrypted credential
+responses, transaction data, getting new copies when they are used up, and telling the issuer that a credential was
+deleted. A request that needs one of the protocol features is rejected with a message. Credentials that are not bound to a
+key of the wallet are refused.
 
 ## Signing in at an issuer
 
@@ -39,6 +46,9 @@ The setting `TRUST_LISTS` has the URLs of Lists of Trusted Entities (ETSI TS 119
 spaces between them. Without it, the wallet uses the acceptance (test) lists of the European Commission. `none` trusts
 nobody. The settings of the wallet show what was loaded.
 
+For parties without a trust list, name the URL of a root certificate (PEM) and what it is for: `access=<url>`,
+`registration=<url>`, `pid=<url>` or `attestation=<url>`.
+
 - **Issuers and verifiers** are trusted when they identify themselves with an access certificate from an authority on a
   list of WRPAC providers. For a verifier that is the certificate of a signed request, for an issuer that of its signed
   metadata.
@@ -48,7 +58,8 @@ nobody. The settings of the wallet show what was loaded.
   warning when the party asks for or offers more than it registered. They have to be from a registrar on a list of WRPRC
   providers, belong to the access certificate, and not be revoked.
 
-None of this blocks a request: the wallet shows the result, and the user decides. The lists are fetched every 6 hours,
+None of this blocks a request: the wallet shows the result, and the user decides. With `REQUIRE_TRUSTED_VERIFIERS=true`
+the wallet refuses verifiers that are not trusted. The lists are fetched every 6 hours,
 or after a minute when a certificate is not on them, and used until their `NextUpdate`.
 
 What is not checked: who signed a trust list, so whoever serves the configured URL decides who is trusted. Also not
@@ -98,6 +109,8 @@ The test parties have their own trust lists, which `.env.example` refers to. The
 To test with other parties, set `TRUST_LISTS` to theirs or remove it, and turn off `ALLOW_LOCAL_PARTIES`. The wallet then only connects to public addresses over
 https.
 
+See [Test it against others](#test-it-against-others) for the EUDI playground and Wallet QA.
+
 To run it as one server, `pnpm build`, set `WEB_URL` to the public origin, and run `pnpm --filter @wallet/api start`.
 Passkeys and the camera need https, except on localhost.
 
@@ -134,7 +147,7 @@ that file: a new secret signs everyone out.
 - Passkeys are bound to the host name. Wallets made on `workers.dev` can't be opened after a move to your own domain.
 - The issuer and verifier must be reachable over public https. The ones in `packages/test-parties` keep their state in
   memory and only run locally.
-- To use other trust lists or another client ID, set `TRUST_LISTS` or `CLIENT_ID` in the environment when you run
+- To use other trust lists or another client ID, set `TRUST_LISTS`, `REQUIRE_TRUSTED_VERIFIERS` or `CLIENT_ID` in the environment when you run
   `pnpm cf:deploy`.
 - The free plan allows 10 ms of CPU time per request. If requests fail with error 1102, that is too little.
 
@@ -147,12 +160,42 @@ TRUST_LISTS="$(printf 'http://localhost:3100/trust/%s.jwt ' pid access registrat
   AUTH_SECRET=$(openssl rand -base64 32) ALLOW_LOCAL_PARTIES=true pnpm cf:dev
 ```
 
+## Test it against others
+
+`packages/conformance` runs the wallet, without its server and UI, against:
+
+- **[Wallet QA](https://github.com/EUDIPLO/wallet-qa)**, the conformance suite of EUDIPLO. The answers for its checklists
+  come from what the wallet did.
+
+  ```bash
+  QA_URL=https://conformance.eudiplo.com pnpm --filter @wallet/conformance wallet-qa   # or with the ids of tests
+  ```
+
+  EUDIPLO caches status lists, so the tests for revoked and suspended credentials can fail for as long as that takes. Set
+  `STATUS_TTL` to the seconds to wait for it. `--fast` leaves out the tests for expired credentials, which take 5 minutes.
+
+- **[The EUDI playground](https://github.com/cre8/playground)**: receives each credential, and presents them for each use
+  case. The university diploma needs a login that gets through without a user.
+
+  ```bash
+  PLAYGROUND_URL=http://localhost:8080 pnpm --filter @wallet/conformance playground
+  ```
+
+To go through Wallet QA by hand, the wallet has to trust the suite and refuse everyone else:
+
+```bash
+QA=https://conformance.eudiplo.com/trust/test-root.pem
+TRUST_LISTS="access=$QA pid=$QA attestation=$QA"
+REQUIRE_TRUSTED_VERIFIERS=true
+```
+
 ## Structure
 
 |                         |                                                                                                        |
 | ----------------------- | ------------------------------------------------------------------------------------------------------ |
 | `packages/core`         | The wallet, without a framework or Node.js APIs. Storage, keys, crypto and trust are interfaces        |
 | `packages/test-parties` | The test issuer and verifier. Doesn't use the libraries of the wallet, so that a mistake in them shows |
+| `packages/conformance`  | Runs `core` against EUDIPLO's Wallet QA and the EUDI playground                                        |
 | `apps/api`              | Hono server for Node.js or Cloudflare: passkey login, SQLite, `core` over HTTP                         |
 | `apps/web`              | React PWA                                                                                              |
 

@@ -6,12 +6,13 @@ import {
   type ResolvedOpenid4vpAuthorizationRequest,
 } from '@openid4vc/openid4vp'
 import { checkOverAsking } from '@owf/eudi-registration-certificate'
-import { base64url } from '@owf/identity-common'
+import { base64url, hex } from '@owf/identity-common'
+import { parseCertificate } from '@owf/x509'
 import { DcqlQuery } from 'dcql'
 import type { WalletFetch } from './callbacks.ts'
 import type { ClaimQuery } from './disclosure.ts'
 import { WalletError, withErrorCode } from './error.ts'
-import type { CredentialFormats } from './format.ts'
+import type { CredentialFormats, CredentialInfo } from './format.ts'
 import { checkRegistration } from './registration.ts'
 import type {
   PendingRequest,
@@ -22,6 +23,11 @@ import type {
   WalletCrypto,
   WalletStorage,
 } from './types.ts'
+
+export interface PresentationSelection {
+  selection?: Record<string, string>
+  choices?: number[]
+}
 
 type PresentationRequest = Extract<PendingRequest, { type: 'presentation' }>
 
@@ -41,30 +47,72 @@ interface Match {
   options: { credential: StoredCredential; claims: ClaimQuery[] }[]
 }
 
-/** The credentials that match each credential query to answer, or `undefined` when the request can't be satisfied. */
-export function matchCredentials(dcqlQuery: unknown, credentials: StoredCredential[]): Match[] | undefined {
+interface Matches {
+  /** Every credential query that is in one of the choices. */
+  queries: Match[]
+  choices: PresentationView['choices']
+}
+
+type Authority = NonNullable<DcqlQuery.Output['credentials'][number]['trusted_authorities']>[number]
+
+/** The credentials that match each credential query, or `undefined` when the request can't be satisfied. */
+export async function matchCredentials(
+  dcqlQuery: unknown,
+  credentials: StoredCredential[],
+  isFrom: (credential: StoredCredential, authority: Authority) => Promise<boolean> = async () => false
+): Promise<Matches | undefined> {
   const query = DcqlQuery.parse(dcqlQuery as DcqlQuery.Input)
+
+  // `dcql` compares the authorities as text, which doesn't work for a trust list. So the authorities are checked here,
+  // and each credential gets the ids of the queries that accept its issuer as the text to compare
+  const acceptedBy = await Promise.all(
+    credentials.map(async (credential) => {
+      const accepted: string[] = []
+      for (const { id, trusted_authorities: authorities = [] } of query.credentials) {
+        for (const authority of authorities) {
+          if (!accepted.includes(id) && (await isFrom(credential, authority))) accepted.push(id)
+        }
+      }
+      return accepted
+    })
+  )
   const result = DcqlQuery.query(
-    query,
-    credentials.map(({ format, type, claims }) =>
-      format === 'mso_mdoc'
+    {
+      ...query,
+      credentials: query.credentials.map((credentialQuery) =>
+        credentialQuery.trusted_authorities
+          ? { ...credentialQuery, trusted_authorities: [{ type: 'aki', values: [credentialQuery.id] }] }
+          : credentialQuery
+      ) as typeof query.credentials,
+    },
+    credentials.map(({ format, type, claims }, index) => {
+      const [first, ...rest] = acceptedBy[index] ?? []
+      const authority = first === undefined ? undefined : { type: 'aki' as const, values: [first, ...rest] as never }
+      return format === 'mso_mdoc'
         ? {
             credential_format: format,
             doctype: type,
             namespaces: claims as Record<string, Record<string, unknown>>,
             cryptographic_holder_binding: true,
+            authority,
           }
-        : { credential_format: format, vct: type, claims: claims as never, cryptographic_holder_binding: true }
-    )
+        : {
+            credential_format: format,
+            vct: type,
+            claims: claims as never,
+            cryptographic_holder_binding: true,
+            authority,
+          }
+    })
   )
   if (!result.can_be_satisfied) return undefined
 
   // Without credential sets every query has to be answered. Optional sets are left out, to not disclose more than needed
-  const queryIds = result.credential_sets
-    ? result.credential_sets.filter((set) => set.required).flatMap((set) => set.matching_options?.[0] ?? [])
-    : query.credentials.map(({ id }) => id)
+  const choices: Matches['choices'] = result.credential_sets
+    ? result.credential_sets.filter((set) => set.required).map((set) => set.matching_options ?? [])
+    : [[query.credentials.map(({ id }) => id)]]
 
-  return [...new Set(queryIds)].map((queryId) => {
+  const queries = [...new Set(choices.flat(2))].map((queryId) => {
     const credentialQuery = query.credentials.find(({ id }) => id === queryId)
     const match = result.credential_matches[queryId]
     if (!credentialQuery || !match?.success) throw new WalletError('no_matching_credential', 'No credential matches')
@@ -81,6 +129,7 @@ export function matchCredentials(dcqlQuery: unknown, credentials: StoredCredenti
       })),
     }
   })
+  return { queries, choices }
 }
 
 export class PresentationFlow {
@@ -91,6 +140,8 @@ export class PresentationFlow {
     trust: TrustPolicy
     crypto: WalletCrypto
     fetch: WalletFetch
+    /** Refuse verifiers without a trusted certificate, instead of showing that they have none. */
+    requireTrustedVerifiers?: boolean
   }
 
   constructor(options: PresentationFlow['options']) {
@@ -124,14 +175,47 @@ export class PresentationFlow {
     }
   }
 
+  /** Those that are still valid first, and of those the newest. */
+  private async match(dcqlQuery: unknown): Promise<Matches | undefined> {
+    const { formats, storage, trust } = this.options
+    const credentials = await storage.listCredentials()
+    const infos = new Map<string, CredentialInfo>(
+      credentials.map(({ id, format, copies }) => [id, formats[format].inspect(copies[0]?.encoded ?? '')])
+    )
+    const matches = await matchCredentials(dcqlQuery, credentials, async ({ id }, authority) => {
+      const { x5c } = infos.get(id) ?? {}
+      if (!x5c?.length) return false
+      if (authority.type === 'aki') {
+        const identifiers = x5c.map((certificate) => parseCertificate(certificate).authorityKeyIdentifier)
+        return authority.values.some((value) => identifiers.includes(hex.encode(base64url.decode(value))))
+      }
+      if (authority.type !== 'etsi_tl') return false
+      for (const url of authority.values) if (await trust.isListed?.({ url, x5c })) return true
+      return false
+    })
+
+    const isExpired = ({ id }: StoredCredential) =>
+      Number((infos.get(id)?.validUntil?.getTime() ?? Infinity) < Date.now())
+    for (const { options } of matches?.queries ?? []) {
+      options.sort(({ credential: a }, { credential: b }) => isExpired(a) - isExpired(b) || b.createdAt - a.createdAt)
+    }
+    return matches
+  }
+
   private async createView(id: string, resolved: ResolvedOpenid4vpAuthorizationRequest): Promise<PresentationView> {
     const { client, dcql, jar } = resolved
     const matches = await withErrorCode('invalid_request', 'The DCQL query is not valid', async () =>
-      matchCredentials(dcql?.query, await this.options.storage.listCredentials())
+      this.match(dcql?.query)
     )
     const { trust, crypto, fetch } = this.options
     const x5c = 'x5c' in client ? client.x5c : undefined
     const trustResult = await trust.evaluate({ role: 'access', x5c })
+    if (this.options.requireTrustedVerifiers && !trustResult.trusted) {
+      throw new WalletError(
+        'untrusted',
+        `The verifier is not trusted, so the request was refused. ${trustResult.reason}`
+      )
+    }
     const name = client.clientMetadata?.client_name
 
     return {
@@ -153,11 +237,12 @@ export class PresentationFlow {
       },
       satisfiable: matches !== undefined,
       queries: await Promise.all(
-        (matches ?? []).map(async ({ queryId, options }) => ({
+        (matches?.queries ?? []).map(async ({ queryId, options }) => ({
           queryId,
           options: await Promise.all(options.map((option) => this.createOption(option))),
         }))
       ),
+      choices: matches?.choices ?? [],
     }
   }
 
@@ -170,21 +255,31 @@ export class PresentationFlow {
       credentialId: credential.id,
       name: credential.name,
       format,
+      claimLabels: credential.claimLabels,
       disclosedClaims: userClaims({ format, claims: await handler.claims(presentation) }),
     }
   }
 
-  /** `selection` is the credential to present for each query, by default the first option of the view. */
+  /**
+   * `choices` is the alternative to present for each of the choices of the view, and `selection` the credential for each
+   * query. By default that is the first.
+   */
   async approve(
     pending: PresentationRequest,
-    selection: Record<string, string> = {}
+    { selection = {}, choices = [] }: PresentationSelection = {}
   ): Promise<{ redirectUri?: string }> {
     const { storage, formats } = this.options
-    const matches = matchCredentials(pending.request.dcql_query, await storage.listCredentials())
+    const matches = await this.match(pending.request.dcql_query)
     if (!matches) throw new WalletError('no_matching_credential', 'No credential matches the request')
 
+    const queryIds = pending.view.choices.flatMap((alternatives, index) => {
+      const chosen = alternatives[choices[index] ?? 0]
+      if (!chosen) throw new WalletError('invalid_request', 'The request does not have this choice')
+      return chosen
+    })
     const vpToken: Record<string, [string]> = {}
-    for (const { queryId, options } of matches) {
+    for (const queryId of new Set(queryIds)) {
+      const options = matches.queries.find((query) => query.queryId === queryId)?.options ?? []
       // The view is what the user agreed to, so the first option of the view and not of the new match
       const shown = pending.view.queries.find((query) => query.queryId === queryId)
       const credentialId = selection[queryId] ?? shown?.options[0]?.credentialId
@@ -246,12 +341,21 @@ export class PresentationFlow {
         authorizationResponsePayload,
         jarm,
       })
-      if (!response.ok) {
-        throw new WalletError('verifier_error', `The verifier rejected the response with status ${response.status}`)
+      const body = (await response.json().catch(() => undefined)) as Record<string, unknown> | undefined
+      const redirectUri = webUrl(body?.redirect_uri)
+      // Some verifiers only tell the page the user returns to that they did not accept the presentation
+      const problem = 'vp_token' in payload && redirectUri ? new URL(redirectUri).searchParams : undefined
+      const reason = [body?.error_description, body?.message, problem?.get('error_description')].find(
+        (text) => typeof text === 'string'
+      )
+      if (!response.ok || problem?.has('error')) {
+        const status = response.ok ? '' : ` with status ${response.status}`
+        throw new WalletError(
+          'verifier_error',
+          `The verifier rejected the response${status}${reason ? `: ${reason}` : ''}`
+        )
       }
-
-      const body = (await response.json().catch(() => undefined)) as { redirect_uri?: unknown } | undefined
-      return { redirectUri: webUrl(body?.redirect_uri) }
+      return { redirectUri }
     })
   }
 }

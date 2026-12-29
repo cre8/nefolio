@@ -15,7 +15,7 @@ import {
 import { parseCertificate, toPem } from '@owf/x509'
 import type { ClaimQuery } from './disclosure.ts'
 import { withErrorCode } from './error.ts'
-import type { CredentialFormat, IssuedCredential, PresentationBinding } from './format.ts'
+import type { CredentialFormat, CredentialInfo, IssuedCredential, PresentationBinding } from './format.ts'
 import type { KeyStore, WalletCrypto } from './types.ts'
 
 export const JOSE_ALGORITHMS: Partial<Record<SignatureAlgorithm, string>> = {
@@ -30,6 +30,9 @@ export const JOSE_ALGORITHMS: Partial<Record<SignatureAlgorithm, string>> = {
 }
 
 const SUBJECT_FIELDS: Record<string, string> = { C: 'countryName', ST: 'stateOrProvinceName' }
+
+/** ISO/IEC 18013-5 requires a country in the certificate, but issuers for testing often leave it out. */
+const COUNTRY_CHECK = /^Country name \(C\) must be present|'issuing_country' if present must match the 'countryName'/
 
 const notUsed = (what: string) => () => {
   throw new Error(`The wallet does not use ${what}`)
@@ -49,7 +52,14 @@ export class MdocFormat implements CredentialFormat {
 
     // The chain is for the TrustPolicy. The status says whether the mdoc is still valid, not whether it is genuine
     await Holder.verifyIssuerSigned(
-      { issuerSigned, disableCertificateChainValidation: true, status: { disableValidation: true } },
+      {
+        issuerSigned,
+        disableCertificateChainValidation: true,
+        status: { disableValidation: true },
+        verificationCallback: ({ status, check, reason }) => {
+          if (status === 'FAILED' && !COUNTRY_CHECK.test(check)) throw new Error(reason ?? check)
+        },
+      },
       this.context()
     )
     return {
@@ -57,6 +67,16 @@ export class MdocFormat implements CredentialFormat {
       claims: readClaims(issuerSigned),
       holderJwk: mobileSecurityObject.deviceKeyInfo.deviceKey.jwk as Jwk,
       x5c: certificateChain.map((certificate) => base64.encode(certificate)),
+    }
+  }
+
+  inspect(encoded: string): CredentialInfo {
+    const { mobileSecurityObject, certificateChain } = IssuerSigned.fromEncodedForOid4Vci(encoded).issuerAuth
+    const statusList = mobileSecurityObject.status?.statusList
+    return {
+      x5c: certificateChain.map((certificate) => base64.encode(certificate)),
+      validUntil: mobileSecurityObject.validityInfo.validUntil,
+      status: statusList && { uri: statusList.uri, idx: statusList.idx },
     }
   }
 

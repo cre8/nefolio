@@ -7,6 +7,8 @@ export type WalletErrorCode =
   | 'request_not_found'
   /** No credential in the wallet matches the request. */
   | 'no_matching_credential'
+  /** The party is not trusted, and the wallet is set to refuse those. */
+  | 'untrusted'
   /** The issuer returned an error, or a credential that is not valid. */
   | 'issuer_error'
   /** The verifier did not accept the response. */
@@ -28,8 +30,21 @@ export async function withErrorCode<T>(code: WalletErrorCode, message: string, a
     return await action()
   } catch (error) {
     if (error instanceof WalletError) throw error
-    throw new WalletError(code, `${message}: ${error instanceof Error ? error.message : String(error)}`, {
-      cause: error,
-    })
+    throw new WalletError(code, `${message}: ${describe(error)}`, { cause: error })
   }
+}
+
+/** Errors of the libraries can end with a JSON object, in which the description, or else the code, says the most. */
+function describe(error: unknown): string {
+  if (!(error instanceof Error)) return String(error)
+  const start = error.message.indexOf('\n{')
+  if (start < 0) return error.message
+  try {
+    const { error: code, error_description: description } = JSON.parse(error.message.slice(start))
+    if (typeof description === 'string') return description
+    if (typeof code === 'string') return `${error.message.slice(0, start)} (${code})`
+  } catch {
+    // Not JSON after all
+  }
+  return error.message.slice(0, start)
 }

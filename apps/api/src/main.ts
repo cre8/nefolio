@@ -15,6 +15,7 @@ const env = z
     DATABASE_URL: z.string().default('file:wallet.db'),
     AUTH_SECRET: z.string().min(32, 'Set AUTH_SECRET to at least 32 random characters, see .env.example'),
     TRUST_LISTS: z.string().optional(),
+    REQUIRE_TRUSTED_VERIFIERS: z.stringbool().default(false),
     CLIENT_ID: z.string().optional(),
     ALLOW_LOCAL_PARTIES: z.stringbool().default(false),
   })
@@ -32,6 +33,7 @@ const app = createApp({
   db,
   webUrl: env.WEB_URL,
   clientId: env.CLIENT_ID,
+  requireTrustedVerifiers: env.REQUIRE_TRUSTED_VERIFIERS,
   trustLists: parseTrustLists(env.TRUST_LISTS),
   auth: createAuth({ db, secret: env.AUTH_SECRET, webUrl: env.WEB_URL }),
   fetch: env.ALLOW_LOCAL_PARTIES ? (url, init) => fetch(url, init as RequestInit) : createSafeFetch(),

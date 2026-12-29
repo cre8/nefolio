@@ -1,4 +1,4 @@
-import { TrustLists, type WalletOptions } from '@wallet/core'
+import { parseTrustSource, TrustLists, type WalletOptions } from '@wallet/core'
 import { webCrypto } from '@wallet/core/webcrypto'
 import { eq } from 'drizzle-orm'
 import { type Database, trustList } from './schema.ts'
@@ -8,12 +8,15 @@ const EC_ACCEPTANCE_LISTS = ['pid', 'pub-eaa', 'wrpac', 'wrprc'].map(
   (name) => `https://acceptance.trust.tech.ec.europa.eu/lists/eudiw/${name}-providers.json`
 )
 
-/** Reads the setting `TRUST_LISTS`: URLs with spaces between them, or `none`. */
+/**
+ * Reads the setting `TRUST_LISTS`: URLs with spaces between them, or `none`. With a role in front, as in
+ * `access=https://ca.example/root.pem`, it is the certificate of an authority instead of a list.
+ */
 export function parseTrustLists(setting: string | undefined): string[] {
   const urls = setting?.split(/\s+/).filter(Boolean) ?? []
   if (urls.length === 0) return EC_ACCEPTANCE_LISTS
   if (urls.join() === 'none') return []
-  const invalid = urls.find((url) => !URL.canParse(url))
+  const invalid = urls.find((source) => !URL.canParse(parseTrustSource(source).url))
   if (invalid) throw new Error(`TRUST_LISTS has something that is not a URL: ${invalid}`)
   return urls
 }

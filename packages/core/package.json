@@ -4,6 +4,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./display": "./src/display.ts",
+    "./memory": "./src/memory.ts",
     "./provider": "./src/provider.ts",
     "./webcrypto": "./src/webcrypto.ts"
   },

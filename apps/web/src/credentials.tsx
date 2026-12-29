@@ -1,18 +1,51 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { CredentialView } from '@wallet/core'
+import type { CredentialStatus, CredentialView } from '@wallet/core'
 import { ChevronDown, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, unwrap } from './api.ts'
 import { CredentialCard } from './credential-card.tsx'
-import { FORMAT_NAMES } from './format.ts'
-import { Button, Claims, ErrorMessage, Panel, Sheet } from './ui.tsx'
+import { displayOf, FORMAT_NAMES } from './format.ts'
+import { Button, Claims, ErrorMessage, Panel, type Problem, ProblemMessage, problemOf, Sheet } from './ui.tsx'
+
+const useCredentialList = () =>
+  useQuery({ queryKey: ['credentials'], queryFn: () => unwrap(api.credentials.$get()) as Promise<CredentialView[]> })
+
+/** The names of the credentials in the wallet, by their id, in the language of the user. */
+export function useCredentialNames(): (id: string) => string | undefined {
+  const { data: credentials = [] } = useCredentialList()
+  return (id) => {
+    const credential = credentials.find((credential) => credential.id === id)
+    return credential && displayOf(credential).name
+  }
+}
+
+/** What is wrong with the credentials in the wallet, by their id. */
+export function useProblems(): (id: string) => Problem | undefined {
+  const { data: credentials = [] } = useCredentialList()
+  // Under the key of the credentials, so it is also fetched again when those change. It has to ask the issuers, so the
+  // credentials don't wait for it
+  const { data: statuses = {} } = useQuery({
+    queryKey: ['credentials', 'statuses'],
+    queryFn: () => unwrap(api.credentials.statuses.$get()) as Promise<Record<string, CredentialStatus>>,
+    refetchInterval: 60_000,
+  })
+  const [, render] = useState(0)
+  const next = Math.min(...credentials.map(({ validUntil = 0 }) => validUntil).filter((time) => time > Date.now()))
+  useEffect(() => {
+    // A timer can't wait for longer than 24 days, and would then fire at once
+    const wait = next - Date.now()
+    if (wait > 2 ** 31 - 1) return
+    const timer = setTimeout(() => render((count) => count + 1), wait + 500)
+    return () => clearTimeout(timer)
+  }, [next])
+
+  return (id) => problemOf(credentials.find((credential) => credential.id === id)?.validUntil, statuses[id])
+}
 
 export function Credentials() {
   const [openId, setOpenId] = useState<string>()
-  const { data, error, isPending } = useQuery({
-    queryKey: ['credentials'],
-    queryFn: () => unwrap(api.credentials.$get()) as Promise<CredentialView[]>,
-  })
+  const { data, error, isPending } = useCredentialList()
+  const problem = useProblems()
   const open = data?.find(({ id }) => id === openId)
 
   if (isPending) return <div className="aspect-[1.586] animate-pulse rounded-2xl bg-line" />
@@ -34,21 +67,23 @@ export function Credentials() {
           <li key={credential.id} className="not-first:-mt-[44%]">
             <button
               type="button"
-              aria-label={`${credential.name}, ${FORMAT_NAMES[credential.format]}`}
+              aria-label={`${displayOf(credential).name}, ${FORMAT_NAMES[credential.format]}`}
               onClick={() => setOpenId(credential.id)}
               className="block w-full rounded-2xl transition-transform hover:-translate-y-1.5 focus-visible:-translate-y-1.5"
             >
-              <CredentialCard {...credential} issuer={credential.credentialIssuer} />
+              <CredentialCard {...credential} issuer={credential.credentialIssuer} problem={problem(credential.id)} />
             </button>
           </li>
         ))}
       </ul>
-      {open && <CredentialSheet credential={open} onClose={() => setOpenId(undefined)} />}
+      {open && <CredentialSheet credential={open} problem={problem(open.id)} onClose={() => setOpenId(undefined)} />}
     </>
   )
 }
 
-function CredentialSheet({ credential, onClose }: { credential: CredentialView; onClose: () => void }) {
+function CredentialSheet(props: { credential: CredentialView; problem?: Problem; onClose: () => void }) {
+  const { credential, problem, onClose } = props
+  const { name, description } = displayOf(credential)
   const queryClient = useQueryClient()
   const [confirming, setConfirming] = useState(false)
   const remove = useMutation({
@@ -61,7 +96,7 @@ function CredentialSheet({ credential, onClose }: { credential: CredentialView; 
 
   return (
     <Sheet
-      title={credential.name}
+      title={name}
       onClose={onClose}
       busy={remove.isPending}
       footer={
@@ -80,10 +115,12 @@ function CredentialSheet({ credential, onClose }: { credential: CredentialView; 
         )
       }
     >
-      <CredentialCard {...credential} issuer={credential.credentialIssuer} />
+      <CredentialCard {...credential} issuer={credential.credentialIssuer} problem={problem} />
+      {description && <p className="text-muted">{description}</p>}
+      <ProblemMessage problem={problem} />
       <ErrorMessage error={remove.error} />
       <Panel>
-        <Claims format={credential.format} claims={credential.claims} />
+        <Claims format={credential.format} claims={credential.claims} labels={credential.claimLabels} />
       </Panel>
       <Panel>
         <details className="group">
@@ -98,6 +135,10 @@ function CredentialSheet({ credential, onClose }: { credential: CredentialView; 
               ['Issuer', credential.credentialIssuer],
               [credential.trust.trusted ? 'Trusted issuer' : 'Issuer not verified', credential.trust.reason],
               ['Unused copies', credential.unusedCopies],
+              [
+                'Valid until',
+                credential.validUntil ? new Date(credential.validUntil).toLocaleString('en-GB') : 'No limit',
+              ],
               ['Added', new Date(credential.createdAt).toLocaleString('en-GB')],
             ].map(([label, value]) => (
               <div key={label}>

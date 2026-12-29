@@ -47,9 +47,10 @@ export async function createTrustInfrastructure(baseUrl: string) {
   }
   const operatorSigner = await createSigner(operator, 'C=DE, O=Test Scheme Operator, CN=Test Trust Lists')
   const registrarSigner = await createSigner(authorities.registration, 'C=DE, O=Test Registrar, CN=Test Registrar')
+  const credentialStatusSigner = await createSigner(authorities.pid, 'C=DE, O=Test PID Issuer, CN=Test Status List')
 
   /** What a test can change to see how the wallet handles it. */
-  const faults = { expiredTrustLists: false, revokedRegistration: false }
+  const faults = { expiredTrustLists: false, revokedRegistration: false, credentialStatus: 0 }
 
   async function trustList(id: TrustListId): Promise<string> {
     const { type, service, scheme, approach = scheme } = LISTS[id]
@@ -161,18 +162,18 @@ export async function createTrustInfrastructure(baseUrl: string) {
     return { format: 'registration_cert', data: base64url.encode(jwt) }
   }
 
-  const statusList = () =>
-    new SignJWT({
-      status_list: {
-        bits: 1,
-        lst: base64url.encode(deflateSync(new Uint8Array([faults.revokedRegistration ? 1 : 0]))),
-      },
-    })
-      .setProtectedHeader({ alg: 'ES256', typ: 'statuslist+jwt', x5c: registrarSigner.x5c })
-      .setSubject(`${baseUrl}/registrar/status-list`)
+  const signStatusList = (path: string, value: number, bits: 1 | 2, { privateKey, x5c }: typeof registrarSigner) =>
+    new SignJWT({ status_list: { bits, lst: base64url.encode(deflateSync(new Uint8Array([value]))) } })
+      .setProtectedHeader({ alg: 'ES256', typ: 'statuslist+jwt', x5c })
+      .setSubject(baseUrl + path)
       .setIssuedAt()
       .setExpirationTime('1d')
-      .sign(registrarSigner.privateKey)
+      .sign(privateKey)
+  const statusList = () =>
+    signStatusList('/registrar/status-list', faults.revokedRegistration ? 1 : 0, 1, registrarSigner)
+  /** Two bits per credential, so that they can also be suspended. All credentials have the first status. */
+  const credentialStatusList = () =>
+    signStatusList('/issuer/status-list', faults.credentialStatus, 2, credentialStatusSigner)
 
   return {
     authorities,
@@ -180,6 +181,7 @@ export async function createTrustInfrastructure(baseUrl: string) {
     trustList,
     registrationCertificate,
     statusList,
+    credentialStatusList,
     /** Where the wallet finds the trust lists. */
     trustListUrls: (Object.keys(LISTS) as TrustListId[]).map((id) => `${baseUrl}/trust/${id}.jwt`),
   }

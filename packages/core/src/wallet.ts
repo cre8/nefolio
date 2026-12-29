@@ -1,14 +1,17 @@
 import { Openid4vciClient } from '@openid4vc/openid4vci'
 import { Openid4vpClient } from '@openid4vc/openid4vp'
+import { followToWallet } from './authorization-page.ts'
 import { createCallbacks, randomId, type WalletFetch } from './callbacks.ts'
 import { WalletError } from './error.ts'
+import type { CredentialFormats } from './format.ts'
 import { IssuanceFlow } from './issuance.ts'
 import { MdocFormat } from './mdoc.ts'
-import { PresentationFlow, userClaims } from './presentation.ts'
+import { PresentationFlow, type PresentationSelection, userClaims } from './presentation.ts'
 import { SdJwtVcFormat } from './sd-jwt-vc.ts'
 import { noTrustAnchors } from './trust.ts'
 import type {
   ApproveResult,
+  CredentialStatus,
   CredentialView,
   KeyStore,
   OfferResult,
@@ -20,6 +23,7 @@ import type {
   WalletProvider,
   WalletStorage,
 } from './types.ts'
+import { createStatusReader } from './validity.ts'
 
 const MINUTE_MS = 60 * 1000
 /** Signing in at an issuer can take a while, for example with an eID card. */
@@ -32,6 +36,8 @@ export interface WalletOptions {
   fetch: WalletFetch
   /** @default noTrustAnchors */
   trust?: TrustPolicy
+  /** Refuse verifiers that the trust policy doesn't trust. By default the user is told, and decides. */
+  requireTrustedVerifiers?: boolean
   /** Without it the wallet can't use issuers that require an attestation. */
   provider?: WalletProvider
   /** The `client_id` of the wallet at authorization servers. */
@@ -50,12 +56,14 @@ export class Wallet {
   private readonly crypto: WalletCrypto
   private readonly issuance: IssuanceFlow
   private readonly presentation: PresentationFlow
+  private readonly formats: CredentialFormats
+  private readonly fetch: WalletFetch
 
   constructor(options: WalletOptions) {
     const { storage, keys, crypto, fetch, provider, redirectUri } = options
     const { trust = noTrustAnchors, clientId = 'eudi-test-wallet' } = options
     const callbacks = createCallbacks({ keys, crypto, fetch, clientId })
-    const formats = {
+    const formats: CredentialFormats = {
       'dc+sd-jwt': new SdJwtVcFormat({ keys, crypto, fetch }),
       mso_mdoc: new MdocFormat({ keys, crypto }),
     }
@@ -63,6 +71,8 @@ export class Wallet {
     this.storage = storage
     this.keys = keys
     this.crypto = crypto
+    this.formats = formats
+    this.fetch = fetch
     this.issuance = new IssuanceFlow({
       client: new Openid4vciClient({ callbacks }),
       callbacks,
@@ -82,6 +92,7 @@ export class Wallet {
       storage,
       trust,
       crypto,
+      requireTrustedVerifiers: options.requireTrustedVerifiers,
     })
   }
 
@@ -105,29 +116,62 @@ export class Wallet {
   }
 
   /** When it fails the request can be approved again, for example with the right transaction code. */
-  async approve(
-    id: string,
-    options: { txCode?: string; selection?: Record<string, string> } = {}
-  ): Promise<ApproveResult> {
+  async approve(id: string, options: { txCode?: string } & PresentationSelection = {}): Promise<ApproveResult> {
     const request = await this.takeRequest(id)
+    let redirectUri: string | undefined
     try {
       if (request.type === 'authorization') {
         throw new WalletError('request_not_found', 'The request waits for the user to sign in at the issuer')
       }
       if (request.type === 'offer' && request.view.signIn) {
-        const authorization = await this.issuance.authorize(request)
-        await this.storage.saveRequest(authorization.request)
-        return { type: 'authorization', url: authorization.url }
+        return await this.authorize(request)
       }
       if (request.type === 'offer') {
         const credentials = await this.issuance.approve(request, options.txCode)
-        return { type: 'offer', credentials: credentials.map(toView) }
+        return { type: 'offer', credentials: credentials.map((credential) => this.toView(credential)) }
       }
-      return { type: 'presentation', ...(await this.presentation.approve(request, options.selection)) }
+      redirectUri = (await this.presentation.approve(request, options)).redirectUri
     } catch (error) {
       await this.storage.saveRequest(request)
       throw error
     }
+
+    // From here on the presentation is sent, so it can't be approved again
+    if (!request.authorizationId) return { type: 'presentation', redirectUri }
+    return this.continueIssuance(request.authorizationId, redirectUri)
+  }
+
+  private async authorize(offer: Extract<PendingRequest, { type: 'offer' }>): Promise<ApproveResult> {
+    const { request, url, presentation } = await this.issuance.authorize(offer)
+    if (!presentation) {
+      await this.storage.saveRequest(request)
+      return { type: 'authorization', url }
+    }
+
+    try {
+      const base = { id: await randomId(this.crypto), createdAt: Date.now() }
+      const required = await this.presentation.receive(presentation, base)
+      const view = { ...required.view, forIssuance: true }
+      await this.storage.saveRequest(request)
+      await this.storage.saveRequest({ ...required, view, authorizationId: request.id })
+      return { type: 'presentation_required', request: view }
+    } catch (error) {
+      await this.keys.delete(request.key.keyId)
+      throw error
+    }
+  }
+
+  /** The issuer has what it asked for, and now returns the user to the wallet. That is done here, without a browser. */
+  private async continueIssuance(authorizationId: string, start: string | undefined): Promise<OfferResult> {
+    const authorization = await this.takeRequest(authorizationId)
+    const redirectUri = authorization.type === 'authorization' ? authorization.redirectUri : ''
+    await this.storage.saveRequest(authorization)
+    const url = start && (await followToWallet(this.fetch, start, redirectUri).catch(() => undefined))
+    if (!url) {
+      await this.decline(authorizationId)
+      throw new WalletError('issuer_error', 'The issuer did not continue after the presentation')
+    }
+    return this.completeAuthorization(url)
   }
 
   /** Receives the credentials of an approved offer, with the URL that the issuer redirected the user to. */
@@ -140,18 +184,47 @@ export class Wallet {
       await this.storage.saveRequest(request)
       throw new WalletError('invalid_request', 'The link is not a response of an issuer')
     }
-    return { type: 'offer', credentials: (await this.issuance.complete(request, url)).map(toView) }
+    return {
+      type: 'offer',
+      credentials: (await this.issuance.complete(request, url)).map((credential) => this.toView(credential)),
+    }
   }
 
   /** Tells a verifier that the user declined. An issuer is not told. */
   async decline(id: string): Promise<void> {
     const request = await this.takeRequest(id)
-    if (request.type === 'presentation') await this.presentation.decline(request)
+    if (request.type === 'presentation') {
+      // The offer that the presentation is for is over as well
+      if (request.authorizationId) await this.decline(request.authorizationId)
+      await this.presentation.decline(request)
+    }
     if (request.type === 'authorization') await this.keys.delete(request.key.keyId)
   }
 
   async listCredentials(): Promise<CredentialView[]> {
-    return (await this.storage.listCredentials()).map(toView)
+    return (await this.storage.listCredentials()).map((credential) => this.toView(credential))
+  }
+
+  /** Whether the issuers revoked or suspended credentials. Those without a status are left out. */
+  async credentialStatuses(): Promise<Record<string, CredentialStatus>> {
+    const readStatus = createStatusReader({ fetch: this.fetch, crypto: this.crypto })
+    const statuses = await Promise.all(
+      (await this.storage.listCredentials()).map(async ({ id, format, copies }) => {
+        const { status } = this.formats[format].inspect(copies[0]?.encoded ?? '')
+        return status ? [[id, await readStatus(status)] as const] : []
+      })
+    )
+    return Object.fromEntries(statuses.flat())
+  }
+
+  /** Loads an image of a credential, or `undefined` when the credential doesn't have it. */
+  async fetchImage(id: string, url: string): Promise<Response | undefined> {
+    const credential = (await this.storage.listCredentials()).find((credential) => credential.id === id)
+    if (!credential?.display?.some(({ logo, backgroundImage }) => url === logo || url === backgroundImage)) {
+      return undefined
+    }
+    const response = await this.fetch(url, { headers: { Accept: 'image/*' } }, { type: 'jwks' })
+    return response.ok ? (response as unknown as Response) : undefined
   }
 
   async deleteCredential(id: string): Promise<void> {
@@ -169,10 +242,13 @@ export class Wallet {
     }
     return request
   }
-}
 
-const toView = ({ copies, claims, ...credential }: StoredCredential): CredentialView => ({
-  ...credential,
-  claims: userClaims({ format: credential.format, claims }),
-  unusedCopies: copies.filter(({ uses }) => uses === 0).length,
-})
+  private toView({ copies, claims, ...credential }: StoredCredential): CredentialView {
+    return {
+      ...credential,
+      claims: userClaims({ format: credential.format, claims }),
+      unusedCopies: copies.filter(({ uses }) => uses === 0).length,
+      validUntil: this.formats[credential.format].inspect(copies[0]?.encoded ?? '').validUntil?.getTime(),
+    }
+  }
+}

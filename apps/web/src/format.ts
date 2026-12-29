@@ -1,4 +1,5 @@
-import type { CredentialFormatId } from '@wallet/core'
+import type { ClaimLabel, CredentialDisplay, CredentialFormatId } from '@wallet/core'
+import { inLanguage } from '@wallet/core/display'
 
 export const FORMAT_NAMES: Record<CredentialFormatId, string> = { 'dc+sd-jwt': 'SD-JWT VC', mso_mdoc: 'mdoc' }
 
@@ -28,3 +29,20 @@ export function flatClaims(format: CredentialFormatId, claims: Record<string, un
 /** `https://issuer.example/tenant` as `issuer.example/tenant`, and `x509_san_dns:verifier.example` as `verifier.example`. */
 export const shortIdentifier = (identifier: string) =>
   identifier.replace(/^(redirect_uri|x509_san_dns):/, '').replace(/^https?:\/\//, '')
+
+/** How the issuer wants the credential to look, in the language of the browser. */
+export const displayOf = ({ name, display = [] }: { name: string; display?: CredentialDisplay[] }): CredentialDisplay =>
+  inLanguage(display, navigator.languages) ?? { name }
+
+/** The name the issuer has for a claim, in the language of the browser. `null` in a path stands for any array index. */
+export function issuerLabel(labels: ClaimLabel[] | undefined, path: (string | number)[]): string | undefined {
+  const label = labels?.find(
+    (label) =>
+      label.path.length === path.length && label.path.every((part, index) => part === null || part === path[index])
+  )
+  return label && inLanguage(label.names, navigator.languages)?.name
+}
+
+/** Where to load an image of a credential from. The server fetches it, so that the issuer doesn't see the browser. */
+export const imageUrl = (credentialId: string, url: string) =>
+  url.startsWith('data:') ? url : `/api/credentials/${credentialId}/image?${new URLSearchParams({ url })}`

@@ -61,8 +61,9 @@ test.each(['authorization_code', 'none'] as const)(
     expect(stores.keyCount()).toBe(3)
 
     // The same key at both endpoints, as the authorization is bound to it
-    const [pushed, token] = parties.attestations.wallet
-    expect(parties.attestations.wallet).toHaveLength(2)
+    // The first request is only to see if the issuer asks for a presentation instead
+    const [, pushed, token] = parties.attestations.wallet
+    expect(parties.attestations.wallet).toHaveLength(3)
     expect(pushed?.cnf).toEqual(token?.cnf)
   }
 )

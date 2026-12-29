@@ -39,7 +39,8 @@ export async function createMdocIssuer(authority: Authority) {
   const keys = await generateKeyPair('ES256', { extractable: true })
   const wrongKey = (await generateKeyPair('ES256')).privateKey
   const certificate = base64url.decode(
-    (await authority.issue(keys.publicKey, 'C=DE, O=Test PID Issuer, CN=Test mdoc Issuer'))
+    // Without a country, as with some real test issuers, although ISO/IEC 18013-5 requires it
+    (await authority.issue(keys.publicKey, 'O=Test PID Issuer, CN=Test mdoc Issuer'))
       .replaceAll('+', '-')
       .replaceAll('/', '_')
   )

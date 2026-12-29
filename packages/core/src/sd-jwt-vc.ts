@@ -4,7 +4,7 @@ import { SdJwtVcInstance } from '@sd-jwt/sd-jwt-vc'
 import { leafJwk, type WalletFetch } from './callbacks.ts'
 import { type ClaimQuery, presentationFrame } from './disclosure.ts'
 import { WalletError } from './error.ts'
-import type { CredentialFormat, IssuedCredential, PresentationBinding } from './format.ts'
+import type { CredentialFormat, CredentialInfo, IssuedCredential, PresentationBinding } from './format.ts'
 import type { KeyStore, WalletCrypto } from './types.ts'
 
 /**
@@ -79,6 +79,19 @@ export class SdJwtVcFormat implements CredentialFormat {
       claims: payload as Record<string, unknown>,
       holderJwk: (payload.cnf as { jwk?: Jwk } | undefined)?.jwk,
       x5c,
+    }
+  }
+
+  inspect(compact: string): CredentialInfo {
+    const [header = {}, payload = {}] = compact.split('.', 2).map((part) => decodeJson(part))
+    const reference = (payload.status as { status_list?: { uri?: unknown; idx?: unknown } } | undefined)?.status_list
+    return {
+      x5c: Array.isArray(header.x5c) ? (header.x5c as string[]) : undefined,
+      validUntil: typeof payload.exp === 'number' ? new Date(payload.exp * 1000) : undefined,
+      status:
+        typeof reference?.uri === 'string' && typeof reference.idx === 'number'
+          ? { uri: reference.uri, idx: reference.idx }
+          : undefined,
     }
   }
 

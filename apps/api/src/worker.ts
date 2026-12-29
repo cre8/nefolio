@@ -12,6 +12,7 @@ export interface Env {
   AUTH_SECRET: string
   ALLOW_LOCAL_PARTIES: string
   TRUST_LISTS: string
+  REQUIRE_TRUSTED_VERIFIERS: string
   CLIENT_ID: string
 }
 
@@ -40,6 +41,7 @@ export default {
       db,
       webUrl,
       clientId: env.CLIENT_ID,
+      requireTrustedVerifiers: env.REQUIRE_TRUSTED_VERIFIERS === 'true',
       trustLists: parseTrustLists(env.TRUST_LISTS),
       // A request only gets here through a host name of this Worker, so the origin can be trusted
       auth: createAuth({ db, secret: env.AUTH_SECRET, webUrl }),

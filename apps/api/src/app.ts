@@ -10,8 +10,9 @@ import type { Database } from './schema.ts'
 import { createStores } from './stores.ts'
 import { createTrust } from './trust.ts'
 
-const ERROR_STATUS: Record<WalletErrorCode, 400 | 404 | 409 | 422 | 502> = {
+const ERROR_STATUS: Record<WalletErrorCode, 400 | 403 | 404 | 409 | 422 | 502> = {
   invalid_request: 400,
+  untrusted: 403,
   request_not_found: 404,
   no_matching_credential: 409,
   unsupported: 422,
@@ -25,6 +26,7 @@ const zAuthorizationResponse = z.object({ url: z.string().max(10_000) })
 const zApprove = z.object({
   txCode: z.string().max(100).optional(),
   selection: z.record(z.string(), z.string()).optional(),
+  choices: z.array(z.int().min(0)).optional(),
 })
 
 /** Validates the body, and reports what is wrong with it in the format of the other errors. */
@@ -42,6 +44,8 @@ export interface AppOptions {
   webUrl: string
   /** The URLs of the trust lists. Without any, nobody is trusted. */
   trustLists: string[]
+  /** Refuse verifiers that are not on a trust list, instead of leaving it to the user. */
+  requireTrustedVerifiers?: boolean
   fetch: WalletOptions['fetch']
   /** The `client_id` at issuers where the user signs in, for those that only accept registered clients. */
   clientId?: string
@@ -63,6 +67,7 @@ export function createApp(options: AppOptions) {
         fetch,
         provider,
         trust,
+        requireTrustedVerifiers: options.requireTrustedVerifiers,
         clientId: clientId || undefined,
         redirectUri: `${webUrl}/callback`,
       })
@@ -76,6 +81,20 @@ export function createApp(options: AppOptions) {
     .delete('/credentials/:id', async (c) => {
       await c.var.wallet.deleteCredential(c.req.param('id'))
       return c.body(null, 204)
+    })
+    .get('/credentials/statuses', async (c) => c.json(await c.var.wallet.credentialStatuses()))
+    // Not loaded from the issuer by the browser, as the issuer would then see when a user opens the wallet
+    .get('/credentials/:id/image', async (c) => {
+      const image = await c.var.wallet.fetchImage(c.req.param('id'), c.req.query('url') ?? '')
+      const type = image?.headers.get('content-type') ?? ''
+      if (!image?.body || !type.startsWith('image/')) return c.body(null, 404)
+      return c.body(image.body as ReadableStream, 200, {
+        'Content-Type': type,
+        'Cache-Control': 'private, max-age=604800, immutable',
+        // An SVG could have scripts, if it is opened by itself
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        'X-Content-Type-Options': 'nosniff',
+      })
     })
     .get('/trust-lists', async (c) =>
       c.json(

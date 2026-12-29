@@ -4,6 +4,7 @@ import {
   type CallbackContext,
   clientAuthenticationClientAttestationJwt,
   Oauth2Client,
+  Oauth2ClientErrorResponseError,
   preAuthorizedCodeGrantIdentifier,
 } from '@openid4vc/oauth2'
 import {
@@ -13,7 +14,9 @@ import {
   Openid4vciClient,
 } from '@openid4vc/openid4vci'
 import { checkProvidedAttestations, type OfferedCredentialConfiguration } from '@owf/eudi-registration-certificate'
+import { findPresentationRequest } from './authorization-page.ts'
 import { type createCallbacks, randomId, signerFor, type WalletFetch } from './callbacks.ts'
+import { inLanguage, readClaimLabels, readDisplay } from './display.ts'
 import { WalletError, withErrorCode } from './error.ts'
 import type { CredentialFormats, IssuedCredential } from './format.ts'
 import { checkRegistration } from './registration.ts'
@@ -48,8 +51,11 @@ const FORMATS: Record<string, CredentialFormatId> = {
   mso_mdoc: 'mso_mdoc',
 }
 
+/** The user interface around it is in English. */
+const LANGUAGES = ['en']
+
 const displayName = (display: unknown): string | undefined => {
-  const name = Array.isArray(display) ? display[0]?.name : undefined
+  const name = Array.isArray(display) ? inLanguage(display, LANGUAGES)?.name : undefined
   return typeof name === 'string' ? name : undefined
 }
 
@@ -93,6 +99,13 @@ export class IssuanceFlow {
       configurationId,
       configuration: supportedConfiguration(issuerMetadata, configurationId),
     }))
+    for (const { configurationId, configuration } of configurations) {
+      // Without these the issuer says that it does not bind the credential to a key, and anyone with a copy could use it
+      if (!configuration.cryptographic_binding_methods_supported && !configuration.proof_types_supported) {
+        const name = configurationName(configurationId, configuration)
+        throw new WalletError('unsupported', `'${name}' is not bound to a key of the wallet, so it is not accepted`)
+      }
+    }
     if (!this.options.provider && configurations.some(({ configuration }) => keyProof(configuration).attestation)) {
       throw new WalletError('unsupported', 'The issuer requires a key attestation, and this wallet has no provider')
     }
@@ -138,6 +151,7 @@ export class IssuanceFlow {
           configurationId,
           name: configurationName(configurationId, configuration),
           format: FORMATS[String(configuration.format)] as CredentialFormatId,
+          display: readDisplay(configurationId, configuration),
         })),
         attestations: {
           wallet: this.usesWalletAttestation(authorizationServer),
@@ -155,18 +169,46 @@ export class IssuanceFlow {
 
   /** Receives the credentials of an offer with a pre-authorized code. */
   async approve(request: OfferRequest, txCode?: string): Promise<StoredCredential[]> {
-    return this.receiveCredentials(request, await this.options.keys.create(), (client, dpop) =>
-      client.retrievePreAuthorizedCodeAccessTokenFromOffer({
-        credentialOffer: request.offer,
-        issuerMetadata: request.issuerMetadata,
-        txCode,
-        dpop,
-      })
-    )
+    return this.receiveCredentials(request, await this.options.keys.create(), async (client, dpop) => {
+      try {
+        return await client.retrievePreAuthorizedCodeAccessTokenFromOffer({
+          credentialOffer: request.offer,
+          issuerMetadata: request.issuerMetadata,
+          txCode,
+          dpop,
+        })
+      } catch (error) {
+        const { error: code, error_description: reason } =
+          error instanceof Oauth2ClientErrorResponseError ? error.errorResponse : {}
+        if (code !== 'invalid_grant') throw error
+        // The same error is for a wrong transaction code and for an offer that can't be used any more
+        const message = request.view.txCode
+          ? 'The issuer did not accept the code. Check it and try again'
+          : 'The offer expired or was already used'
+        throw new WalletError('issuer_error', reason ? `${message} (${reason})` : message, { cause: error })
+      }
+    })
   }
 
-  /** Requests authorization for any other offer. The user then has to sign in at `url`. */
-  async authorize({ offer, issuerMetadata }: OfferRequest): Promise<{ request: AuthorizationRequest; url: string }> {
+  /**
+   * Requests authorization for any other offer. The user then has to sign in at `url`, or approve the presentation that
+   * the issuer requests instead.
+   */
+  async authorize(offer: OfferRequest): Promise<{ request: AuthorizationRequest; url: string; presentation?: string }> {
+    const authorization = await this.requestAuthorization(offer)
+    const fetch = this.options.callbacks.fetch as WalletFetch
+    const presentation = await findPresentationRequest(fetch, authorization.url).catch(() => undefined)
+    if (presentation) return { ...authorization, presentation }
+    // A pushed request can only be opened once, and that was just done
+    if (!new URL(authorization.url).searchParams.has('request_uri')) return authorization
+    await this.options.keys.delete(authorization.request.key.keyId)
+    return this.requestAuthorization(offer)
+  }
+
+  private async requestAuthorization({
+    offer,
+    issuerMetadata,
+  }: OfferRequest): Promise<{ request: AuthorizationRequest; url: string }> {
     const { clientId, crypto, keys, redirectUri } = this.options
     if (!redirectUri) throw new WalletError('unsupported', 'This wallet has no redirect URI')
 
@@ -428,6 +470,8 @@ export class IssuanceFlow {
       claims: first.claims,
       copies,
       createdAt: Date.now(),
+      display: readDisplay(configurationId, configuration),
+      claimLabels: readClaimLabels(configuration),
     }
   }
 }
@@ -496,11 +540,8 @@ function keyProof({ proof_types_supported: types }: CredentialConfigurationSuppo
   throw new WalletError('unsupported', `The proof types '${Object.keys(types).join(', ')}' are not supported`)
 }
 
-function configurationName(id: string, configuration: CredentialConfigurationSupported | undefined): string {
-  // OpenID4VCI 1.0 moved the display metadata into `credential_metadata`
-  const metadata = configuration?.credential_metadata as { display?: unknown } | undefined
-  return displayName(metadata?.display) ?? displayName(configuration?.display) ?? id
-}
+const configurationName = (id: string, configuration: CredentialConfigurationSupported) =>
+  inLanguage(readDisplay(id, configuration), LANGUAGES)?.name ?? id
 
 function supportedConfiguration(metadata: IssuerMetadataResult, id: string): CredentialConfigurationSupported {
   const configuration = metadata.credentialIssuer.credential_configurations_supported[id]

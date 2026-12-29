@@ -1,7 +1,7 @@
 import { decodeJades, verifyJades } from '@owf/eudi-jades'
 import { getNotifiedTrustedEntities, LOTE_TYPES, LoteProfile, validateLoteProfile } from '@owf/eudi-lote'
-import { bytesToString } from '@owf/identity-common'
-import { parseCertificate } from '@owf/x509'
+import { base64, bytesToString } from '@owf/identity-common'
+import { type Certificate, parseCertificate } from '@owf/x509'
 import { createVerifyJws, type WalletFetch } from './callbacks.ts'
 import { findTrustAnchor } from './certificate-chain.ts'
 import type { TrustPolicy, TrustResult, TrustRole, WalletCrypto } from './types.ts'
@@ -28,6 +28,9 @@ export const ROLE_NAMES: Record<TrustRole, string> = {
   access: 'access certificate authorities',
   registration: 'registrars',
 }
+
+/** A source that is not a list, but the certificate of an authority: `access=https://ca.example/root.pem`. */
+const CERTIFICATE_SOURCE = /^(pid|attestation|access|registration)=(.+)$/
 
 const MINUTE_MS = 60 * 1000
 const REFRESH_MS = 6 * 60 * MINUTE_MS
@@ -65,9 +68,16 @@ export interface TrustListCache {
   put(state: TrustListState): Promise<void>
 }
 
+/** The role and URL of a source, which has no role when it is a trust list. */
+export function parseTrustSource(source: string): { role?: TrustRole; url: string } {
+  const [, role, url] = CERTIFICATE_SOURCE.exec(source) ?? []
+  return role && url ? { role: role as TrustRole, url } : { url: source }
+}
+
 /**
  * Trusts the parties on Lists of Trusted Entities (ETSI TS 119 602). The signature of a list is verified, but not whose
- * it is: whoever serves the configured URL decides who is trusted.
+ * it is: whoever serves the configured URL decides who is trusted. Parties for testing are often on no list, so a source
+ * can also be the certificate of an authority, see `parseTrustSource`.
  */
 export class TrustLists implements TrustPolicy {
   private readonly options: { urls: string[]; cache: TrustListCache; fetch: WalletFetch; crypto: WalletCrypto }
@@ -82,6 +92,18 @@ export class TrustLists implements TrustPolicy {
     const result = await this.find(role, x5c, await this.states())
     // It may have been added since the lists were fetched
     return result.trusted ? result : this.find(role, x5c, await this.states(MINUTE_MS))
+  }
+
+  async isListed({ url, x5c }: { url: string; x5c: string[] }): Promise<boolean> {
+    try {
+      const { anchors } = await this.load(url)
+      return (await findTrustAnchor({ x5c, anchors, crypto: this.options.crypto })) !== undefined
+    } catch (error) {
+      console.warn(
+        `Could not load the trust list ${url} of a verifier: ${error instanceof Error ? error.message : error}`
+      )
+      return false
+    }
   }
 
   private async find(role: TrustRole, x5c: string[], states: TrustListState[]): Promise<TrustResult> {
@@ -119,22 +141,45 @@ export class TrustLists implements TrustPolicy {
   }
 
   private async refresh(url: string, maxAge: number): Promise<TrustListState> {
-    const { cache, fetch, crypto } = this.options
+    const { cache } = this.options
     const cached = await cache.get(url)
     const due = cached?.error ? Math.min(maxAge, RETRY_MS) : maxAge
     if (cached && Date.now() - cached.checkedAt < due) return cached
 
     const state: TrustListState = { url, checkedAt: Date.now(), list: cached?.list }
     try {
-      const response = await fetch(url, { headers: { Accept: 'application/jwt, */*;q=0.5' } }, { type: 'jwks' })
-      if (!response.ok) throw new Error(`The server returned status ${response.status}`)
-      state.list = await readTrustList((await response.text()).trim(), crypto)
+      state.list = await this.load(url)
     } catch (error) {
       state.error = error instanceof Error ? (error.message.split('\n')[0] ?? '') : String(error)
       console.warn(`Could not load the trust list ${url}: ${state.error}`)
     }
     await cache.put(state)
     return state
+  }
+
+  private async load(source: string): Promise<TrustList> {
+    const { role, url } = parseTrustSource(source)
+    const headers = { Accept: 'application/jwt, */*;q=0.5' }
+    const response = await this.options.fetch(url, { headers }, { type: 'jwks' })
+    if (!response.ok) throw new Error(`The server returned status ${response.status}`)
+    const text = (await response.text()).trim()
+    return role ? readAuthorities(text, role, new URL(url).host) : readTrustList(text, this.options.crypto)
+  }
+}
+
+function readAuthorities(pem: string, role: TrustRole, operator: string): TrustList {
+  const certificates: Certificate[] = (
+    pem.match(/-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----/g) ?? []
+  ).map((certificate) => parseCertificate(certificate))
+  if (certificates.length === 0) throw new Error('There is no PEM certificate')
+  return {
+    role,
+    operator,
+    nextUpdate: new Date(Math.min(...certificates.map(({ notAfter }) => notAfter.getTime()))).toISOString(),
+    anchors: certificates.map(({ subject, der }) => ({
+      name: subject.organizationName ?? subject.commonName ?? 'an unnamed authority',
+      certificate: base64.encode(der),
+    })),
   }
 }
 

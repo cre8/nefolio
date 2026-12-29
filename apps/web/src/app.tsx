@@ -93,7 +93,9 @@ function Home({ name }: { name: string }) {
       )}
       {sheet === 'settings' && <Settings onClose={close} />}
       {response && <AuthorizationResponse url={response} onClose={() => setResponse(undefined)} />}
-      {request && <RequestSheet request={request} onClose={() => setRequest(undefined)} />}
+      {request && (
+        <RequestSheet key={request.id} request={request} onNext={setRequest} onClose={() => setRequest(undefined)} />
+      )}
     </div>
   )
 }

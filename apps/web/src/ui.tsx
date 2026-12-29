@@ -1,7 +1,7 @@
-import type { CredentialFormatId, PartyView, RegistrationView } from '@wallet/core'
+import type { ClaimLabel, CredentialFormatId, CredentialStatus, PartyView, RegistrationView } from '@wallet/core'
 import { CircleAlert, ShieldAlert, ShieldCheck, X } from 'lucide-react'
 import { type ComponentProps, type ReactNode, useEffect, useRef } from 'react'
-import { claimLabel, claimText, isImage, shortIdentifier } from './format.ts'
+import { claimLabel, claimText, isImage, issuerLabel, shortIdentifier } from './format.ts'
 
 const BUTTON = {
   primary: 'bg-action text-on-action hover:opacity-90',
@@ -170,23 +170,35 @@ function Registration({ registration }: { registration: RegistrationView }) {
   )
 }
 
-function ClaimValue({ name, value }: { name: string; value: unknown }) {
+interface ClaimContext {
+  labels?: ClaimLabel[]
+  path: (string | number)[]
+}
+
+function ClaimValue({ name, value, ...context }: ClaimContext & { name: string; value: unknown }) {
   if (isImage(value)) return <img src={value} alt={claimLabel(name)} className="max-h-36 min-w-12 rounded-lg" />
-  if (Array.isArray(value) && value.every((entry) => typeof entry !== 'object')) return value.map(claimText).join(', ')
+  if (Array.isArray(value)) {
+    if (value.every((entry) => typeof entry !== 'object')) return value.map(claimText).join(', ')
+    return value.map((entry, index) => (
+      // biome-ignore lint/suspicious/noArrayIndexKey: claims don't change
+      <ClaimValue key={index} {...context} path={[...context.path, index]} name={name} value={entry} />
+    ))
+  }
   if (typeof value === 'object' && value !== null) {
-    return <ClaimList claims={value as Record<string, unknown>} nested />
+    return <ClaimList {...context} claims={value as Record<string, unknown>} nested />
   }
   return claimText(value)
 }
 
-function ClaimList({ claims, nested = false }: { claims: Record<string, unknown>; nested?: boolean }) {
+function ClaimList(props: ClaimContext & { claims: Record<string, unknown>; nested?: boolean }) {
+  const { claims, labels, path, nested = false } = props
   return (
     <dl className={nested ? 'mt-1 space-y-2 border-line border-l-2 pl-3' : 'divide-y divide-line'}>
       {Object.entries(claims).map(([name, value]) => (
         <div key={name} className={nested ? '' : 'py-3 first:pt-0 last:pb-0'}>
-          <dt className="text-muted text-sm">{claimLabel(name)}</dt>
+          <dt className="text-muted text-sm">{issuerLabel(labels, [...path, name]) ?? claimLabel(name)}</dt>
           <dd className="break-words font-medium">
-            <ClaimValue name={name} value={value} />
+            <ClaimValue labels={labels} path={[...path, name]} name={name} value={value} />
           </dd>
         </div>
       ))}
@@ -194,10 +206,40 @@ function ClaimList({ claims, nested = false }: { claims: Record<string, unknown>
   )
 }
 
-export function Claims({ format, claims }: { format: CredentialFormatId; claims: Record<string, unknown> }) {
-  const groups = format === 'mso_mdoc' ? Object.values(claims) : [claims]
-  const filled = groups.filter((group) => Object.keys(group as object).length > 0) as Record<string, unknown>[]
+export function Claims(props: {
+  format: CredentialFormatId
+  claims: Record<string, unknown>
+  /** What the issuer calls the claims. */
+  labels?: ClaimLabel[]
+}) {
+  const { format, claims, labels } = props
+  const groups: [string[], unknown][] =
+    format === 'mso_mdoc' ? Object.entries(claims).map(([namespace, group]) => [[namespace], group]) : [[[], claims]]
+  const filled = groups.filter(([, group]) => Object.keys(group as object).length > 0)
   if (filled.length === 0) return <p className="text-muted">No personal data</p>
-  // biome-ignore lint/suspicious/noArrayIndexKey: the namespaces of one credential, which don't change
-  return filled.map((group, index) => <ClaimList key={index} claims={group} />)
+  return filled.map(([path, group]) => (
+    <ClaimList key={path.join()} labels={labels} path={path} claims={group as Record<string, unknown>} />
+  ))
 }
+
+const VALIDITY = {
+  expired: { label: 'Expired', text: 'This credential is expired. A verifier will probably not accept it.' },
+  revoked: { label: 'Revoked', text: 'The issuer revoked this credential. A verifier will probably not accept it.' },
+  suspended: { label: 'Suspended', text: 'The issuer suspended this credential for now.' },
+}
+export type Problem = keyof typeof VALIDITY
+
+/** What is wrong with a credential, if anything. */
+export const problemOf = (validUntil?: number, status?: CredentialStatus): Problem | undefined => {
+  if (status === 'revoked' || status === 'suspended') return status
+  return validUntil !== undefined && validUntil < Date.now() ? 'expired' : undefined
+}
+export const problemLabel = (problem: Problem) => VALIDITY[problem].label
+
+export const ProblemMessage = ({ problem }: { problem?: Problem }) =>
+  problem && (
+    <p className="flex gap-3 rounded-2xl bg-warn p-4 text-on-warn text-sm">
+      <CircleAlert size={20} className="shrink-0" />
+      {VALIDITY[problem].text}
+    </p>
+  )

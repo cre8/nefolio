@@ -18,6 +18,8 @@ export default defineConfig({
       AUTH_SECRET: bindings.secret(),
       // URLs with spaces between them, or `none`. When empty, the test lists of the European Commission
       TRUST_LISTS: bindings.text(process.env.TRUST_LISTS ?? ''),
+      // Refuse verifiers that are not on a trust list, instead of leaving it to the user
+      REQUIRE_TRUSTED_VERIFIERS: bindings.text(process.env.REQUIRE_TRUSTED_VERIFIERS ?? 'false'),
       // For issuers that only accept registered clients. When empty, `eudi-test-wallet`
       CLIENT_ID: bindings.text(process.env.CLIENT_ID ?? ''),
       ALLOW_LOCAL_PARTIES: bindings.text(process.env.ALLOW_LOCAL_PARTIES ?? 'false'),
