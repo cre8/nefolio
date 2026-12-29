@@ -1,0 +1,29 @@
+{
+  "name": "@wallet/api",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/app.ts"
+  },
+  "scripts": {
+    "dev": "node --watch --env-file-if-exists=.env src/main.ts",
+    "start": "node --env-file-if-exists=.env src/main.ts",
+    "db:generate": "drizzle-kit generate",
+    "types:check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@better-auth/passkey": "1.7.32",
+    "@hono/node-server": "catalog:",
+    "@libsql/client": "0.18.0",
+    "@wallet/core": "workspace:*",
+    "better-auth": "1.7.32",
+    "drizzle-orm": "0.45.4",
+    "hono": "catalog:",
+    "undici": "^7.0.0",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@wallet/test-parties": "workspace:*",
+    "drizzle-kit": "0.31.11"
+  }
+}

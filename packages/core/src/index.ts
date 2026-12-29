@@ -1,0 +1,5 @@
+export { setGlobalConfig } from '@openid4vc/utils'
+export { WalletError, type WalletErrorCode } from './error.ts'
+export { noTrustAnchors } from './trust.ts'
+export type * from './types.ts'
+export { Wallet, type WalletOptions } from './wallet.ts'

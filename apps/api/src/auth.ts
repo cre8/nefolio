@@ -1,0 +1,51 @@
+import { passkey } from '@better-auth/passkey'
+import { betterAuth } from 'better-auth'
+import { drizzleAdapter } from 'better-auth/adapters/drizzle'
+import type { Database } from './db.ts'
+import * as schema from './schema.ts'
+
+/** Sign-up and sign-in with a passkey, and nothing else. */
+export function createAuth(options: { db: Database; secret: string; webUrl: string }) {
+  const { db, secret, webUrl } = options
+
+  return betterAuth({
+    secret,
+    // The browser reaches the API through the origin of the web app, so passkeys and cookies are bound to that
+    baseURL: webUrl,
+    basePath: '/api/auth',
+    trustedOrigins: [webUrl],
+    database: drizzleAdapter(db, { provider: 'sqlite', schema }),
+    telemetry: { enabled: false },
+    plugins: [
+      passkey({
+        rpID: new URL(webUrl).hostname,
+        rpName: 'EUDI Test Wallet',
+        origin: webUrl,
+        authenticatorSelection: { residentKey: 'required', userVerification: 'preferred' },
+        registration: {
+          requireSession: false,
+          resolveUser: async ({ context }) => {
+            const name = context?.trim().slice(0, 64) || 'Wallet user'
+            return { id: crypto.randomUUID(), name, displayName: name }
+          },
+          // Only now, so that a cancelled registration leaves no user behind
+          afterVerification: async ({ ctx, user }) => {
+            if (await ctx.context.internalAdapter.findUserById(user.id)) return
+            const created = await ctx.context.internalAdapter.createUser(
+              {
+                name: user.name,
+                // Better Auth needs a unique email. This wallet has none, and `.invalid` can never receive one
+                email: `${user.id}@wallet.invalid`,
+                emailVerified: false,
+              },
+              { method: 'passkey' }
+            )
+            return { userId: created.id }
+          },
+        },
+      }),
+    ],
+  })
+}
+
+export type Auth = ReturnType<typeof createAuth>

@@ -1,0 +1,86 @@
+import { createTestParties } from '@wallet/test-parties'
+import { beforeEach, expect, test } from 'vitest'
+import { createApp } from './app.ts'
+import type { Auth } from './auth.ts'
+import { type Database, openDatabase } from './db.ts'
+import { user } from './schema.ts'
+
+let db: Database
+let parties: Awaited<ReturnType<typeof createTestParties>>
+let app: ReturnType<typeof createApp>
+
+beforeEach(async () => {
+  db = await openDatabase(':memory:')
+  const now = new Date()
+  await db
+    .insert(user)
+    .values(
+      ['alice', 'bob'].map((id) => ({ id, name: id, email: `${id}@wallet.invalid`, createdAt: now, updatedAt: now }))
+    )
+  parties = await createTestParties({ baseUrl: 'https://parties.example' })
+  app = createApp({
+    db,
+    // The passkey login needs a browser. Here a header names the user that is signed in
+    auth: {
+      api: {
+        getSession: async ({ headers }: { headers: Headers }) => {
+          const id = headers.get('x-user')
+          return id ? { user: { id } } : null
+        },
+      },
+    } as unknown as Auth,
+    fetch: async (url, init) => parties.app.fetch(new Request(String(url), init as RequestInit)),
+  })
+})
+
+const call = async (userId: string | undefined, method: string, path: string, body?: unknown) => {
+  const response = await app.request(path, {
+    method,
+    headers: { ...(userId ? { 'x-user': userId } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  return { status: response.status, body: response.status === 204 ? undefined : await response.json() }
+}
+
+test('needs a session', async () => {
+  expect(await call(undefined, 'GET', '/api/credentials')).toMatchObject({ status: 401 })
+  expect(await call(undefined, 'POST', '/api/requests', { input: 'x' })).toMatchObject({ status: 401 })
+})
+
+test('receives and presents a credential with the database stores', async () => {
+  const offer = await call('alice', 'POST', '/api/requests', { input: parties.createOffer() })
+  expect(offer.status).toBe(201)
+  expect(await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})).toMatchObject({ status: 200 })
+
+  const { id, url } = parties.createPresentationRequest()
+  const request = await call('alice', 'POST', '/api/requests', { input: url })
+  expect(await call('alice', 'POST', `/api/requests/${request.body.id}/approve`, {})).toMatchObject({ status: 200 })
+  expect(parties.outcome(id)).toMatchObject({ status: 'verified', claims: { given_name: 'Erika' } })
+
+  const list = await call('alice', 'GET', '/api/credentials')
+  expect(list.body).toMatchObject([{ name: 'Test PID', unusedCopies: 2 }])
+  expect(JSON.stringify(list.body)).not.toContain('compact')
+  expect(await call('alice', 'DELETE', `/api/credentials/${list.body[0].id}`)).toMatchObject({ status: 204 })
+  expect((await call('alice', 'GET', '/api/credentials')).body).toEqual([])
+})
+
+test('keeps users apart', async () => {
+  const offer = await call('alice', 'POST', '/api/requests', { input: parties.createOffer() })
+  expect(await call('bob', 'POST', `/api/requests/${offer.body.id}/approve`, {})).toMatchObject({ status: 404 })
+  const { body } = await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})
+
+  await call('bob', 'DELETE', `/api/credentials/${body.credentials[0].id}`)
+  expect((await call('bob', 'GET', '/api/credentials')).body).toEqual([])
+  expect((await call('alice', 'GET', '/api/credentials')).body).toHaveLength(1)
+})
+
+test('reports wallet errors with their code', async () => {
+  expect(await call('alice', 'POST', '/api/requests', { input: 'hello' })).toMatchObject({
+    status: 400,
+    body: { error: 'invalid_request' },
+  })
+  expect(await call('alice', 'POST', '/api/requests', { link: 'hello' })).toMatchObject({
+    status: 400,
+    body: { error: 'invalid_request', message: expect.stringContaining('input') },
+  })
+})

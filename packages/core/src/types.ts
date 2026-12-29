@@ -1,0 +1,127 @@
+import type { CallbackContext } from '@openid4vc/oauth2'
+import type { CredentialOfferObject, IssuerMetadataResult } from '@openid4vc/openid4vci'
+import type { Openid4vpAuthorizationRequest } from '@openid4vc/openid4vp'
+import type { Jwk } from '@owf/jose'
+
+/** A holder key. The private part never leaves the key store. */
+export interface KeyRef {
+  keyId: string
+  publicJwk: Jwk
+}
+
+/** Holds the P-256 holder keys. Replace it to keep keys in an HSM or the secure hardware of a phone. */
+export interface KeyStore {
+  create(): Promise<KeyRef>
+  /** An ES256 signature over `data`, as the concatenated `r` and `s`. */
+  sign(keyId: string, data: Uint8Array): Promise<Uint8Array>
+  delete(keyId: string): Promise<void>
+}
+
+export interface WalletCrypto extends Pick<CallbackContext, 'hash' | 'generateRandom' | 'encryptJwe'> {
+  verify(options: { alg: string; publicJwk: Jwk; data: Uint8Array; signature: Uint8Array }): Promise<boolean>
+}
+
+export interface TrustResult {
+  trusted: boolean
+  reason: string
+}
+
+/** Decides whether an issuer or a verifier is trusted. The result is shown to the user, and does not block a flow. */
+export interface TrustPolicy {
+  evaluate(party: { role: 'issuer' | 'verifier'; identifier: string; x5c?: string[] }): Promise<TrustResult>
+}
+
+/** One issued copy of a credential. Each copy is bound to its own key, so that presentations can't be linked by it. */
+export interface CredentialCopy {
+  compact: string
+  keyId: string
+  uses: number
+}
+
+export interface StoredCredential {
+  id: string
+  name: string
+  vct: string
+  credentialIssuer: string
+  trust: TrustResult
+  claims: Record<string, unknown>
+  copies: CredentialCopy[]
+  createdAt: number
+}
+
+export type PendingRequest = { id: string; createdAt: number } & (
+  | {
+      type: 'offer'
+      offer: CredentialOfferObject
+      issuerMetadata: IssuerMetadataResult
+      view: OfferView
+    }
+  | {
+      type: 'presentation'
+      /** The verified request. A request object is one-time, so it is not fetched again on approval. */
+      request: Openid4vpAuthorizationRequest
+      clientId: string
+      view: PresentationView
+    }
+)
+
+/** Persistence for a single user. */
+export interface WalletStorage {
+  listCredentials(): Promise<StoredCredential[]>
+  saveCredential(credential: StoredCredential): Promise<void>
+  deleteCredential(id: string): Promise<void>
+  saveRequest(request: PendingRequest): Promise<void>
+  /** Returns and removes the request in one step, so that a request can't be approved twice at once. */
+  takeRequest(id: string): Promise<PendingRequest | undefined>
+}
+
+export interface PartyView {
+  identifier: string
+  /** Chosen by the party itself, so only as reliable as `trust`. */
+  name?: string
+  /** Whether the request was signed by the party. */
+  signed: boolean
+  trust: TrustResult
+}
+
+export interface OfferView {
+  type: 'offer'
+  id: string
+  issuer: PartyView
+  credentials: { configurationId: string; name: string }[]
+  /** Set when the user has to enter a transaction code. */
+  txCode?: { inputMode: 'numeric' | 'text'; length?: number; description?: string }
+}
+
+export interface PresentationView {
+  type: 'presentation'
+  id: string
+  verifier: PartyView
+  /** `false` when the wallet lacks a credential for the request, which can then only be declined. */
+  satisfiable: boolean
+  /** What is presented for each credential query, with the credentials the user can choose from. */
+  queries: { queryId: string; options: PresentationOption[] }[]
+}
+
+export interface PresentationOption {
+  credentialId: string
+  name: string
+  /** Exactly what the verifier will learn, including claims that are always disclosed. */
+  disclosedClaims: Record<string, unknown>
+}
+
+export type RequestView = OfferView | PresentationView
+
+export interface CredentialView {
+  id: string
+  name: string
+  vct: string
+  credentialIssuer: string
+  trust: TrustResult
+  claims: Record<string, unknown>
+  unusedCopies: number
+  createdAt: number
+}
+
+export type ApproveResult =
+  { type: 'offer'; credentials: CredentialView[] } | { type: 'presentation'; redirectUri?: string }

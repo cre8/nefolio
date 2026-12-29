@@ -1,1 +1,69 @@
-# eudi-test-wallet
+# EUDI Test Wallet
+
+A cloud wallet to test EUDI issuers and verifiers with. It is built on the packages of
+[identity-common-ts](https://github.com/openwallet-foundation-labs/identity-common-ts).
+
+> **For testing only.** Private keys are stored unprotected in the database, anyone who can open the app can create a
+> wallet, and nobody is verified against a trust list. Don't put real credentials in it.
+
+## What works
+
+- Receive SD-JWT VCs with OpenID4VCI 1.0: pre-authorized code, transaction code, DPoP, and batches of up to 5 copies
+- Present them with OpenID4VP 1.0: DCQL, `direct_post` and `direct_post.jwt`, unsigned (`redirect_uri`) and signed
+  (`x509_san_dns`, `x509_hash`) requests
+- Sign in with a passkey, scan or paste a request, and see the exact claims before they are shared
+
+Not yet, in the planned order: mdoc, wallet and key attestations, relying party certificates, trust lists. Also missing
+are the authorization code flow, deferred issuance, encrypted credential responses, transaction data, revocation checks
+and the Digital Credentials API. A request that needs one of the protocol features is rejected with a message.
+
+## Run it
+
+Needs Node.js 22.18 or later and pnpm.
+
+```bash
+pnpm install
+sed "s|^AUTH_SECRET=.*|AUTH_SECRET=$(openssl rand -base64 32)|" apps/api/.env.example > apps/api/.env
+pnpm dev
+```
+
+Open <http://localhost:5173> and create a wallet. `pnpm dev` also starts a test issuer and verifier. Paste their links
+into the wallet:
+
+```bash
+curl "http://localhost:3100/offer"            # ?tx_code=1234 to require a code
+curl "http://localhost:3100/request"          # ?signed for a signed request
+```
+
+To test with other parties, turn off `ALLOW_LOCAL_PARTIES`. The wallet then only connects to public addresses over
+https.
+
+To run it as one server, `pnpm build`, set `WEB_URL` to the public origin, and run `pnpm --filter @wallet/api start`.
+Passkeys and the camera need https, except on localhost.
+
+## Structure
+
+|                         |                                                                                                                |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `packages/core`         | The wallet, without a framework or Node.js APIs. Storage, keys, crypto and trust are interfaces                |
+| `packages/test-parties` | The test issuer and verifier. Uses `jose` and not the libraries of the wallet, so that a mistake in them shows |
+| `apps/api`              | Hono server: passkey login, SQLite, and `core` over HTTP                                                       |
+| `apps/web`              | React PWA                                                                                                      |
+
+A client sends a request to `POST /api/requests`, shows what comes back, and then calls `approve` or `decline`. A native
+client can use the same API.
+
+Node.js runs the TypeScript directly, so there is no build step for the server. Use only syntax that can be stripped, and
+`.ts` in imports.
+
+## Develop
+
+```bash
+pnpm test
+pnpm types:check
+pnpm style:fix
+pnpm --filter @wallet/api db:generate   # after a change to apps/api/src/schema.ts
+```
+
+The versions of the identity packages are pinned in `pnpm-workspace.yaml`. Most are below 1.0 and break in minor
+releases, so update them together and run the tests.

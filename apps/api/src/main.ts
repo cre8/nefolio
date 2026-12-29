@@ -1,0 +1,38 @@
+import { serve } from '@hono/node-server'
+import { serveStatic } from '@hono/node-server/serve-static'
+import { setGlobalConfig } from '@wallet/core'
+import { z } from 'zod'
+import { createApp } from './app.ts'
+import { createAuth } from './auth.ts'
+import { openDatabase } from './db.ts'
+import { createSafeFetch } from './safe-fetch.ts'
+
+const env = z
+  .object({
+    PORT: z.coerce.number().default(3000),
+    WEB_URL: z.url().default('http://localhost:5173'),
+    DATABASE_URL: z.string().default('file:wallet.db'),
+    AUTH_SECRET: z.string().min(32, 'Set AUTH_SECRET to at least 32 random characters, see .env.example'),
+    ALLOW_LOCAL_PARTIES: z.stringbool().default(false),
+  })
+  .parse(process.env)
+
+if (env.ALLOW_LOCAL_PARTIES) {
+  console.warn(
+    'ALLOW_LOCAL_PARTIES is on: http and internal addresses are reachable. Never use this on a public server.'
+  )
+  setGlobalConfig({ allowInsecureUrls: true })
+}
+
+const db = await openDatabase(env.DATABASE_URL)
+const app = createApp({
+  db,
+  auth: createAuth({ db, secret: env.AUTH_SECRET, webUrl: env.WEB_URL }),
+  fetch: env.ALLOW_LOCAL_PARTIES ? (url, init) => fetch(url, init as RequestInit) : createSafeFetch(),
+})
+
+// The built web app, when there is one. In development Vite serves it
+const root = new URL('../../web/dist', import.meta.url).pathname
+app.use('*', serveStatic({ root }))
+
+serve({ fetch: app.fetch, port: env.PORT }, () => console.log(`Wallet API on http://localhost:${env.PORT}`))

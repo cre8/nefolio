@@ -1,0 +1,77 @@
+import { Wallet, WalletError, type WalletErrorCode, type WalletOptions } from '@wallet/core'
+import { webCrypto } from '@wallet/core/webcrypto'
+import { Hono } from 'hono'
+import { createMiddleware } from 'hono/factory'
+import { validator } from 'hono/validator'
+import { z } from 'zod'
+import type { Auth } from './auth.ts'
+import type { Database } from './db.ts'
+import { createStores } from './stores.ts'
+
+const ERROR_STATUS: Record<WalletErrorCode, 400 | 404 | 409 | 422 | 502> = {
+  invalid_request: 400,
+  request_not_found: 404,
+  no_matching_credential: 409,
+  unsupported: 422,
+  issuer_error: 502,
+  verifier_error: 502,
+}
+
+const zReceive = z.object({ input: z.string().trim().min(1).max(100_000) })
+const zApprove = z.object({
+  txCode: z.string().max(100).optional(),
+  selection: z.record(z.string(), z.string()).optional(),
+})
+
+/** Validates the body, and reports what is wrong with it in the format of the other errors. */
+const json = <Schema extends z.ZodType>(schema: Schema) =>
+  validator('json', (value): z.output<Schema> => {
+    const result = schema.safeParse(value)
+    if (!result.success) throw new WalletError('invalid_request', z.prettifyError(result.error))
+    return result.data
+  })
+
+export function createApp(options: { db: Database; auth: Auth; fetch: WalletOptions['fetch'] }) {
+  const { db, auth, fetch } = options
+
+  const withWallet = createMiddleware<{ Variables: { wallet: Wallet } }>(async (c, next) => {
+    const session = await auth.api.getSession({ headers: c.req.raw.headers })
+    if (!session) return c.json({ error: 'unauthorized', message: 'Sign in first' }, 401)
+    c.set('wallet', new Wallet({ ...createStores(db, session.user.id), crypto: webCrypto, fetch }))
+    await next()
+  })
+
+  const wallet = new Hono<{ Variables: { wallet: Wallet } }>()
+    .use(withWallet)
+    .get('/credentials', async (c) => c.json(await c.var.wallet.listCredentials()))
+    .delete('/credentials/:id', async (c) => {
+      await c.var.wallet.deleteCredential(c.req.param('id'))
+      return c.body(null, 204)
+    })
+    // A request is received, shown to the user, and then approved or declined. How it arrived, and later also how the
+    // response is delivered, is up to the client: a scanned QR code here, the Digital Credentials API in a native app.
+    .post('/requests', json(zReceive), async (c) =>
+      c.json(await c.var.wallet.receiveRequest(c.req.valid('json').input), 201)
+    )
+    .post('/requests/:id/approve', json(zApprove), async (c) =>
+      c.json(await c.var.wallet.approve(c.req.param('id'), c.req.valid('json')))
+    )
+    .post('/requests/:id/decline', async (c) => {
+      await c.var.wallet.decline(c.req.param('id'))
+      return c.body(null, 204)
+    })
+
+  return new Hono()
+    .onError((error, c) => {
+      if (error instanceof WalletError) {
+        return c.json({ error: error.code, message: error.message }, ERROR_STATUS[error.code])
+      }
+      console.error(error)
+      return c.json({ error: 'server_error', message: 'Something went wrong' }, 500)
+    })
+    .get('/api/health', (c) => c.json({ status: 'ok' }))
+    .on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
+    .route('/api', wallet)
+}
+
+export type AppType = ReturnType<typeof createApp>

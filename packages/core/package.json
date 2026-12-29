@@ -1,0 +1,27 @@
+{
+  "name": "@wallet/core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./webcrypto": "./src/webcrypto.ts"
+  },
+  "scripts": {
+    "types:check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@openid4vc/oauth2": "catalog:",
+    "@openid4vc/openid4vci": "catalog:",
+    "@openid4vc/openid4vp": "catalog:",
+    "@openid4vc/utils": "catalog:",
+    "@owf/identity-common": "catalog:",
+    "@owf/jose": "catalog:",
+    "@owf/x509": "catalog:",
+    "@sd-jwt/sd-jwt-vc": "catalog:",
+    "dcql": "catalog:",
+    "jose": "catalog:"
+  },
+  "devDependencies": {
+    "@wallet/test-parties": "workspace:*"
+  }
+}

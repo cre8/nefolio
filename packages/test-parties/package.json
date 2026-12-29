@@ -1,0 +1,19 @@
+{
+  "name": "@wallet/test-parties",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "dev": "node --watch src/main.ts",
+    "types:check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hono/node-server": "catalog:",
+    "@peculiar/x509": "3.1.1",
+    "hono": "catalog:",
+    "jose": "catalog:",
+    "reflect-metadata": "0.2.2"
+  }
+}

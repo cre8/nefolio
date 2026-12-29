@@ -1,0 +1,30 @@
+{
+  "name": "@wallet/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "types:check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@better-auth/passkey": "1.7.32",
+    "@tanstack/react-query": "5.109.0",
+    "@wallet/core": "workspace:*",
+    "better-auth": "1.7.32",
+    "hono": "catalog:",
+    "qr-scanner": "1.4.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "@wallet/api": "workspace:*",
+    "tailwindcss": "4.3.5",
+    "vite": "8.4.6",
+    "vite-plugin-pwa": "2.0.0"
+  }
+}
