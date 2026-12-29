@@ -92,6 +92,9 @@ importers:
       '@libsql/client':
         specifier: 0.18.0
         version: 0.18.0
+      '@simplewebauthn/server':
+        specifier: 13.3.3
+        version: 13.3.3
       '@wallet/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -132,6 +135,9 @@ importers:
       '@fontsource-variable/instrument-sans':
         specifier: ^6.0.0
         version: 6.0.0
+      '@simplewebauthn/browser':
+        specifier: 13.3.0
+        version: 13.3.0
       '@tanstack/react-query':
         specifier: 5.109.0
         version: 5.109.0(@types/react@19.3.4)(react@19.3.1)

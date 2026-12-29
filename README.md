@@ -20,6 +20,8 @@ A cloud wallet to test EUDI issuers and verifiers with. It is built on the packa
   revoked and suspended ones
 - Check issuers and verifiers against trust lists, and what they registered, see [Trust](#trust)
 - Sign in with a passkey, scan or paste a request, and see the exact claims before they are shared
+- Confirm each presentation with the passkey. What it signs is bound to the request and to what you selected, so the server
+  only signs what you confirmed
 
 Not yet: the Digital Credentials API and proximity (both need a native app), deferred issuance, encrypted credential
 responses, transaction data, getting new copies when they are used up, and telling the issuer that a credential was

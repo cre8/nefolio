@@ -5,6 +5,7 @@ import { createMiddleware } from 'hono/factory'
 import { validator } from 'hono/validator'
 import { z } from 'zod'
 import type { Auth } from './auth.ts'
+import { createConfirmations } from './confirmation.ts'
 import { createProvider } from './provider.ts'
 import type { Database } from './schema.ts'
 import { createStores } from './stores.ts'
@@ -13,6 +14,7 @@ import { createTrust } from './trust.ts'
 const ERROR_STATUS: Record<WalletErrorCode, 400 | 403 | 404 | 409 | 422 | 502> = {
   invalid_request: 400,
   untrusted: 403,
+  not_confirmed: 403,
   request_not_found: 404,
   no_matching_credential: 409,
   unsupported: 422,
@@ -23,10 +25,21 @@ const ERROR_STATUS: Record<WalletErrorCode, 400 | 403 | 404 | 409 | 422 | 502> =
 const zReceive = z.object({ input: z.string().trim().min(1).max(100_000) })
 /** The whole URL that an issuer redirected the user to. */
 const zAuthorizationResponse = z.object({ url: z.string().max(10_000) })
-const zApprove = z.object({
-  txCode: z.string().max(100).optional(),
+const zSelection = z.object({
   selection: z.record(z.string(), z.string()).optional(),
   choices: z.array(z.int().min(0)).optional(),
+})
+const zApprove = zSelection.extend({
+  txCode: z.string().max(100).optional(),
+  /** The response of the passkey to the options of `/requests/:id/confirmation`. A presentation needs it. */
+  confirmation: z
+    .object({
+      id: z.string(),
+      rawId: z.string(),
+      type: z.literal('public-key'),
+      response: z.object({ clientDataJSON: z.string(), authenticatorData: z.string(), signature: z.string() }),
+    })
+    .optional(),
 })
 
 /** Validates the body, and reports what is wrong with it in the format of the other errors. */
@@ -56,9 +69,12 @@ export function createApp(options: AppOptions) {
   const provider = createProvider(db, webUrl)
   const trust = createTrust({ db, urls: options.trustLists, fetch })
 
-  const withWallet = createMiddleware<{ Variables: { wallet: Wallet } }>(async (c, next) => {
+  type Variables = { wallet: Wallet; confirmations: ReturnType<typeof createConfirmations> }
+  const withWallet = createMiddleware<{ Variables: Variables }>(async (c, next) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers })
     if (!session) return c.json({ error: 'unauthorized', message: 'Sign in first' }, 401)
+    const confirmations = createConfirmations({ db, webUrl, userId: session.user.id })
+    c.set('confirmations', confirmations)
     c.set(
       'wallet',
       new Wallet({
@@ -68,6 +84,7 @@ export function createApp(options: AppOptions) {
         provider,
         trust,
         requireTrustedVerifiers: options.requireTrustedVerifiers,
+        confirmPresentation: confirmations.verify,
         clientId: clientId || undefined,
         redirectUri: `${webUrl}/callback`,
       })
@@ -75,7 +92,7 @@ export function createApp(options: AppOptions) {
     await next()
   })
 
-  const wallet = new Hono<{ Variables: { wallet: Wallet } }>()
+  const wallet = new Hono<{ Variables: Variables }>()
     .use(withWallet)
     .get('/credentials', async (c) => c.json(await c.var.wallet.listCredentials()))
     .delete('/credentials/:id', async (c) => {
@@ -117,6 +134,10 @@ export function createApp(options: AppOptions) {
     .post('/requests', json(zReceive), async (c) =>
       c.json(await c.var.wallet.receiveRequest(c.req.valid('json').input), 201)
     )
+    // The user confirms with a passkey what they are about to share
+    .post('/requests/:id/confirmation', json(zSelection), async (c) =>
+      c.json(await c.var.confirmations.start(c.req.param('id'), c.req.valid('json')))
+    )
     .post('/requests/:id/approve', json(zApprove), async (c) =>
       c.json(await c.var.wallet.approve(c.req.param('id'), c.req.valid('json')))
     )
@@ -139,6 +160,15 @@ export function createApp(options: AppOptions) {
         return c.json({ error: 'server_error', message: 'Something went wrong' }, 500)
       })
       .get('/api/health', (c) => c.json({ status: 'ok' }))
+      // A passkey can't be added to a wallet: with a stolen session, someone could then confirm presentations with their own
+      .on(
+        ['GET', 'POST'],
+        ['/api/auth/passkey/generate-register-options', '/api/auth/passkey/verify-registration'],
+        async (c, next) => {
+          if (!(await auth.api.getSession({ headers: c.req.raw.headers }))) return next()
+          return c.json({ error: 'signed_in', message: 'Sign out to create another wallet' }, 403)
+        }
+      )
       .on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
       // For issuers, so without a session
       .get('/api/wallet-provider', (c) =>

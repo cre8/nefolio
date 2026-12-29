@@ -1,6 +1,7 @@
+import { startAuthentication } from '@simplewebauthn/browser'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApproveResult, OfferResult, OfferView, PresentationView, RequestView } from '@wallet/core'
-import { BadgeCheck, Check, ExternalLink, KeyRound } from 'lucide-react'
+import { BadgeCheck, Check, ExternalLink, Fingerprint, KeyRound } from 'lucide-react'
 import { type FormEvent, useEffect, useId, useState } from 'react'
 import { api, unwrap } from './api.ts'
 import { CredentialCard } from './credential-card.tsx'
@@ -21,12 +22,14 @@ export function RequestSheet(props: {
   const [selection, setSelection] = useState<Record<string, string>>({})
   const [choices, setChoices] = useState<number[]>([])
   const param = { id: request.id }
+  const isOffer = request.type === 'offer'
 
   const approve = useMutation({
-    mutationFn: () =>
-      unwrap(
-        api.requests[':id'].approve.$post({ param, json: { txCode: txCode || undefined, selection, choices } })
-      ) as Promise<ApproveResult>,
+    mutationFn: async () => {
+      const confirmation = isOffer ? undefined : await confirm(request.id, { selection, choices })
+      const json = { txCode: txCode || undefined, selection, choices, confirmation }
+      return (await unwrap(api.requests[':id'].approve.$post({ param, json }))) as ApproveResult
+    },
     onSuccess: (result) => {
       // The issuer returns the user to `/callback`, see `AuthorizationResponse`
       if (result.type === 'authorization') window.location.assign(result.url)
@@ -40,7 +43,6 @@ export function RequestSheet(props: {
   })
   const leaving = approve.data?.type === 'authorization'
   const pending = approve.isPending || decline.isPending || leaving
-  const isOffer = request.type === 'offer'
   // The credentials that are received with this presentation
   const receives = request.type === 'presentation' && request.forIssuance
 
@@ -68,6 +70,7 @@ export function RequestSheet(props: {
             </Button>
             {(isOffer || request.satisfiable) && (
               <Button type="submit" form={formId} disabled={pending}>
+                {!isOffer && !approve.isPending && <Fingerprint size={20} />}
                 {approve.isPending || leaving
                   ? 'One moment…'
                   : isOffer
@@ -104,6 +107,16 @@ export function RequestSheet(props: {
       </form>
     </Sheet>
   )
+}
+
+/** Asks for the passkey. What it signs is only valid for this request with this selection. */
+async function confirm(id: string, json: { selection: Record<string, string>; choices: number[] }) {
+  const optionsJSON = await unwrap(api.requests[':id'].confirmation.$post({ param: { id }, json }))
+  try {
+    return await startAuthentication({ optionsJSON })
+  } catch (error) {
+    throw new Error('Nothing was shared, as you did not confirm it with your passkey.', { cause: error })
+  }
 }
 
 function Offer(props: { request: OfferView; txCode: string; onTxCode: (code: string) => void }) {

@@ -38,6 +38,15 @@ export interface WalletOptions {
   trust?: TrustPolicy
   /** Refuse verifiers that the trust policy doesn't trust. By default the user is told, and decides. */
   requireTrustedVerifiers?: boolean
+  /**
+   * Called before a presentation is signed, with what the client passed to `approve` as `confirmation`. Has to throw when
+   * the user did not confirm this request with this selection. Without it, calling `approve` is enough.
+   */
+  confirmPresentation?: (
+    request: PendingRequest,
+    selection: PresentationSelection,
+    confirmation: unknown
+  ) => Promise<void>
   /** Without it the wallet can't use issuers that require an attestation. */
   provider?: WalletProvider
   /** The `client_id` of the wallet at authorization servers. */
@@ -58,6 +67,7 @@ export class Wallet {
   private readonly presentation: PresentationFlow
   private readonly formats: CredentialFormats
   private readonly fetch: WalletFetch
+  private readonly confirmPresentation: WalletOptions['confirmPresentation']
 
   constructor(options: WalletOptions) {
     const { storage, keys, crypto, fetch, provider, redirectUri } = options
@@ -73,6 +83,7 @@ export class Wallet {
     this.crypto = crypto
     this.formats = formats
     this.fetch = fetch
+    this.confirmPresentation = options.confirmPresentation
     this.issuance = new IssuanceFlow({
       client: new Openid4vciClient({ callbacks }),
       callbacks,
@@ -116,7 +127,10 @@ export class Wallet {
   }
 
   /** When it fails the request can be approved again, for example with the right transaction code. */
-  async approve(id: string, options: { txCode?: string } & PresentationSelection = {}): Promise<ApproveResult> {
+  async approve(
+    id: string,
+    options: { txCode?: string; confirmation?: unknown } & PresentationSelection = {}
+  ): Promise<ApproveResult> {
     const request = await this.takeRequest(id)
     let redirectUri: string | undefined
     try {
@@ -130,7 +144,9 @@ export class Wallet {
         const credentials = await this.issuance.approve(request, options.txCode)
         return { type: 'offer', credentials: credentials.map((credential) => this.toView(credential)) }
       }
-      redirectUri = (await this.presentation.approve(request, options)).redirectUri
+      const { selection, choices, confirmation } = options
+      await this.confirmPresentation?.(request, { selection, choices }, confirmation)
+      redirectUri = (await this.presentation.approve(request, { selection, choices })).redirectUri
     } catch (error) {
       await this.storage.saveRequest(request)
       throw error

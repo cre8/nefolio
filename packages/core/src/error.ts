@@ -9,6 +9,8 @@ export type WalletErrorCode =
   | 'no_matching_credential'
   /** The party is not trusted, and the wallet is set to refuse those. */
   | 'untrusted'
+  /** The user did not confirm the presentation, in the way that the wallet is set to ask for. */
+  | 'not_confirmed'
   /** The issuer returned an error, or a credential that is not valid. */
   | 'issuer_error'
   /** The verifier did not accept the response. */

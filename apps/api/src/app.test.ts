@@ -4,12 +4,14 @@ import { beforeEach, expect, test } from 'vitest'
 import { createApp } from './app.ts'
 import type { Auth } from './auth.ts'
 import { openDatabase } from './db.ts'
-import { type Database, trustList, user } from './schema.ts'
+import { type Database, passkey, trustList, user, verification } from './schema.ts'
+import { createSoftwarePasskey } from './software-passkey.ts'
 import { parseTrustLists } from './trust.ts'
 
 let db: Database
 let parties: Awaited<ReturnType<typeof createTestParties>>
 let app: ReturnType<typeof createApp>
+let passkeys: Record<'alice' | 'bob', Awaited<ReturnType<typeof createSoftwarePasskey>>>
 
 beforeEach(async () => {
   db = await openDatabase(':memory:')
@@ -19,6 +21,13 @@ beforeEach(async () => {
     .values(
       ['alice', 'bob'].map((id) => ({ id, name: id, email: `${id}@wallet.invalid`, createdAt: now, updatedAt: now }))
     )
+  passkeys = { alice: await createSoftwarePasskey('alice'), bob: await createSoftwarePasskey('bob') }
+  await db.insert(passkey).values(
+    Object.entries(passkeys).map(([userId, { id, publicKey }]) => ({
+      ...{ id: userId, userId, credentialID: id, publicKey, counter: 0 },
+      ...{ deviceType: 'multiDevice', backedUp: true, transports: 'internal,hybrid' },
+    }))
+  )
   parties = await createTestParties({
     baseUrl: 'https://parties.example',
     trustedWalletProviders: async () => [await (await app.request('/api/wallet-provider/certificate.pem')).text()],
@@ -35,6 +44,7 @@ beforeEach(async () => {
           return id ? { user: { id } } : null
         },
       },
+      handler: async () => Response.json({ handled: true }),
     } as unknown as Auth,
     fetch: async (url, init) => parties.app.fetch(new Request(String(url), init as RequestInit)),
   })
@@ -49,6 +59,13 @@ const call = async (userId: string | undefined, method: string, path: string, bo
   return { status: response.status, body: response.status === 204 ? undefined : await response.json() }
 }
 
+/** Approves a presentation like the web app: confirms it with the passkey of the user. */
+const share = async (userId: 'alice' | 'bob', requestId: string, selection: { choices?: number[] } = {}) => {
+  const options = await call(userId, 'POST', `/api/requests/${requestId}/confirmation`, selection)
+  const confirmation = await passkeys[userId].confirm(options.body)
+  return call(userId, 'POST', `/api/requests/${requestId}/approve`, { ...selection, confirmation })
+}
+
 test('needs a session', async () => {
   expect(await call(undefined, 'GET', '/api/credentials')).toMatchObject({ status: 401 })
   expect(await call(undefined, 'POST', '/api/requests', { input: 'x' })).toMatchObject({ status: 401 })
@@ -61,7 +78,7 @@ test('receives and presents a credential with the database stores', async () => 
 
   const { id, url } = parties.createPresentationRequest()
   const request = await call('alice', 'POST', '/api/requests', { input: url })
-  expect(await call('alice', 'POST', `/api/requests/${request.body.id}/approve`, {})).toMatchObject({ status: 200 })
+  expect(await share('alice', request.body.id)).toMatchObject({ status: 200 })
   expect(parties.outcome(id)).toMatchObject({ status: 'verified', claims: { given_name: 'Erika' } })
 
   const list = await call('alice', 'GET', '/api/credentials')
@@ -180,6 +197,71 @@ test('lets the user choose between credentials', async () => {
     },
   })
   const request = await call('alice', 'POST', '/api/requests', { input: url })
-  await call('alice', 'POST', `/api/requests/${request.body.id}/approve`, { choices: [1] })
+  await share('alice', request.body.id, { choices: [1] })
   expect(parties.outcome(id)).toMatchObject({ status: 'verified', claims: { birth_date: '1984-08-12' } })
+})
+
+test('only shares what the user confirmed with their passkey', async () => {
+  const offer = await call('alice', 'POST', '/api/requests', { input: parties.createOffer() })
+  await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})
+  const receive = async () => {
+    const { id, url } = parties.createPresentationRequest()
+    return { id, requestId: (await call('alice', 'POST', '/api/requests', { input: url })).body.id as string }
+  }
+  const [first, second] = [await receive(), await receive()]
+  const start = async ({ requestId }: typeof first, selection = {}) =>
+    (await call('alice', 'POST', `/api/requests/${requestId}/confirmation`, selection)).body
+  const approve = ({ requestId }: typeof first, body: object) =>
+    call('alice', 'POST', `/api/requests/${requestId}/approve`, body)
+  const refused = { status: 403, body: { error: 'not_confirmed' } }
+
+  expect(await start(first)).toMatchObject({ rpId: 'wallet.example', userVerification: 'required' })
+  expect(await approve(first, {})).toMatchObject(refused)
+
+  // For another request
+  const other = await passkeys.alice.confirm(await start(second))
+  await start(first)
+  expect(await approve(first, { confirmation: other })).toMatchObject(refused)
+  // For another selection
+  const selected = await passkeys.alice.confirm(await start(first, { choices: [0] }))
+  expect(await approve(first, { choices: [1], confirmation: selected })).toMatchObject(refused)
+  // With the passkey of someone else, without a check of the user, and for another website
+  expect(await approve(first, { confirmation: await passkeys.bob.confirm(await start(first)) })).toMatchObject(refused)
+  const unverified = await passkeys.alice.confirm(await start(first), { userVerified: false })
+  expect(await approve(first, { confirmation: unverified })).toMatchObject(refused)
+  const phished = await passkeys.alice.confirm(await start(first), { origin: 'https://evil.example' })
+  expect(await approve(first, { confirmation: phished })).toMatchObject(refused)
+  // Too late
+  const late = await passkeys.alice.confirm(await start(first))
+  await db.update(verification).set({ expiresAt: new Date(Date.now() - 1) })
+  expect(await approve(first, { confirmation: late })).toMatchObject(refused)
+  expect(parties.outcome(first.id)).toMatchObject({ status: 'pending' })
+
+  // None of that used up the request. A confirmation itself only works once
+  const confirmation = await passkeys.alice.confirm(await start(first))
+  expect(await approve(first, { confirmation })).toMatchObject({ status: 200 })
+  expect(parties.outcome(first.id)).toMatchObject({ status: 'verified' })
+  expect(await db.select().from(verification)).toHaveLength(0)
+  expect(await approve(second, { confirmation })).toMatchObject(refused)
+
+  expect(await call('bob', 'POST', `/api/requests/${second.requestId}/confirmation`, {})).toMatchObject({ status: 404 })
+})
+
+test('does not add another passkey to a wallet', async () => {
+  for (const path of ['generate-register-options', 'verify-registration']) {
+    expect(await call('alice', 'POST', `/api/auth/passkey/${path}`)).toMatchObject({ status: 403 })
+    expect(await call(undefined, 'POST', `/api/auth/passkey/${path}`)).toMatchObject({ status: 200 })
+  }
+})
+
+test('asks for the passkey as well when an issuer asks for a presentation', async () => {
+  const receive = async (options: Parameters<typeof parties.createOffer>[0] = {}) => {
+    const offer = await call('alice', 'POST', '/api/requests', { input: parties.createOffer(options) })
+    return (await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})).body
+  }
+  await receive()
+  parties.settings.presentationDuringIssuance = true
+  const { request } = await receive({ grant: 'authorization_code', configurationId: 'pid-mdoc' })
+  expect(await call('alice', 'POST', `/api/requests/${request.id}/approve`, {})).toMatchObject({ status: 403 })
+  expect(await share('alice', request.id)).toMatchObject({ status: 200, body: { type: 'offer' } })
 })
