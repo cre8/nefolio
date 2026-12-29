@@ -57,7 +57,7 @@ const CREDENTIALS: { credentialId: string; [option: string]: unknown }[] = [
     credentialId: 'first-aid-certificate',
     claims: {
       ...{ given_name: 'ERIKA', family_name: 'MUSTERMANN', course_type: 'Erste Hilfe', certificate_id: 'EH-1' },
-      ...{ training_provider: 'Test', course_date: day(-10).slice(0, 10), valid_until: day(700).slice(0, 10) },
+      ...{ training_provider: 'Test', course_date: day(-10).slice(0, 10), valid_until: day(300).slice(0, 10) },
     },
   },
   eudimon('Ferndon'),

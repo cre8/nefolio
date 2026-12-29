@@ -11,6 +11,10 @@ import { createWallet } from './wallet.ts'
 const QA_URL = process.env.QA_URL ?? 'https://localhost:8443'
 /** How long verifiers may keep a status list, which is `STATUS_TTL` of EUDIPLO. By default it is not waited for. */
 const STATUS_TTL_MS = Number(process.env.STATUS_TTL ?? 0) * 1000
+/** EUDIPLO still accepts a credential for so long after it expired. */
+const CLOCK_SKEW_MS = 65_000
+/** More trust lists, as in the settings of the wallet. The public instance has a certificate of another authority. */
+const TRUST_LISTS = (process.env.TRUST_LISTS ?? '').split(/\s+/).filter(Boolean)
 const args = process.argv.slice(2)
 /** Leaves out the tests that wait for a credential to expire, which takes 5 minutes. */
 const fast = args.includes('--fast')
@@ -71,7 +75,9 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
 
 const ROOT = `${QA_URL}/trust/test-root.pem`
 const createTestWallet = () =>
-  createWallet([`access=${ROOT}`, `pid=${ROOT}`, `attestation=${ROOT}`], { requireTrustedVerifiers: true })
+  createWallet([`access=${ROOT}`, `pid=${ROOT}`, `attestation=${ROOT}`, ...TRUST_LISTS], {
+    requireTrustedVerifiers: true,
+  })
 
 /** What the wallet did in a run, as the answers to the questions of the checklist. Not set when it is not known. */
 type Facts = Record<string, boolean>
@@ -159,6 +165,8 @@ async function handleStep(options: {
   } catch (error) {
     if (!(error instanceof WalletError)) throw error
     log.push(`${error.code}: ${error.message}`)
+    // Only right when that is what is tested. Otherwise it would look like the refusal that the test expects
+    if (error.code === 'untrusted' && scenarioId !== 'R-ACCESS-UNTRUSTED') return
     Object.assign(facts, { refused: true, informed: true, 'error-shown': true, 'no-crash': false })
     facts['no-data'] ??= false
     facts['not-stored'] = (await added()).length === 0
@@ -175,7 +183,7 @@ async function drive(options: { wallet: Wallet; workspace: string; scenarioId: s
   })
   id = encodeURIComponent(id)
   const handled = new Set<string>()
-  const deadline = Date.now() + (SLOW.includes(scenarioId) ? 420_000 : 40_000 + 2 * STATUS_TTL_MS)
+  const deadline = Date.now() + (SLOW.includes(scenarioId) ? 480_000 : 40_000 + 2 * STATUS_TTL_MS)
 
   const waitForExpiry = async () => {
     const last = Math.max(0, ...(await wallet.listCredentials()).map(({ validUntil }) => validUntil ?? 0))
@@ -198,7 +206,10 @@ async function drive(options: { wallet: Wallet; workspace: string; scenarioId: s
         log.push(`${control.id}, status ${statuses}`)
         await wait(STATUS_TTL_MS)
       }
-      if (scenarioId === 'P-EXPIRED' && handled.size === 2) await waitForExpiry()
+      if (scenarioId === 'P-EXPIRED' && handled.size === 2) {
+        await waitForExpiry()
+        await wait(CLOCK_SKEW_MS)
+      }
       const { uri, transactionCode } = step.interaction
       await handleStep({ wallet, scenarioId, uri, txCode: transactionCode ?? undefined, facts, log })
       if (scenarioId === 'I-SHORT-LIFE') {

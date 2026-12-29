@@ -168,7 +168,9 @@ TRUST_LISTS="$(printf 'http://localhost:3100/trust/%s.jwt ' pid access registrat
   come from what the wallet did.
 
   ```bash
-  QA_URL=https://conformance.eudiplo.com pnpm --filter @wallet/conformance wallet-qa   # or with the ids of tests
+  SANDBOX=https://trustlists-sandbox.eudihub.de
+  QA_URL=https://conformance.eudiplo.com TRUST_LISTS="$SANDBOX/wrpac-provider.jwt" \
+    pnpm --filter @wallet/conformance wallet-qa   # or with the ids of tests
   ```
 
   EUDIPLO caches status lists, so the tests for revoked and suspended credentials can fail for as long as that takes. Set
@@ -181,11 +183,11 @@ TRUST_LISTS="$(printf 'http://localhost:3100/trust/%s.jwt ' pid access registrat
   PLAYGROUND_URL=http://localhost:8080 pnpm --filter @wallet/conformance playground
   ```
 
-To go through Wallet QA by hand, the wallet has to trust the suite and refuse everyone else:
+To use the public instances of both by hand, set this for the wallet, on one line. Their verifiers have certificates of the
+German EUDI sandbox, and Wallet QA expects that the wallet refuses other verifiers:
 
 ```bash
-QA=https://conformance.eudiplo.com/trust/test-root.pem
-TRUST_LISTS="access=$QA pid=$QA attestation=$QA"
+TRUST_LISTS="https://trustlists-sandbox.eudihub.de/wrpac-provider.jwt https://trustlists-sandbox.eudihub.de/wrprc-provider.jwt https://trustlists-sandbox.eudihub.de/pid-provider.jwt access=https://conformance.eudiplo.com/trust/test-root.pem pid=https://conformance.eudiplo.com/trust/test-root.pem attestation=https://conformance.eudiplo.com/trust/test-root.pem"
 REQUIRE_TRUSTED_VERIFIERS=true
 ```
 
