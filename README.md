@@ -123,7 +123,8 @@ the repository needs the secret `CLOUDFLARE_API_TOKEN`: a token for the account 
 Edit** and **D1: Edit**. The settings of the deployed wallet, such as `TRUST_LISTS`, are in that file too, and replace
 those of a deployment by hand.
 
-To set it up in another account, change the ids of the account and the database in `ci.yml`, and run these in `apps/web`:
+To set it up in another account, change the ids of the account and the database in `ci.yml` and the `domains` in
+`cloudflare.config.ts`, and run these in `apps/web`:
 
 1. Sign in, and create the database:
 
@@ -151,7 +152,8 @@ that file: a new secret signs everyone out.
 - **Anyone with the URL can create a wallet.** To keep others out, put
   [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) in front of it.
   Leave `/api/wallet-provider` open, as issuers may fetch the status list from it.
-- Passkeys are bound to the host name. Wallets made on `workers.dev` can't be opened after a move to your own domain.
+- It is served at `wallet.eudi-wallet.dev` and on `workers.dev`. Passkeys are bound to the host name, so a wallet made on
+  one can't be opened on the other.
 - The issuer and verifier must be reachable over public https. The ones in `packages/test-parties` keep their state in
   memory and only run locally.
 - To use other trust lists or another client ID, set `TRUST_LISTS`, `REQUIRE_TRUSTED_VERIFIERS` or `CLIENT_ID` in the environment when you run
