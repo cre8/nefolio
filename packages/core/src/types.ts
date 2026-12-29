@@ -31,9 +31,12 @@ export interface TrustPolicy {
   evaluate(party: { role: 'issuer' | 'verifier'; identifier: string; x5c?: string[] }): Promise<TrustResult>
 }
 
+export type CredentialFormatId = 'dc+sd-jwt' | 'mso_mdoc'
+
 /** One issued copy of a credential. Each copy is bound to its own key, so that presentations can't be linked by it. */
 export interface CredentialCopy {
-  compact: string
+  /** As issued: a compact SD-JWT VC, or a base64url encoded `IssuerSigned`. */
+  encoded: string
   keyId: string
   uses: number
 }
@@ -41,9 +44,12 @@ export interface CredentialCopy {
 export interface StoredCredential {
   id: string
   name: string
-  vct: string
+  format: CredentialFormatId
+  /** The `vct` of an SD-JWT VC, or the doctype of an mdoc. */
+  type: string
   credentialIssuer: string
   trust: TrustResult
+  /** JSON values. Those of an mdoc are grouped by namespace. */
   claims: Record<string, unknown>
   copies: CredentialCopy[]
   createdAt: number
@@ -106,6 +112,7 @@ export interface PresentationView {
 export interface PresentationOption {
   credentialId: string
   name: string
+  format: CredentialFormatId
   /** Exactly what the verifier will learn, including claims that are always disclosed. */
   disclosedClaims: Record<string, unknown>
 }
@@ -115,7 +122,8 @@ export type RequestView = OfferView | PresentationView
 export interface CredentialView {
   id: string
   name: string
-  vct: string
+  format: CredentialFormatId
+  type: string
   credentialIssuer: string
   trust: TrustResult
   claims: Record<string, unknown>

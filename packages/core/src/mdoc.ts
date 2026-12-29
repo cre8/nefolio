@@ -1,0 +1,200 @@
+import { base64, base64url, hex } from '@owf/identity-common'
+import type { Jwk } from '@owf/jose'
+import {
+  CoseKey,
+  DeviceRequest,
+  DeviceResponse,
+  DocRequest,
+  Holder,
+  IssuerSigned,
+  ItemsRequest,
+  type MdocContext,
+  SessionTranscript,
+  SignatureAlgorithm,
+} from '@owf/mdoc'
+import { parseCertificate, toPem } from '@owf/x509'
+import type { ClaimQuery } from './disclosure.ts'
+import { WalletError, withErrorCode } from './error.ts'
+import type { CredentialFormat, IssuedCredential, PresentationBinding } from './format.ts'
+import type { KeyStore, WalletCrypto } from './types.ts'
+
+const JOSE_ALGORITHMS: Partial<Record<SignatureAlgorithm, string>> = {
+  [SignatureAlgorithm.ES256]: 'ES256',
+  [SignatureAlgorithm.ESP256]: 'ES256',
+  [SignatureAlgorithm.ES384]: 'ES384',
+  [SignatureAlgorithm.ESP384]: 'ES384',
+  [SignatureAlgorithm.ES512]: 'ES512',
+  [SignatureAlgorithm.ESP512]: 'ES512',
+  [SignatureAlgorithm.EdDSA]: 'EdDSA',
+  [SignatureAlgorithm.Ed25519]: 'EdDSA',
+}
+
+const SUBJECT_FIELDS: Record<string, string> = { C: 'countryName', ST: 'stateOrProvinceName' }
+
+const notUsed = (what: string) => () => {
+  throw new Error(`The wallet does not use ${what}`)
+}
+
+/** ISO/IEC 18013-5 mdocs, presented as described in OpenID4VP 1.0 Appendix B.2. */
+export class MdocFormat implements CredentialFormat {
+  private readonly options: { keys: KeyStore; crypto: WalletCrypto }
+
+  constructor(options: { keys: KeyStore; crypto: WalletCrypto }) {
+    this.options = options
+  }
+
+  async verifyIssued(encoded: string, holderJwk: Jwk): Promise<IssuedCredential> {
+    const issuerSigned = IssuerSigned.fromEncodedForOid4Vci(encoded)
+    const { mobileSecurityObject, certificateChain } = issuerSigned.issuerAuth
+
+    // The chain is for the TrustPolicy. The status says whether the mdoc is still valid, not whether it is genuine
+    await Holder.verifyIssuerSigned(
+      { issuerSigned, disableCertificateChainValidation: true, status: { disableValidation: true } },
+      this.context()
+    )
+    const deviceKey = mobileSecurityObject.deviceKeyInfo.deviceKey.jwk
+    if (deviceKey.x !== holderJwk.x || deviceKey.y !== holderJwk.y) {
+      throw new WalletError('issuer_error', 'The credential is not bound to the key it was requested for')
+    }
+    return {
+      type: mobileSecurityObject.docType,
+      claims: readClaims(issuerSigned),
+      x5c: certificateChain.map((certificate) => base64.encode(certificate)),
+    }
+  }
+
+  async present(encoded: string, queries: ClaimQuery[], binding?: PresentationBinding): Promise<string> {
+    const issuerSigned = IssuerSigned.fromEncodedForOid4Vci(encoded)
+    const { docType, deviceKeyInfo } = issuerSigned.issuerAuth.mobileSecurityObject
+
+    const namespaces: Record<string, Record<string, boolean>> = {}
+    for (const { path } of queries) {
+      const [namespace, element] = path.map(String) as [string, string]
+      namespaces[namespace] = { ...namespaces[namespace], [element]: false }
+    }
+
+    return withErrorCode('unsupported', 'The mdoc can not be presented', async () => {
+      const response = await Holder.createDeviceResponseForDeviceRequest(
+        {
+          deviceRequest: DeviceRequest.create({
+            docRequests: [DocRequest.create({ itemsRequest: ItemsRequest.create({ docType, namespaces }) })],
+          }),
+          sessionTranscript: await this.sessionTranscript(binding),
+          documents: [
+            {
+              issuerSigned,
+              docRequestIndex: 0,
+              signature: {
+                signingKey: CoseKey.fromJwk(deviceKeyInfo.deviceKey.jwk),
+                algorithm: SignatureAlgorithm.ES256,
+              },
+            },
+          ],
+        },
+        this.context(binding)
+      )
+      return response.encodedForOid4Vp
+    })
+  }
+
+  async claims(presentation: string): Promise<Record<string, unknown>> {
+    const [document] = DeviceResponse.fromEncodedForOid4Vp(presentation).documents ?? []
+    return document ? readClaims(document.issuerSigned) : {}
+  }
+
+  private async sessionTranscript(binding?: PresentationBinding): Promise<SessionTranscript> {
+    if (binding && !binding.responseUri) throw new Error('The request has no response_uri')
+    return SessionTranscript.forOid4Vp(
+      {
+        clientId: binding?.clientId ?? '',
+        nonce: binding?.nonce ?? '',
+        responseUri: binding?.responseUri ?? '',
+        jwkThumbprint: binding?.encryptionJwk && (await this.jwkThumbprint(binding.encryptionJwk)),
+      },
+      this.context()
+    )
+  }
+
+  /** RFC 7638, for the EC and OKP keys that ECDH-ES can use. */
+  private async jwkThumbprint({ crv, kty, x, y }: Jwk): Promise<Uint8Array> {
+    return this.hash(JSON.stringify({ crv, kty, x, y }))
+  }
+
+  private async hash(data: Uint8Array | string, algorithm = 'sha-256'): Promise<Uint8Array> {
+    const input = typeof data === 'string' ? data : new Uint8Array(data).buffer
+    return this.options.crypto.hash(input, algorithm as Parameters<WalletCrypto['hash']>[1])
+  }
+
+  /** Signs with the key of the `binding`. Without one the signature is left empty. */
+  private context(binding?: PresentationBinding): MdocContext {
+    const { keys, crypto } = this.options
+    return {
+      fetch: notUsed('status lists'),
+      crypto: {
+        random: notUsed('random values for mdocs'),
+        digest: ({ digestAlgorithm, bytes }) => this.hash(bytes, digestAlgorithm.toLowerCase()),
+      },
+      cose: {
+        sign1: {
+          sign: async ({ toBeSigned }) => (binding ? keys.sign(binding.keyId, toBeSigned) : new Uint8Array(64)),
+          verify: async ({ toBeVerified, signature, key, algorithm }) => {
+            const alg = algorithm && JOSE_ALGORITHMS[algorithm]
+            if (!alg) return false
+            return crypto.verify({ alg, publicJwk: key.jwk as Jwk, data: toBeVerified, signature })
+          },
+        },
+      },
+      x509: {
+        getSubjectNameField: ({ certificate, field }) =>
+          parseCertificate(certificate)
+            .subject.attributes.filter(({ name }) => name === SUBJECT_FIELDS[field])
+            .map(({ value }) => value),
+        getPublicKey: async ({ certificate }) => {
+          const { jwk } = parseCertificate(certificate).publicKey
+          if (!jwk) throw new Error('The key type of the certificate is not supported')
+          return CoseKey.fromJwk(jwk as Record<string, unknown>)
+        },
+        verifyCertificateChain: notUsed('trust anchors for mdocs'),
+        getCertificateData: async ({ certificate }) => {
+          const { issuer, subject, serialNumber, notBefore, notAfter } = parseCertificate(certificate)
+          return {
+            issuerName: issuer.rfc4514,
+            subjectName: subject.rfc4514,
+            serialNumber,
+            thumbprint: hex.encode(await this.hash(certificate)),
+            notBefore,
+            notAfter,
+            pem: toPem(certificate),
+          }
+        },
+      },
+    }
+  }
+}
+
+function readClaims(issuerSigned: IssuerSigned): Record<string, unknown> {
+  const namespaces = issuerSigned.issuerNamespaces?.issuerNamespaces ?? new Map()
+  return Object.fromEntries(
+    [...namespaces.keys()].map((namespace) => [namespace, toJson(issuerSigned.getPrettyClaims(namespace))])
+  )
+}
+
+/** CBOR has types that JSON does not have. Dates become ISO strings, and bytes a data URL for images, or base64url. */
+function toJson(value: unknown): unknown {
+  if (value instanceof Uint8Array) {
+    const type = imageType(value)
+    return type ? `data:${type};base64,${base64.encode(value)}` : base64url.encode(value)
+  }
+  if (typeof value === 'bigint') return value.toString()
+  if (typeof value !== 'object' || value === null) return value
+  if (Array.isArray(value)) return value.map(toJson)
+  if (value instanceof Map) return Object.fromEntries([...value].map(([key, child]) => [String(key), toJson(child)]))
+  if ('toJSON' in value && typeof value.toJSON === 'function') return value.toJSON()
+  return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, toJson(child)]))
+}
+
+function imageType(bytes: Uint8Array): string | undefined {
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) return 'image/jpeg'
+  if (bytes[0] === 0x89 && bytes[1] === 0x50) return 'image/png'
+  return undefined
+}

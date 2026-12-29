@@ -2,8 +2,8 @@ import { createTestParties } from '@wallet/test-parties'
 import { beforeEach, expect, test } from 'vitest'
 import { createApp } from './app.ts'
 import type { Auth } from './auth.ts'
-import { type Database, openDatabase } from './db.ts'
-import { user } from './schema.ts'
+import { openDatabase } from './db.ts'
+import { type Database, user } from './schema.ts'
 
 let db: Database
 let parties: Awaited<ReturnType<typeof createTestParties>>

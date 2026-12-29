@@ -3,8 +3,9 @@ import { Openid4vpClient } from '@openid4vc/openid4vp'
 import { createCallbacks, randomId, type WalletFetch } from './callbacks.ts'
 import { WalletError } from './error.ts'
 import { IssuanceFlow } from './issuance.ts'
+import { MdocFormat } from './mdoc.ts'
 import { PresentationFlow, userClaims } from './presentation.ts'
-import { SdJwtVcHolder } from './sd-jwt-vc.ts'
+import { SdJwtVcFormat } from './sd-jwt-vc.ts'
 import { noTrustAnchors } from './trust.ts'
 import type {
   ApproveResult,
@@ -42,7 +43,10 @@ export class Wallet {
   constructor(options: WalletOptions) {
     const { storage, keys, crypto, fetch, trust = noTrustAnchors, clientId = 'eudi-test-wallet' } = options
     const callbacks = createCallbacks({ keys, crypto, fetch, clientId })
-    const holder = new SdJwtVcHolder({ keys, crypto, fetch })
+    const formats = {
+      'dc+sd-jwt': new SdJwtVcFormat({ keys, crypto, fetch }),
+      mso_mdoc: new MdocFormat({ keys, crypto }),
+    }
 
     this.storage = storage
     this.keys = keys
@@ -51,14 +55,14 @@ export class Wallet {
       client: new Openid4vciClient({ callbacks }),
       callbacks,
       crypto,
-      holder,
+      formats,
       keys,
       storage,
       trust,
     })
     this.presentation = new PresentationFlow({
       client: new Openid4vpClient({ callbacks }),
-      holder,
+      formats,
       storage,
       trust,
       crypto,
@@ -130,6 +134,6 @@ export class Wallet {
 
 const toView = ({ copies, claims, ...credential }: StoredCredential): CredentialView => ({
   ...credential,
-  claims: userClaims(claims),
+  claims: userClaims({ format: credential.format, claims }),
   unusedCopies: copies.filter(({ uses }) => uses === 0).length,
 })

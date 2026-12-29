@@ -33,7 +33,10 @@ function Credential({ credential }: { credential: CredentialView }) {
     <Card>
       <h3 className="font-semibold text-lg">{credential.name}</h3>
       <p className="break-all text-slate-600 text-sm">{credential.credentialIssuer}</p>
-      <Claims claims={credential.claims} />
+      <p className="break-all text-slate-600 text-sm">
+        {credential.format === 'mso_mdoc' ? 'mdoc' : 'SD-JWT VC'} · {credential.type}
+      </p>
+      <Claims format={credential.format} claims={credential.claims} />
       <p className="text-slate-600 text-sm">
         {credential.trust.trusted ? 'Trusted issuer' : 'Issuer not verified'} · {credential.unusedCopies} unused copies
       </p>

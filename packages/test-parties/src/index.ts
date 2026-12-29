@@ -1,6 +1,3 @@
-// @peculiar/x509 needs it
-import 'reflect-metadata'
-import { SubjectAlternativeNameExtension, X509CertificateGenerator } from '@peculiar/x509'
 import { Hono } from 'hono'
 import {
   base64url,
@@ -14,14 +11,16 @@ import {
   jwtVerify,
   SignJWT,
 } from 'jose'
+import { dnsName, selfSignedCertificate } from './certificate.ts'
+import { createMdocIssuer, MDOC_NAMESPACE, MDOC_PID, verifyDeviceResponse } from './mdoc.ts'
 
 /**
- * A minimal issuer and verifier to test the wallet against. It is written with `jose` alone, on purpose: with the
- * libraries of the wallet on both sides, a mistake in one of them would not show.
+ * A minimal issuer and verifier to test the wallet against. It is written with `jose` and `cbor2`, on purpose:
+ * with the libraries of the wallet on both sides, a mistake in one of them would not show.
  */
 
 const PRE_AUTHORIZED_CODE_GRANT = 'urn:ietf:params:oauth:grant-type:pre-authorized_code'
-const CONFIGURATION_ID = 'pid'
+export type ConfigurationId = 'pid' | 'pid-mdoc'
 const VCT = 'urn:eudi:pid:1'
 
 const PID_CLAIMS = {
@@ -61,21 +60,35 @@ export const DEFAULT_DCQL_QUERY = {
   ],
 }
 
+export const MDOC_DCQL_QUERY = {
+  credentials: [
+    {
+      id: 'pid-mdoc',
+      format: 'mso_mdoc',
+      meta: { doctype_value: MDOC_PID },
+      claims: [{ path: [MDOC_NAMESPACE, 'given_name'] }, { path: [MDOC_NAMESPACE, 'birth_date'] }],
+    },
+  ],
+}
+
 export async function createTestParties({ baseUrl, batchSize = 3 }: { baseUrl: string; batchSize?: number }) {
   const issuerUrl = `${baseUrl}/issuer`
   const issuerKey = await keyPair('issuer-key')
   const encryptionKey = await keyPair('encryption-key', 'ECDH-ES')
 
   const verifierKey = await keyPair('verifier-key')
-  const verifierCertificate = await selfSignedCertificate(verifierKey, new URL(baseUrl).hostname)
+  const verifierCertificate = await selfSignedCertificate(verifierKey, 'CN=Test Verifier', [
+    dnsName(new URL(baseUrl).hostname),
+  ])
+  const mdocIssuer = await createMdocIssuer()
   const requestObjects = new Map<string, Record<string, unknown>>()
 
-  const codes = new Map<string, { txCode?: string }>()
-  const accessTokens = new Map<string, string>()
+  const codes = new Map<string, { txCode?: string; configurationId: ConfigurationId }>()
+  const accessTokens = new Map<string, { jkt: string; configurationId: ConfigurationId }>()
   const nonces = new Set<string>()
   const sessions = new Map<
     string,
-    { nonce: string; clientId: string; encrypted: boolean; outcome: PresentationOutcome }
+    { nonce: string; clientId: string; responseUri: string; encrypted: boolean; outcome: PresentationOutcome }
   >()
 
   /** What a test can change to see how the wallet handles a wrong issuer. */
@@ -134,13 +147,21 @@ export async function createTestParties({ baseUrl, batchSize = 3 }: { baseUrl: s
         display: [{ name: 'Test PID Issuer', locale: 'en' }],
         ...(batchSize > 1 ? { batch_credential_issuance: { batch_size: batchSize } } : {}),
         credential_configurations_supported: {
-          [CONFIGURATION_ID]: {
+          pid: {
             format: 'dc+sd-jwt',
             vct: VCT,
             cryptographic_binding_methods_supported: ['jwk'],
             credential_signing_alg_values_supported: ['ES256'],
             proof_types_supported: { jwt: { proof_signing_alg_values_supported: ['ES256'] } },
             credential_metadata: { display: [{ name: 'Test PID', locale: 'en' }] },
+          },
+          'pid-mdoc': {
+            format: 'mso_mdoc',
+            doctype: MDOC_PID,
+            cryptographic_binding_methods_supported: ['cose_key'],
+            credential_signing_alg_values_supported: [-7],
+            proof_types_supported: { jwt: { proof_signing_alg_values_supported: ['ES256'] } },
+            credential_metadata: { display: [{ name: 'Test PID (mdoc)', locale: 'en' }] },
           },
         },
       })
@@ -167,7 +188,7 @@ export async function createTestParties({ baseUrl, batchSize = 3 }: { baseUrl: s
       const jkt = await verifyDpop(c.req.header('DPoP'), 'POST', `${issuerUrl}/token`)
       codes.delete(code)
       const accessToken = randomId()
-      accessTokens.set(accessToken, jkt)
+      accessTokens.set(accessToken, { jkt, configurationId: grant.configurationId })
       return c.json({ access_token: accessToken, token_type: 'DPoP', expires_in: 300 })
     })
     .post('/issuer/nonce', (c) => {
@@ -178,11 +199,16 @@ export async function createTestParties({ baseUrl, batchSize = 3 }: { baseUrl: s
     .post('/issuer/credential', async (c) => {
       const accessToken = c.req.header('Authorization')?.replace(/^DPoP /, '') ?? ''
       const jkt = await verifyDpop(c.req.header('DPoP'), 'POST', `${issuerUrl}/credential`, accessToken)
-      if (accessTokens.get(accessToken) !== jkt) return c.json({ error: 'invalid_token' }, 401)
+      const token = accessTokens.get(accessToken)
+      if (token?.jkt !== jkt) return c.json({ error: 'invalid_token' }, 401)
 
       const request = await c.req.json<{ credential_configuration_id?: string; proofs?: { jwt?: string[] } }>()
       const proofs = request.proofs?.jwt ?? []
-      if (request.credential_configuration_id !== CONFIGURATION_ID || !proofs.length || proofs.length > batchSize) {
+      if (
+        request.credential_configuration_id !== token.configurationId ||
+        !proofs.length ||
+        proofs.length > batchSize
+      ) {
         return c.json({ error: 'invalid_credential_request' }, 400)
       }
 
@@ -192,7 +218,12 @@ export async function createTestParties({ baseUrl, batchSize = 3 }: { baseUrl: s
         const { payload, key } = await verifyWithEmbeddedJwk(proof, 'openid4vci-proof+jwt', { audience: issuerUrl })
         if (!nonces.has(String(payload.nonce))) return c.json({ error: 'invalid_nonce' }, 400)
         usedNonces.add(String(payload.nonce))
-        credentials.push({ credential: await issue(key) })
+        credentials.push({
+          credential:
+            token.configurationId === 'pid-mdoc'
+              ? await mdocIssuer.issue(faults.bindToWrongKey ? issuerKey.publicJwk : key, faults)
+              : await issue(key),
+        })
       }
       for (const nonce of usedNonces) nonces.delete(nonce)
       return c.json({ credentials })
@@ -228,7 +259,17 @@ export async function createTestParties({ baseUrl, batchSize = 3 }: { baseUrl: s
 
         const vpToken = typeof response.vp_token === 'string' ? JSON.parse(response.vp_token) : response.vp_token
         const results = await Promise.all(
-          (Object.values(vpToken) as string[][]).flat().map((presentation) => verifyPresentation(presentation, session))
+          (Object.values(vpToken) as string[][]).flat().map((presentation) =>
+            // An SD-JWT always has a tilde, and base64url never has
+            presentation.includes('~')
+              ? verifyPresentation(presentation, session)
+              : verifyDeviceResponse(presentation, {
+                  ...session,
+                  issuerCertificate: mdocIssuer.certificate,
+                  issuerKey: mdocIssuer.publicKey,
+                  encryptionJwk: session.encrypted ? encryptionKey.publicJwk : undefined,
+                })
+          )
         )
         const [first] = results
         if (!first) throw new Error('No presentation')
@@ -243,12 +284,13 @@ export async function createTestParties({ baseUrl, batchSize = 3 }: { baseUrl: s
 
   const outcome = (id: string): PresentationOutcome => sessions.get(id)?.outcome ?? { status: 'pending' }
 
-  function createOffer({ txCode }: { txCode?: string } = {}): string {
+  function createOffer(options: { txCode?: string; configurationId?: ConfigurationId } = {}): string {
+    const { txCode, configurationId = 'pid' } = options
     const code = randomId()
-    codes.set(code, { txCode })
+    codes.set(code, { txCode, configurationId })
     const offer = {
       credential_issuer: issuerUrl,
-      credential_configuration_ids: [CONFIGURATION_ID],
+      credential_configuration_ids: [configurationId],
       grants: {
         [PRE_AUTHORIZED_CODE_GRANT]: {
           'pre-authorized_code': code,
@@ -265,7 +307,13 @@ export async function createTestParties({ baseUrl, batchSize = 3 }: { baseUrl: s
     const nonce = randomId()
     const responseUri = `${baseUrl}/verifier/response/${id}`
     const clientId = signed ? `x509_san_dns:${new URL(baseUrl).hostname}` : `redirect_uri:${responseUri}`
-    sessions.set(id, { nonce, clientId, encrypted: responseMode === 'direct_post.jwt', outcome: { status: 'pending' } })
+    sessions.set(id, {
+      nonce,
+      clientId,
+      responseUri,
+      encrypted: responseMode === 'direct_post.jwt',
+      outcome: { status: 'pending' },
+    })
 
     const params = {
       client_id: clientId,
@@ -277,7 +325,10 @@ export async function createTestParties({ baseUrl, batchSize = 3 }: { baseUrl: s
       dcql_query: dcqlQuery,
       client_metadata: {
         client_name: 'Test Verifier',
-        vp_formats_supported: { 'dc+sd-jwt': { 'sd-jwt_alg_values': ['ES256'], 'kb-jwt_alg_values': ['ES256'] } },
+        vp_formats_supported: {
+          'dc+sd-jwt': { 'sd-jwt_alg_values': ['ES256'], 'kb-jwt_alg_values': ['ES256'] },
+          mso_mdoc: { issuerauth_alg_values: [-7], deviceauth_alg_values: [-7] },
+        },
         jwks: { keys: [{ ...encryptionKey.publicJwk, use: 'enc', alg: 'ECDH-ES' }] },
         encrypted_response_enc_values_supported: ['A256GCM'],
       },
@@ -300,17 +351,6 @@ export async function createTestParties({ baseUrl, batchSize = 3 }: { baseUrl: s
 async function keyPair(kid: string, alg = 'ES256') {
   const { publicKey, privateKey } = await generateKeyPair(alg, { extractable: true })
   return { publicKey, privateKey, publicJwk: { ...(await exportJWK(publicKey)), kid } }
-}
-
-async function selfSignedCertificate(keys: { publicKey: CryptoKey; privateKey: CryptoKey }, dnsName: string) {
-  const certificate = await X509CertificateGenerator.createSelfSigned({
-    name: 'CN=Test Verifier',
-    notAfter: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
-    keys,
-    signingAlgorithm: { name: 'ECDSA', hash: 'SHA-256' },
-    extensions: [new SubjectAlternativeNameExtension([{ type: 'dns', value: dnsName }])],
-  })
-  return certificate.toString('base64')
 }
 
 async function verifyWithEmbeddedJwk(jwt: string, typ: string, options: { audience?: string } = {}) {

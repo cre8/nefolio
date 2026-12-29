@@ -1,5 +1,5 @@
 import type { PendingRequest, StoredCredential } from '@wallet/core'
-import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { type BaseSQLiteDatabase, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 const timestamp = (name: string) => integer(name, { mode: 'timestamp_ms' })
 
@@ -120,3 +120,6 @@ export const pendingRequest = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.userId, table.id] })]
 )
+
+/** SQLite, whether it is a file (`db.ts`) or Cloudflare D1 (`worker.ts`). */
+export type Database = BaseSQLiteDatabase<'async', unknown, typeof import('./schema.ts')>

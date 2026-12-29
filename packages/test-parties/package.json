@@ -12,6 +12,7 @@
   "dependencies": {
     "@hono/node-server": "catalog:",
     "@peculiar/x509": "3.1.1",
+    "cbor2": "2.4.2",
     "hono": "catalog:",
     "jose": "catalog:",
     "reflect-metadata": "0.2.2"

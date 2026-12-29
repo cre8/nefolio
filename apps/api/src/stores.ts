@@ -1,8 +1,7 @@
 import type { KeyStore, WalletStorage } from '@wallet/core'
 import { generateEs256KeyPair, signEs256 } from '@wallet/core/webcrypto'
 import { and, asc, eq, lt } from 'drizzle-orm'
-import type { Database } from './db.ts'
-import { credential, holderKey, pendingRequest } from './schema.ts'
+import { credential, type Database, holderKey, pendingRequest } from './schema.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 

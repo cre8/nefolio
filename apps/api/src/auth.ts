@@ -1,7 +1,7 @@
 import { passkey } from '@better-auth/passkey'
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
-import type { Database } from './db.ts'
+import type { Database } from './schema.ts'
 import * as schema from './schema.ts'
 
 /** Sign-up and sign-in with a passkey, and nothing else. */

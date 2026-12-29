@@ -1,0 +1,22 @@
+import { bindings, defineConfig } from 'cf/config'
+
+export default defineConfig({
+  worker: {
+    name: 'eudi-test-wallet',
+    entrypoint: '../api/src/worker.ts',
+    compatibilityDate: '2026-12-18',
+    compatibilityFlags: [
+      'nodejs_compat',
+      // Without it a request to another Worker of the same account or zone fails, such as an issuer hosted there
+      'global_fetch_strictly_public',
+    ],
+    assets: { notFoundHandling: 'single-page-application', runWorkerFirst: ['/api/*'] },
+    observability: { enabled: true, traces: { enabled: true } },
+    env: {
+      // Replace the id with that of your database, see the README
+      DB: bindings.d1({ id: '11111111-1111-4111-8111-111111111111', name: 'eudi-test-wallet' }),
+      AUTH_SECRET: bindings.secret(),
+      ALLOW_LOCAL_PARTIES: bindings.text(process.env.ALLOW_LOCAL_PARTIES ?? 'false'),
+    },
+  },
+})

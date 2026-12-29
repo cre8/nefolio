@@ -8,14 +8,14 @@ A cloud wallet to test EUDI issuers and verifiers with. It is built on the packa
 
 ## What works
 
-- Receive SD-JWT VCs with OpenID4VCI 1.0: pre-authorized code, transaction code, DPoP, and batches of up to 5 copies
+- Receive SD-JWT VCs and ISO mdocs with OpenID4VCI 1.0: pre-authorized code, transaction code, DPoP, and batches of up to 5 copies
 - Present them with OpenID4VP 1.0: DCQL, `direct_post` and `direct_post.jwt`, unsigned (`redirect_uri`) and signed
   (`x509_san_dns`, `x509_hash`) requests
 - Sign in with a passkey, scan or paste a request, and see the exact claims before they are shared
 
-Not yet, in the planned order: mdoc, wallet and key attestations, relying party certificates, trust lists. Also missing
-are the authorization code flow, deferred issuance, encrypted credential responses, transaction data, revocation checks
-and the Digital Credentials API. A request that needs one of the protocol features is rejected with a message.
+Not yet, in the planned order: wallet and key attestations, relying party certificates, trust lists. Also missing
+are the authorization code flow, deferred issuance, encrypted credential responses, transaction data, revocation checks,
+proximity and the Digital Credentials API. A request that needs one of the protocol features is rejected with a message.
 
 ## Run it
 
@@ -35,20 +35,64 @@ curl "http://localhost:3100/offer"            # ?tx_code=1234 to require a code
 curl "http://localhost:3100/request"          # ?signed for a signed request
 ```
 
+Add `format=mdoc` to either for an mdoc instead of an SD-JWT VC.
+
 To test with other parties, turn off `ALLOW_LOCAL_PARTIES`. The wallet then only connects to public addresses over
 https.
 
 To run it as one server, `pnpm build`, set `WEB_URL` to the public origin, and run `pnpm --filter @wallet/api start`.
 Passkeys and the camera need https, except on localhost.
 
+## Deploy it to Cloudflare
+
+The API runs as a Worker with a D1 database, and the PWA is served from the same Worker. Run these in `apps/web`.
+
+1. Sign in, and create the database:
+
+   ```bash
+   pnpm cf auth login
+   pnpm cf d1 create --name eudi-test-wallet
+   ```
+
+2. Put the `uuid` it prints in `cloudflare.config.ts`, in place of the placeholder id, and create the tables:
+
+   ```bash
+   pnpm cf d1 migrations apply <uuid> --dir ../api/drizzle
+   ```
+
+3. Deploy, the first time with a new secret:
+
+   ```bash
+   echo "AUTH_SECRET=$(openssl rand -base64 32)" > .env.secrets
+   pnpm cf:deploy --secrets-file .env.secrets
+   ```
+
+Later on, apply the migrations again if there are new ones, and run `pnpm cf:deploy --secrets-file .env.secrets`. Keep
+that file: a new secret signs everyone out.
+
+- **Anyone with the URL can create a wallet.** To keep others out, put
+  [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) in front of it.
+- Passkeys are bound to the host name. Wallets made on `workers.dev` can't be opened after a move to your own domain.
+- The issuer and verifier must be reachable over public https. The ones in `packages/test-parties` keep their state in
+  memory and only run locally.
+- The free plan allows 10 ms of CPU time per request. If requests fail with error 1102, that is too little.
+
+To run the Worker locally, with the test issuer and verifier:
+
+```bash
+pnpm cf d1 migrations apply 11111111-1111-4111-8111-111111111111 --local --dir ../api/drizzle   # or your own id
+pnpm --filter @wallet/test-parties dev &
+AUTH_SECRET=$(openssl rand -base64 32) ALLOW_LOCAL_PARTIES=true pnpm cf:dev
+```
+
 ## Structure
 
-|                         |                                                                                                                |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `packages/core`         | The wallet, without a framework or Node.js APIs. Storage, keys, crypto and trust are interfaces                |
-| `packages/test-parties` | The test issuer and verifier. Uses `jose` and not the libraries of the wallet, so that a mistake in them shows |
-| `apps/api`              | Hono server: passkey login, SQLite, and `core` over HTTP                                                       |
-| `apps/web`              | React PWA                                                                                                      |
+|                         |                                                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------------------------------ |
+| `packages/core`         | The wallet, without a framework or Node.js APIs. Storage, keys, crypto and trust are interfaces        |
+| `packages/test-parties` | The test issuer and verifier. Doesn't use the libraries of the wallet, so that a mistake in them shows |
+| `apps/api`              | Hono server for Node.js or Cloudflare: passkey login, SQLite, `core` over HTTP                         |
+| `apps/web`              | React PWA                                                                                              |
 
 A client sends a request to `POST /api/requests`, shows what comes back, and then calls `approve` or `decline`. A native
 client can use the same API.

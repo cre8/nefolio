@@ -4,6 +4,7 @@ import { SdJwtVcInstance } from '@sd-jwt/sd-jwt-vc'
 import { leafJwk, type WalletFetch } from './callbacks.ts'
 import { type ClaimQuery, presentationFrame } from './disclosure.ts'
 import { WalletError } from './error.ts'
+import type { CredentialFormat, IssuedCredential, PresentationBinding } from './format.ts'
 import type { KeyStore, WalletCrypto } from './types.ts'
 
 /**
@@ -36,8 +37,7 @@ async function fetchJson(fetch: WalletFetch, url: string): Promise<Record<string
 
 const decodeJson = (part: string) => JSON.parse(bytesToString(base64url.decode(part))) as Record<string, unknown>
 
-/** The holder operations on SD-JWT VCs. */
-export class SdJwtVcHolder {
+export class SdJwtVcFormat implements CredentialFormat {
   private readonly options: { keys: KeyStore; crypto: WalletCrypto; fetch: WalletFetch }
 
   constructor(options: { keys: KeyStore; crypto: WalletCrypto; fetch: WalletFetch }) {
@@ -48,8 +48,7 @@ export class SdJwtVcHolder {
     return this.options.crypto.hash
   }
 
-  /** Verifies a received credential, and that it is bound to `holderJwk`. */
-  async verifyIssued(compact: string, holderJwk: Jwk) {
+  async verifyIssued(compact: string, holderJwk: Jwk): Promise<IssuedCredential> {
     let x5c: string[] | undefined
 
     const instance = new SdJwtVcInstance({
@@ -79,32 +78,31 @@ export class SdJwtVcHolder {
     if (cnfJwk?.x !== holderJwk.x || cnfJwk?.y !== holderJwk.y) {
       throw new WalletError('issuer_error', 'The credential is not bound to the key it was requested for')
     }
-    return { payload: payload as Record<string, unknown> & { vct: string }, x5c }
+    return {
+      type: payload.vct,
+      claims: payload as Record<string, unknown>,
+      issuer: typeof payload.iss === 'string' ? payload.iss : undefined,
+      x5c,
+    }
   }
 
-  /** The claims of a credential, or of a presentation of it. */
   async claims(compact: string): Promise<Record<string, unknown>> {
     return (await new SdJwtVcInstance({ hasher: this.hasher }).getClaims(compact)) as Record<string, unknown>
   }
 
-  /** Discloses the queried claims, without a key binding JWT when `keyBinding` is left out. */
-  async present(
-    compact: string,
-    queries: ClaimQuery[],
-    keyBinding?: { keyId: string; audience: string; nonce: string }
-  ): Promise<string> {
+  async present(compact: string, queries: ClaimQuery[], binding?: PresentationBinding): Promise<string> {
     const instance = new SdJwtVcInstance({
       hasher: this.hasher,
       kbSignAlg: 'ES256',
       kbSigner: async (data) => {
-        if (!keyBinding) throw new Error('No key to sign with')
-        return base64url.encode(await this.options.keys.sign(keyBinding.keyId, stringToBytes(data)))
+        if (!binding) throw new Error('No key to sign with')
+        return base64url.encode(await this.options.keys.sign(binding.keyId, stringToBytes(data)))
       },
     })
     const frame = presentationFrame(await this.claims(compact), queries) as Parameters<typeof instance.present>[1]
     return instance.present(compact, frame, {
-      kb: keyBinding && {
-        payload: { iat: Math.floor(Date.now() / 1000), aud: keyBinding.audience, nonce: keyBinding.nonce },
+      kb: binding && {
+        payload: { iat: Math.floor(Date.now() / 1000), aud: binding.clientId, nonce: binding.nonce },
       },
     })
   }

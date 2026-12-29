@@ -2,8 +2,10 @@ import { Oauth2Client, preAuthorizedCodeGrantIdentifier } from '@openid4vc/oauth
 import type { CredentialConfigurationSupported, IssuerMetadataResult, Openid4vciClient } from '@openid4vc/openid4vci'
 import { type createCallbacks, randomId, signerFor } from './callbacks.ts'
 import { WalletError, withErrorCode } from './error.ts'
-import type { SdJwtVcHolder } from './sd-jwt-vc.ts'
+import type { CredentialFormats, IssuedCredential } from './format.ts'
 import type {
+  CredentialCopy,
+  CredentialFormatId,
   KeyRef,
   KeyStore,
   PendingRequest,
@@ -17,7 +19,13 @@ type OfferRequest = Extract<PendingRequest, { type: 'offer' }>
 
 /** How many copies of a credential are requested when the issuer supports batches. */
 const BATCH_SIZE = 5
-const SD_JWT_VC_FORMATS = ['dc+sd-jwt', 'vc+sd-jwt']
+
+/** The formats of OpenID4VCI. `vc+sd-jwt` is the former name of `dc+sd-jwt`. */
+const FORMATS: Record<string, CredentialFormatId> = {
+  'dc+sd-jwt': 'dc+sd-jwt',
+  'vc+sd-jwt': 'dc+sd-jwt',
+  mso_mdoc: 'mso_mdoc',
+}
 
 const displayName = (display: unknown): string | undefined => {
   const name = Array.isArray(display) ? display[0]?.name : undefined
@@ -29,7 +37,7 @@ export class IssuanceFlow {
     client: Openid4vciClient
     callbacks: ReturnType<typeof createCallbacks>
     crypto: WalletCrypto
-    holder: SdJwtVcHolder
+    formats: CredentialFormats
     keys: KeyStore
     storage: WalletStorage
     trust: TrustPolicy
@@ -128,8 +136,10 @@ export class IssuanceFlow {
     createKey: () => Promise<KeyRef>
   }): Promise<StoredCredential> {
     const { issuerMetadata, configurationId, token, createKey } = options
-    const { client, holder, trust } = this.options
+    const { client, formats, trust } = this.options
     const { credentialIssuer } = issuerMetadata
+    const configuration = supportedConfiguration(issuerMetadata, configurationId)
+    const format = FORMATS[String(configuration.format)] as CredentialFormatId
 
     const nonce = credentialIssuer.nonce_endpoint
       ? (await client.requestNonce({ issuerMetadata })).c_nonce
@@ -161,30 +171,35 @@ export class IssuanceFlow {
       credentialResponse.credentials ?? (credentialResponse.credential ? [credentialResponse.credential] : [])
     if (issued.length === 0) throw new WalletError('unsupported', 'Deferred issuance is not supported')
 
-    const copies: { compact: string; keyId: string; uses: number }[] = []
-    let first: Awaited<ReturnType<SdJwtVcHolder['verifyIssued']>> | undefined
+    const copies: CredentialCopy[] = []
+    let first: IssuedCredential | undefined
     for (const [index, entry] of issued.entries()) {
-      const compact = typeof entry === 'object' && 'credential' in entry ? entry.credential : entry
+      const encoded = typeof entry === 'object' && 'credential' in entry ? entry.credential : entry
       const key = copyKeys[index]
-      if (typeof compact !== 'string' || !key)
+      if (typeof encoded !== 'string' || !key)
         throw new WalletError('issuer_error', 'Unexpected credential in response')
-      const verified = await holder.verifyIssued(compact, key.publicJwk)
+      const verified = await formats[format].verifyIssued(encoded, key.publicJwk)
       first ??= verified
-      copies.push({ compact, keyId: key.keyId, uses: 0 })
+      copies.push({ encoded, keyId: key.keyId, uses: 0 })
     }
     if (!first) throw new WalletError('issuer_error', 'The issuer returned no credential')
+    const expectedType = format === 'mso_mdoc' ? configuration.doctype : configuration.vct
+    if (expectedType !== undefined && expectedType !== first.type) {
+      throw new WalletError('issuer_error', `The issuer returned a '${first.type}' instead of a '${expectedType}'`)
+    }
 
     return {
       id: await randomId(this.options.crypto),
-      name: configurationName(configurationId, credentialIssuer.credential_configurations_supported[configurationId]),
-      vct: first.payload.vct,
+      name: configurationName(configurationId, configuration),
+      format,
+      type: first.type,
       credentialIssuer: credentialIssuer.credential_issuer,
       trust: await trust.evaluate({
         role: 'issuer',
-        identifier: typeof first.payload.iss === 'string' ? first.payload.iss : credentialIssuer.credential_issuer,
+        identifier: first.issuer ?? credentialIssuer.credential_issuer,
         x5c: first.x5c,
       }),
-      claims: first.payload,
+      claims: first.claims,
       copies,
       createdAt: Date.now(),
     }
@@ -200,7 +215,7 @@ function configurationName(id: string, configuration: CredentialConfigurationSup
 function supportedConfiguration(metadata: IssuerMetadataResult, id: string): CredentialConfigurationSupported {
   const configuration = metadata.credentialIssuer.credential_configurations_supported[id]
   if (!configuration) throw new WalletError('invalid_request', `The issuer does not describe the credential '${id}'`)
-  if (!SD_JWT_VC_FORMATS.includes(String(configuration.format))) {
+  if (!Object.hasOwn(FORMATS, String(configuration.format))) {
     throw new WalletError('unsupported', `The credential format '${configuration.format}' is not supported`)
   }
   return configuration

@@ -1,4 +1,4 @@
-import type { PartyView } from '@wallet/core'
+import type { CredentialFormatId, PartyView } from '@wallet/core'
 import type { ComponentProps, ReactNode } from 'react'
 
 const BUTTON = {
@@ -48,19 +48,33 @@ export function Party({ label, party }: { label: string; party: PartyView }) {
   )
 }
 
-export function Claims({ claims }: { claims: Record<string, unknown> }) {
-  const entries = Object.entries(claims)
-  if (entries.length === 0) return <p className="text-slate-600 text-sm">No personal data</p>
-  return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-      {entries.map(([name, value]) => (
-        <div key={name} className="contents">
-          <dt className="text-slate-600">{name}</dt>
-          <dd className="break-words font-medium">
-            {typeof value === 'object' ? JSON.stringify(value) : String(value)}
-          </dd>
-        </div>
-      ))}
-    </dl>
-  )
+const isImage = (value: unknown): value is string => typeof value === 'string' && value.startsWith('data:image/')
+
+export function Claims({ format, claims }: { format: CredentialFormatId; claims: Record<string, unknown> }) {
+  const groups = format === 'mso_mdoc' ? Object.entries(claims) : [['', claims] as const]
+  if (!groups.some(([, group]) => Object.keys(group as object).length > 0)) {
+    return <p className="text-slate-600 text-sm">No personal data</p>
+  }
+
+  return groups.map(([namespace, group]) => (
+    <div key={namespace} className="space-y-1">
+      {namespace && <p className="break-all text-slate-600 text-xs">{namespace}</p>}
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+        {Object.entries(group as Record<string, unknown>).map(([name, value]) => (
+          <div key={name} className="contents">
+            <dt className="text-slate-600">{name}</dt>
+            <dd className="min-w-0 break-words font-medium">
+              {isImage(value) ? (
+                <img src={value} alt={name} className="max-h-32 rounded" />
+              ) : typeof value === 'object' ? (
+                JSON.stringify(value)
+              ) : (
+                String(value)
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  ))
 }

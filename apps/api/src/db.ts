@@ -9,5 +9,3 @@ export async function openDatabase(url: string) {
   await migrate(db, { migrationsFolder: fileURLToPath(new URL('../drizzle', import.meta.url)) })
   return db
 }
-
-export type Database = Awaited<ReturnType<typeof openDatabase>>

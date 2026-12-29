@@ -5,7 +5,7 @@ import { createMiddleware } from 'hono/factory'
 import { validator } from 'hono/validator'
 import { z } from 'zod'
 import type { Auth } from './auth.ts'
-import type { Database } from './db.ts'
+import type { Database } from './schema.ts'
 import { createStores } from './stores.ts'
 
 const ERROR_STATUS: Record<WalletErrorCode, 400 | 404 | 409 | 422 | 502> = {
@@ -31,7 +31,13 @@ const json = <Schema extends z.ZodType>(schema: Schema) =>
     return result.data
   })
 
-export function createApp(options: { db: Database; auth: Auth; fetch: WalletOptions['fetch'] }) {
+export interface AppOptions {
+  db: Database
+  auth: Auth
+  fetch: WalletOptions['fetch']
+}
+
+export function createApp(options: AppOptions) {
   const { db, auth, fetch } = options
 
   const withWallet = createMiddleware<{ Variables: { wallet: Wallet } }>(async (c, next) => {

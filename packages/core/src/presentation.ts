@@ -1,4 +1,5 @@
 import {
+  extractEncryptionJwkFromJwks,
   isOpenid4vpAuthorizationRequestDcApi,
   isOpenid4vpAuthorizationRequestIae,
   type Openid4vpClient,
@@ -8,7 +9,7 @@ import { base64url } from '@owf/identity-common'
 import { DcqlQuery } from 'dcql'
 import type { ClaimQuery } from './disclosure.ts'
 import { WalletError, withErrorCode } from './error.ts'
-import type { SdJwtVcHolder } from './sd-jwt-vc.ts'
+import type { CredentialFormats } from './format.ts'
 import type {
   PendingRequest,
   PresentationOption,
@@ -21,11 +22,16 @@ import type {
 
 type PresentationRequest = Extract<PendingRequest, { type: 'presentation' }>
 
+const ENCRYPTION_ALGORITHMS = ['ECDH-ES']
+
 /** Claims about the credential itself. They are always disclosed, and mean nothing to the user. */
 const TECHNICAL_CLAIMS = new Set(['iss', 'iat', 'nbf', 'exp', 'cnf', 'vct', 'vct#integrity', 'status', '_sd_alg'])
 
-export const userClaims = (claims: Record<string, unknown>) =>
-  Object.fromEntries(Object.entries(claims).filter(([name]) => !TECHNICAL_CLAIMS.has(name)))
+export const userClaims = ({ format, claims }: Pick<StoredCredential, 'format' | 'claims'>) =>
+  // An mdoc has the data about the credential itself outside of the claims
+  format === 'mso_mdoc'
+    ? claims
+    : Object.fromEntries(Object.entries(claims).filter(([name]) => !TECHNICAL_CLAIMS.has(name)))
 
 interface Match {
   queryId: string
@@ -37,12 +43,16 @@ export function matchCredentials(dcqlQuery: unknown, credentials: StoredCredenti
   const query = DcqlQuery.parse(dcqlQuery as DcqlQuery.Input)
   const result = DcqlQuery.query(
     query,
-    credentials.map(({ vct, claims }) => ({
-      credential_format: 'dc+sd-jwt',
-      vct,
-      claims: claims as never,
-      cryptographic_holder_binding: true,
-    }))
+    credentials.map(({ format, type, claims }) =>
+      format === 'mso_mdoc'
+        ? {
+            credential_format: format,
+            doctype: type,
+            namespaces: claims as Record<string, Record<string, unknown>>,
+            cryptographic_holder_binding: true,
+          }
+        : { credential_format: format, vct: type, claims: claims as never, cryptographic_holder_binding: true }
+    )
   )
   if (!result.can_be_satisfied) return undefined
 
@@ -73,7 +83,7 @@ export function matchCredentials(dcqlQuery: unknown, credentials: StoredCredenti
 export class PresentationFlow {
   private readonly options: {
     client: Openid4vpClient
-    holder: SdJwtVcHolder
+    formats: CredentialFormats
     storage: WalletStorage
     trust: TrustPolicy
     crypto: WalletCrypto
@@ -142,12 +152,14 @@ export class PresentationFlow {
 
   /** Reads the claims back from the presentation, so the user sees what is sent and not what was asked for. */
   private async createOption({ credential, claims }: Match['options'][number]): Promise<PresentationOption> {
-    const { holder } = this.options
-    const presentation = await holder.present(credential.copies[0]?.compact ?? '', claims)
+    const { format } = credential
+    const handler = this.options.formats[format]
+    const presentation = await handler.present(credential.copies[0]?.encoded ?? '', claims)
     return {
       credentialId: credential.id,
       name: credential.name,
-      disclosedClaims: userClaims(await holder.claims(presentation)),
+      format,
+      disclosedClaims: userClaims({ format, claims: await handler.claims(presentation) }),
     }
   }
 
@@ -156,7 +168,7 @@ export class PresentationFlow {
     pending: PresentationRequest,
     selection: Record<string, string> = {}
   ): Promise<{ redirectUri?: string }> {
-    const { storage, holder } = this.options
+    const { storage, formats } = this.options
     const matches = matchCredentials(pending.request.dcql_query, await storage.listCredentials())
     if (!matches) throw new WalletError('no_matching_credential', 'No credential matches the request')
 
@@ -173,10 +185,12 @@ export class PresentationFlow {
       const { credential, claims } = option
       const copy = credential.copies.reduce((least, copy) => (copy.uses < least.uses ? copy : least))
       vpToken[queryId] = [
-        await holder.present(copy.compact, claims, {
+        await formats[credential.format].present(copy.encoded, claims, {
           keyId: copy.keyId,
-          audience: pending.clientId,
+          clientId: pending.clientId,
           nonce: pending.request.nonce,
+          responseUri: pending.request.response_uri,
+          encryptionJwk: encryptionJwk(pending.request),
         }),
       ]
       // Before it is sent: the verifier can have received the copy even when the response fails
@@ -203,10 +217,14 @@ export class PresentationFlow {
         authorizationResponsePayload: payload as { vp_token: Record<string, [string]> },
         jarm: encrypt
           ? {
-              encryption: { nonce: base64url.encode(await crypto.generateRandom(16)) },
+              encryption: {
+                nonce: base64url.encode(await crypto.generateRandom(16)),
+                // An mdoc presentation has signed the thumbprint of this key
+                jwk: encryptionJwk(request),
+              },
               serverMetadata: {
                 authorization_signing_alg_values_supported: [],
-                authorization_encryption_alg_values_supported: ['ECDH-ES'],
+                authorization_encryption_alg_values_supported: ENCRYPTION_ALGORITHMS,
                 authorization_encryption_enc_values_supported: ['A256GCM', 'A128GCM', 'A128CBC-HS256'],
               },
             }
@@ -225,6 +243,13 @@ export class PresentationFlow {
       return { redirectUri: webUrl(body?.redirect_uri) }
     })
   }
+}
+
+/** The key of the verifier the response is encrypted to, or `undefined` when the response is not encrypted. */
+function encryptionJwk(request: PresentationRequest['request']) {
+  const jwks = request.client_metadata?.jwks
+  if (request.response_mode !== 'direct_post.jwt' || !jwks) return undefined
+  return extractEncryptionJwkFromJwks(jwks, { supportedAlgValues: ENCRYPTION_ALGORITHMS })
 }
 
 /** The client navigates to this URL, so schemes such as `javascript:` are dropped. */

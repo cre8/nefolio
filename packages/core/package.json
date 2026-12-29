@@ -16,6 +16,7 @@
     "@openid4vc/utils": "catalog:",
     "@owf/identity-common": "catalog:",
     "@owf/jose": "catalog:",
+    "@owf/mdoc": "catalog:",
     "@owf/x509": "catalog:",
     "@sd-jwt/sd-jwt-vc": "catalog:",
     "dcql": "catalog:",

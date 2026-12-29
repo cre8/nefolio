@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/app.ts"
+    ".": "./src/app.ts",
+    "./worker": "./src/worker.ts"
   },
   "scripts": {
     "dev": "node --watch --env-file-if-exists=.env src/main.ts",
@@ -23,6 +24,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "5.20261225.1",
     "@wallet/test-parties": "workspace:*",
     "drizzle-kit": "0.31.11"
   }

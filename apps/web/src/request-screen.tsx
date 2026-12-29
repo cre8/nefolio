@@ -113,7 +113,7 @@ function Presentation(props: {
               <h3 className="font-semibold">{selected.name}</h3>
             )}
             <p className="text-slate-600 text-sm">These claims will be shared:</p>
-            <Claims claims={selected.disclosedClaims} />
+            <Claims format={selected.format} claims={selected.disclosedClaims} />
           </Card>
         )
       })}
