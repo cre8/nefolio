@@ -46,8 +46,8 @@ export function SignIn() {
           </Row>
           <ErrorMessage error={enter.error} />
           <Text size="sm" color="muted" center>
-            For testing issuers and verifiers only. Keys are kept on the server without protection, so don't add real
-            credentials.
+            For testing issuers and verifiers only. The server keeps the keys and can use them without you, so don't add
+            real credentials.
           </Text>
         </View>
       </ScrollView>

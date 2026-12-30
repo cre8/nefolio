@@ -5,8 +5,8 @@
 A cloud wallet to test EUDI issuers and verifiers with. It is built on the packages of
 [identity-common-ts](https://github.com/openwallet-foundation-labs/identity-common-ts).
 
-> **For testing only.** Private keys are stored unprotected in the database, and anyone who can open the app can create a
-> wallet. Don't put real credentials in it.
+> **For testing only.** The server keeps the private keys in software and can use them without you, and anyone who can open
+> the app can create a wallet. Don't put real credentials in it.
 
 ## What it does
 
