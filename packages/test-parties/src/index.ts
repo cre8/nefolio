@@ -27,6 +27,7 @@ import {
 import { createMdocIssuer, MDOC_NAMESPACE, MDOC_PID, verifyDeviceResponse } from './mdoc.ts'
 import { createTrustInfrastructure, organization, type TrustListId } from './trust.ts'
 
+export { createAuthority, dnsName } from './certificate.ts'
 export { openHpke } from './hpke.ts'
 export { decryptIsoMdocResponse } from './iso-mdoc.ts'
 
@@ -75,11 +76,13 @@ export interface PresentationRequestOptions {
   extraParams?: Record<string, unknown>
   /** Send a signed request object by reference, from a verifier identified by its certificate (`x509_san_dns`). */
   signed?: boolean
+  /** Let the wallet ask for that request object with `request_uri_method=post`. */
+  post?: boolean
   /** What the user has to confirm. */
   transactionData?: object[]
 }
 
-export interface DcApiRequestOptions extends Omit<PresentationRequestOptions, 'responseMode'> {
+export interface DcApiRequestOptions extends Omit<PresentationRequestOptions, 'responseMode' | 'post'> {
   /** The website that asks, by default that of the verifier. */
   origin?: string
   responseMode?: 'dc_api' | 'dc_api.jwt'
@@ -226,7 +229,9 @@ export async function createTestParties(options: TestPartiesOptions) {
     },
   } satisfies Record<string, Reader>
   const isoMdocSessions = new Map<string, IsoMdocSession>()
-  const requestObjects = new Map<string, Record<string, unknown>>()
+  const requestObjects = new Map<string, { params: Record<string, unknown>; post: boolean }>()
+  /** What wallets said about themselves when they asked for a request object. */
+  const walletMetadata: Record<string, unknown>[] = []
 
   const codes = new Map<string, { txCode?: string; configurationId: ConfigurationId; deferSeconds?: number }>()
   const issuerStates = new Set<string>()
@@ -254,6 +259,8 @@ export async function createTestParties(options: TestPartiesOptions) {
     omitKey: false,
     invalidSignature: false,
     invalidRequestSignature: false,
+    /** Leave out the `wallet_nonce`, or send another one, also to a wallet that sent none. */
+    walletNonce: undefined as 'none' | 'wrong' | undefined,
     /** Return the user as if they signed in at another issuer. */
     wrongAuthorizationIssuer: false,
     rejectNotifications: false,
@@ -478,6 +485,42 @@ export async function createTestParties(options: TestPartiesOptions) {
       .setExpirationTime('5m')
       .sign(faults.invalidRequestSignature ? wrongKey : verifierKey.privateKey)
   }
+
+  /**
+   * What a wallet sends for `request_uri_method=post` (OpenID4VP 1.0 Section 5.10). Returns its nonce, unless it doesn't
+   * support what the request is about to ask for.
+   */
+  function readWalletRequest(type: string | undefined, body: string, request: Record<string, unknown>): string {
+    if (!type?.startsWith('application/x-www-form-urlencoded')) throw new Error('Expected a form')
+    const form = new URLSearchParams(body)
+    if ([...form.keys()].sort().join() !== 'wallet_metadata,wallet_nonce') throw new Error('Unexpected parameters')
+    const nonce = form.get('wallet_nonce') ?? ''
+    // At least 128 bits
+    if (!/^[\w-]{22,}$/.test(nonce) || walletNonces.has(nonce)) throw new Error('The wallet_nonce is not fresh')
+    walletNonces.add(nonce)
+
+    const metadata = JSON.parse(form.get('wallet_metadata') ?? '')
+    const supports = (name: string, value: string) => (metadata[name] ?? []).includes(value)
+    const { client_id, response_mode, dcql_query } = request as {
+      client_id: string
+      response_mode: string
+      dcql_query: DcqlQuery
+    }
+    if (
+      !supports('client_id_prefixes_supported', client_id.split(':')[0] ?? '') ||
+      !supports('request_object_signing_alg_values_supported', 'ES256') ||
+      !supports('response_types_supported', 'vp_token') ||
+      !supports('response_modes_supported', response_mode) ||
+      !supports('authorization_encryption_alg_values_supported', 'ECDH-ES') ||
+      !supports('authorization_encryption_enc_values_supported', 'A256GCM') ||
+      !dcql_query.credentials.every(({ format }) => format in metadata.vp_formats_supported)
+    ) {
+      throw new Error('The wallet does not support this request')
+    }
+    walletMetadata.push(metadata)
+    return nonce
+  }
+  const walletNonces = new Set<string>()
 
   /** Each transaction has to be confirmed once, by a credential it refers to (OpenID4VP 1.0 Appendix B.3.3, TS12 3.6). */
   async function verifyTransactions(
@@ -998,9 +1041,27 @@ export async function createTestParties(options: TestPartiesOptions) {
       return c.body(null, 204)
     })
     .get('/verifier/request/:id', async (c) => {
-      const params = requestObjects.get(c.req.param('id'))
-      if (!params) return c.notFound()
+      const entry = requestObjects.get(c.req.param('id'))
+      if (!entry) return c.notFound()
+      if (entry.post) return c.json({ error: 'invalid_request' }, 405)
       requestObjects.delete(c.req.param('id'))
+      const params = { ...entry.params, ...(faults.walletNonce === 'wrong' ? { wallet_nonce: randomId() } : {}) }
+      return c.body(await signRequest(params), 200, { 'Content-Type': 'application/oauth-authz-req+jwt' })
+    })
+    .post('/verifier/request/:id', async (c) => {
+      const entry = requestObjects.get(c.req.param('id'))
+      if (!entry?.post) return c.notFound()
+      requestObjects.delete(c.req.param('id'))
+      let nonce: string
+      try {
+        nonce = readWalletRequest(c.req.header('Content-Type'), await c.req.text(), entry.params)
+      } catch (error) {
+        return c.json({ error: 'invalid_request', error_description: (error as Error).message }, 400)
+      }
+      const params =
+        faults.walletNonce === 'none'
+          ? entry.params
+          : { ...entry.params, wallet_nonce: faults.walletNonce === 'wrong' ? randomId() : nonce }
       return c.body(await signRequest(params), 200, { 'Content-Type': 'application/oauth-authz-req+jwt' })
     })
     .post('/verifier/response/:id', async (c) => {
@@ -1068,6 +1129,7 @@ export async function createTestParties(options: TestPartiesOptions) {
 
   function createPresentationRequest(options: PresentationRequestOptions = {}): { id: string; url: string } {
     const { dcqlQuery = DEFAULT_DCQL_QUERY, responseMode = 'direct_post.jwt', extraParams = {}, signed } = options
+    const { post = false } = options
     const transactionData = options.transactionData?.map((entry) => encode(entry))
     const id = randomId()
     const nonce = randomId()
@@ -1097,8 +1159,12 @@ export async function createTestParties(options: TestPartiesOptions) {
       ...extraParams,
     }
     if (signed) {
-      requestObjects.set(id, params)
-      const query = new URLSearchParams({ client_id: clientId, request_uri: `${baseUrl}/verifier/request/${id}` })
+      requestObjects.set(id, { params, post })
+      const query = new URLSearchParams({
+        client_id: clientId,
+        request_uri: `${baseUrl}/verifier/request/${id}`,
+        ...(post ? { request_uri_method: 'post' } : {}),
+      })
       return { id, url: `openid4vp://?${query}` }
     }
     const query = new URLSearchParams(
@@ -1210,6 +1276,7 @@ export async function createTestParties(options: TestPartiesOptions) {
     /** What the wallet told the issuer about the credentials it issued. */
     notifications,
     credentialRequests,
+    walletMetadata,
     /** Makes the deferred credentials ready, or refuses them. */
     finishDeferred({ denied = false } = {}) {
       for (const transaction of transactions.values()) Object.assign(transaction, { readyAt: 0, denied })

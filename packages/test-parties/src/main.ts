@@ -53,7 +53,8 @@ parties.app
     const accepted = c.req.query('unbound') !== undefined ? withoutHolderBinding(dcqlQuery) : dcqlQuery
     return c.text(
       parties.createPresentationRequest({
-        signed: c.req.query('signed') !== undefined,
+        signed: c.req.query('signed') !== undefined || c.req.query('post') !== undefined,
+        post: c.req.query('post') !== undefined,
         dcqlQuery: c.req.query('multiple') !== undefined ? withMultiple(accepted) : accepted,
         transactionData: c.req.query('payment') !== undefined ? [PAYMENT] : undefined,
       }).url
@@ -141,7 +142,7 @@ serve({ fetch: parties.app.fetch, port }, () => {
     `Credential offer:      curl http://localhost:${port}/offer   (?tx_code=1234 for a code, ?signin to sign in at the issuer, ?attested to require a key attestation, ?unbound for a credential without a key, ?deferred=60 to issue it a minute later)`
   )
   console.log(
-    `Presentation request:  curl http://localhost:${port}/request   (?signed for a signed request, ?signed&overask to ask for more than registered, ?signed&payment to confirm a payment, ?multiple to allow several credentials, ?unbound to accept credentials without a key)`
+    `Presentation request:  curl http://localhost:${port}/request   (?signed for a signed request, ?post for one that the wallet asks for with POST, ?signed&overask to ask for more than registered, ?signed&payment to confirm a payment, ?multiple to allow several credentials, ?unbound to accept credentials without a key)`
   )
   console.log(`Website that uses both:  http://localhost:${port}/`)
   console.log('Add format=mdoc to either for an mdoc instead of an SD-JWT VC')

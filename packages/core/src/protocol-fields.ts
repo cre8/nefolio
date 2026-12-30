@@ -342,6 +342,17 @@ const CLIENT_METADATA = json(
   })
 )
 
+/** What the wallet says about itself. It is the same for all users. */
+const WALLET_METADATA = json(
+  fields({
+    vp_formats_supported: record(record(list(id))),
+    ...all(
+      list(id),
+      'client_id_prefixes_supported response_types_supported response_modes_supported request_object_signing_alg_values_supported authorization_encryption_alg_values_supported authorization_encryption_enc_values_supported'
+    ),
+  })
+)
+
 const AUTHORIZATION_DETAILS = json(
   list(
     fields({
@@ -443,6 +454,8 @@ const MESSAGE: Record<string, Rule> = {
   transaction_data: json(list(transactionData)),
   verifier_info: PARTY_INFO,
   request: jwt,
+  wallet_nonce: shown,
+  wallet_metadata: WALLET_METADATA,
   vp_token: json(record(list(presentation))),
   response: jwe,
 

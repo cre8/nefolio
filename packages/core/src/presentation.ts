@@ -15,6 +15,7 @@ import { WalletError, withErrorCode } from './error.ts'
 import type { CredentialFormats, CredentialInfo, PresentationBinding } from './format.ts'
 import { createIsoMdocResponse, type DocumentQueries, readDeviceRequest, verifyIsoMdocRequest } from './iso-mdoc.ts'
 import { checkRegistration, registeredName } from './registration.ts'
+import { postForRequestObject, RESPONSE_ENCRYPTION } from './request-uri.ts'
 import { choicesFor, readTransactions, transactionClaims } from './transaction.ts'
 import type {
   ApprovedPresentation,
@@ -54,8 +55,6 @@ type Base = Pick<PendingRequest, 'id' | 'createdAt'>
 /** Requests that were saved before there was a second protocol are all for OpenID4VP. */
 const isIsoMdoc = (pending: PresentationRequest): pending is Base & IsoMdocRequest =>
   pending.dcApi?.protocol === 'org-iso-mdoc'
-
-const ENCRYPTION_ALGORITHMS = ['ECDH-ES']
 
 /** Claims about the credential itself. They are always disclosed, and mean nothing to the user. */
 const TECHNICAL_CLAIMS = new Set(['iss', 'iat', 'nbf', 'exp', 'cnf', 'vct', 'vct#integrity', 'status', '_sd_alg'])
@@ -290,12 +289,11 @@ export class PresentationFlow {
 
   async receive(input: string, base: Base): Promise<Base & OpenId4VpRequest> {
     const { client } = this.options
-    const resolved = await withErrorCode('invalid_request', 'The presentation request is not valid', async () =>
-      client.resolveOpenid4vpAuthorizationRequest({
-        authorizationRequestPayload: client.parseOpenid4vpAuthorizationRequest({ authorizationRequest: input }).params,
-        responseMode: { type: 'direct_post' },
-      })
-    )
+    const resolved = await withErrorCode('invalid_request', 'The presentation request is not valid', async () => {
+      const { params } = client.parseOpenid4vpAuthorizationRequest({ authorizationRequest: input })
+      const request = await postForRequestObject(params, this.options)
+      return client.resolveOpenid4vpAuthorizationRequest({ ...request, responseMode: { type: 'direct_post' } })
+    })
 
     if (isOpenid4vpAuthorizationRequestDcApi(resolved.authorizationRequestPayload)) {
       throw new WalletError('unsupported', 'This request is only for the Digital Credentials API')
@@ -626,8 +624,8 @@ export class PresentationFlow {
               },
               serverMetadata: {
                 authorization_signing_alg_values_supported: [],
-                authorization_encryption_alg_values_supported: ENCRYPTION_ALGORITHMS,
-                authorization_encryption_enc_values_supported: ['A256GCM', 'A128GCM', 'A128CBC-HS256'],
+                authorization_encryption_alg_values_supported: RESPONSE_ENCRYPTION.alg,
+                authorization_encryption_enc_values_supported: RESPONSE_ENCRYPTION.enc,
               },
             }
           : undefined,
@@ -674,7 +672,7 @@ const isEncrypted = ({ response_mode: mode }: OpenId4VpRequest['request']) =>
 function encryptionJwk(request: OpenId4VpRequest['request']) {
   const jwks = request.client_metadata?.jwks
   if (!isEncrypted(request) || !jwks) return undefined
-  return extractEncryptionJwkFromJwks(jwks, { supportedAlgValues: ENCRYPTION_ALGORITHMS })
+  return extractEncryptionJwkFromJwks(jwks, { supportedAlgValues: RESPONSE_ENCRYPTION.alg })
 }
 
 /** The API only exists on https websites, and on this computer. */

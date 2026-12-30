@@ -192,6 +192,19 @@ from, as that can be another one than the issuer.
 
 To try it, open <http://localhost:3100> with the extension.
 
+## Asking for the request
+
+A link of a verifier usually only says where the request is (`request_uri`). With `request_uri_method=post`, the wallet asks for
+it with a POST (OpenID4VP 1.0 Section 5.10) and sends:
+
+- `wallet_metadata`: the formats, client identifier prefixes, algorithms and response modes that work. It is the same for all
+  users.
+- `wallet_nonce`: a new random value. The verifier has to sign it together with the request, so that nobody can use an old
+  request again. A request without it, or with another one, is refused. So is a request with a `wallet_nonce` that the
+  wallet didn't send.
+
+With a GET the verifier hears nothing about the wallet. To try it, use `curl "http://localhost:3100/request?post"`.
+
 ## Confirming a transaction
 
 A verifier can ask the user to confirm something together with a presentation, such as a payment (`transaction_data`). The

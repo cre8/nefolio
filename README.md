@@ -37,7 +37,7 @@ into the wallet:
 
 ```bash
 curl "http://localhost:3100/offer"            # ?tx_code=1234 for a code, ?signin to sign in, ?attested for a key attestation
-curl "http://localhost:3100/request"          # ?signed for a signed request, ?signed&overask to ask for more than registered
+curl "http://localhost:3100/request"          # ?signed for a signed request, ?post for one that the wallet asks for with POST, ?signed&overask to ask for more than registered
 ```
 
 Add `format=mdoc` to either for an mdoc instead of an SD-JWT VC. <http://localhost:3100> is a website with links and the Digital
