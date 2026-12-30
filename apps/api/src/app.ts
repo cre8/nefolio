@@ -8,6 +8,7 @@ import { z } from 'zod'
 import type { AndroidApp } from './android.ts'
 import type { Auth } from './auth.ts'
 import { createConfirmations } from './confirmation.ts'
+import { createKeyVault, KeyVaultError } from './key-vault.ts'
 import { createPasskeys } from './passkeys.ts'
 import { createProvider } from './provider.ts'
 import type { Database } from './schema.ts'
@@ -120,6 +121,8 @@ export interface AppOptions {
   trustLists: string[]
   /** Refuse verifiers that are not on a trust list, instead of leaving it to the user. */
   requireTrustedVerifiers?: boolean
+  /** Encrypts the private keys in the database. Without it they are in there in the clear. */
+  keyEncryptionSecret?: string
   fetch: WalletOptions['fetch']
   /** The `client_id` at issuers where the user signs in, for those that only accept registered clients. */
   clientId?: string
@@ -129,7 +132,8 @@ export interface AppOptions {
 
 export function createApp(options: AppOptions) {
   const { db, auth, fetch, webUrl, android, clientId } = options
-  const provider = createProvider(db, webUrl)
+  const vault = createKeyVault(db, options.keyEncryptionSecret)
+  const provider = createProvider(vault, webUrl)
   const trust = createTrust({ db, urls: options.trustLists, fetch })
 
   type Variables = {
@@ -149,7 +153,7 @@ export function createApp(options: AppOptions) {
     c.set(
       'wallet',
       new Wallet({
-        ...createStores(db, session.user.id),
+        ...createStores(db, session.user.id, vault),
         crypto: webCrypto,
         fetch,
         provider,
@@ -247,6 +251,7 @@ export function createApp(options: AppOptions) {
           return c.json({ error: error.code, message: error.message }, ERROR_STATUS[error.code])
         }
         console.error(error)
+        if (error instanceof KeyVaultError) return c.json({ error: 'server_error', message: error.message }, 500)
         return c.json({ error: 'server_error', message: 'Something went wrong' }, 500)
       })
       // Also for the web app, when `main.ts` serves it
@@ -274,7 +279,8 @@ export function createApp(options: AppOptions) {
       .get('/api/wallet-provider', (c) =>
         c.json({
           name: 'Nefolio',
-          certification: 'None. This wallet is for testing only, and keeps its keys in software.',
+          certification:
+            'None. This wallet is for testing only. Its keys are in software, and the server can use them by itself.',
           certificate: `${webUrl}/api/wallet-provider/certificate.pem`,
         })
       )

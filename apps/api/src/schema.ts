@@ -1,6 +1,7 @@
 import type { DeferredCredential, HistoryEntry, PendingRequest, StoredCredential, TrustListState } from '@wallet/core'
 import type { WalletProviderIdentity } from '@wallet/core/provider'
 import { type BaseSQLiteDatabase, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import type { EncryptedValue } from './key-vault.ts'
 
 const timestamp = (name: string) => integer(name, { mode: 'timestamp_ms' })
 
@@ -89,13 +90,13 @@ export const passkey = sqliteTable(
 
 // The wallet
 
-/** Private keys in the clear: this wallet is for test data only. */
+/** Private keys, encrypted if the server has a secret for it, see `key-vault.ts`. */
 export const holderKey = sqliteTable(
   'holder_key',
   {
     id: text('id').notNull(),
     userId: userId(),
-    privateJwk: text('private_jwk', { mode: 'json' }).$type<Record<string, unknown>>().notNull(),
+    privateJwk: text('private_jwk', { mode: 'json' }).$type<Record<string, unknown> | EncryptedValue>().notNull(),
   },
   (table) => [primaryKey({ columns: [table.userId, table.id] })]
 )
@@ -162,7 +163,7 @@ export const historyEntry = sqliteTable(
 /** The wallet provider of this server. It has one row, which is created when it is first needed. */
 export const walletProvider = sqliteTable('wallet_provider', {
   id: text('id').primaryKey(),
-  identity: text('identity', { mode: 'json' }).$type<WalletProviderIdentity>().notNull(),
+  identity: text('identity', { mode: 'json' }).$type<WalletProviderIdentity | EncryptedValue>().notNull(),
 })
 
 /** The trust lists as last fetched, for all users. */

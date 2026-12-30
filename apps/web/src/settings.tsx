@@ -183,7 +183,8 @@ export function Settings() {
       <Panel>
         <h3 className="font-semibold">For testing only</h3>
         <p className="mt-1 text-muted text-sm">
-          The server keeps the keys of this wallet without protection. Don't add real credentials.
+          The server keeps the keys of this wallet in software, and can use them without you. Don't add real
+          credentials.
         </p>
       </Panel>
       <Version />
