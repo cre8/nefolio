@@ -7,6 +7,15 @@ const font = (name: string, weight: number) => ({
   weight,
 })
 
+// The screen for the Digital Credentials API finds the native modules through these classes by name. Release builds rename
+// and remove what seems unused, and the screen then crashes before it shows anything
+const keepRules = `
+-keep class com.facebook.react.PackageList { *; }
+-keep class expo.modules.ExpoModulesPackage { *; }
+-keep class expo.modules.ExpoModulesPackage$Companion { *; }
+-keep class expo.modules.ExpoModulesPackageList { *; }
+`
+
 const config: ExpoConfig = {
   name: 'Nefolio',
   slug: 'nefolio',
@@ -68,6 +77,7 @@ const config: ExpoConfig = {
         },
       },
     ],
+    ['expo-build-properties', { android: { extraProguardRules: keepRules } }],
     ['@animo-id/expo-digital-credentials-api', { entry: 'dc-api/index' }],
   ],
 }
