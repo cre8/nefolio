@@ -60,12 +60,17 @@ parties.app
     )
   })
 
-// A website that asks for credentials, to try the browser extension with. The links are created when they are used
+// A website that offers and asks for credentials, to try the browser extension with. The links are created when they are used
 parties.app
   .post('/dc-api/start', async (c) => {
     const { signed, mdoc, iso } = await c.req.json<{ signed: boolean; mdoc: boolean; iso: boolean }>()
     if (iso) return c.json(await parties.createIsoMdocDcApiRequest({ signed: signed ? 'each' : undefined }))
     return c.json(await parties.createDcApiRequest({ signed, dcqlQuery: mdoc ? MDOC_DCQL_QUERY : undefined }))
+  })
+  .post('/dc-api/offer', async (c) => {
+    const { signin, mdoc } = await c.req.json<{ signin: boolean; mdoc: boolean }>()
+    const grant = signin ? 'authorization_code' : undefined
+    return c.json(parties.createDcApiOffer({ grant, configurationId: configurationId(mdoc, false) }))
   })
   .post('/dc-api/complete/:id', async (c) => c.json(await parties.completeDcApi(c.req.param('id'), await c.req.json())))
   .get('/', (c) =>
@@ -91,6 +96,12 @@ parties.app
         </p>
         <h2>With the Digital Credentials API</h2>
         <p>
+          Get a PID:
+          <button data-offer>SD-JWT VC</button> <button data-offer data-mdoc>mdoc</button>
+          <button data-offer data-signin>Sign in at the issuer</button>
+        </p>
+        <p>
+          Show a PID:
           <button data-signed>Signed</button> <button>Unsigned</button>
           <button data-signed data-mdoc>Signed, mdoc</button>
           <button data-signed data-iso>Signed, org-iso-mdoc</button> <button data-iso>Unsigned, org-iso-mdoc</button>
@@ -104,7 +115,13 @@ parties.app
             button.onclick = async () => {
               output.textContent = 'Waiting for the wallet…'
               try {
-                const { signed, mdoc, iso } = button.dataset
+                const { offer, signin, signed, mdoc, iso } = button.dataset
+                if (offer === '') {
+                  const request = await post('/dc-api/offer', { signin: signin === '', mdoc: mdoc === '' })
+                  const { protocol, data } = await navigator.credentials.create({ digital: { requests: [request] } })
+                  output.textContent = 'The wallet is done: ' + JSON.stringify({ protocol, data })
+                  return
+                }
                 const { id, request } = await post('/dc-api/start', {
                   signed: signed === '', mdoc: mdoc === '', iso: iso === '',
                 })
@@ -126,6 +143,6 @@ serve({ fetch: parties.app.fetch, port }, () => {
   console.log(
     `Presentation request:  curl http://localhost:${port}/request   (?signed for a signed request, ?signed&overask to ask for more than registered, ?signed&payment to confirm a payment, ?multiple to allow several credentials, ?unbound to accept credentials without a key)`
   )
-  console.log(`Website that asks for them:  http://localhost:${port}/`)
+  console.log(`Website that uses both:  http://localhost:${port}/`)
   console.log('Add format=mdoc to either for an mdoc instead of an SD-JWT VC')
 })

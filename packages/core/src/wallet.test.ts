@@ -959,6 +959,53 @@ test.each(['hello', 'https://example.com/?foo=bar'])('rejects %s, which is not a
   await expect(wallet.receiveRequest(input)).rejects.toMatchObject({ code: 'invalid_request' })
 })
 
+describe('issuance over the Digital Credentials API', () => {
+  const response = { protocol: 'openid4vci-v1', data: {} }
+  const origin = 'https://shop.example'
+
+  test('receives the offer of a website, and tells it when it is done', async () => {
+    const view = await wallet.receiveDcApiRequest({ ...parties.createDcApiOffer(), origin })
+    expect(view).toMatchObject({
+      type: 'offer',
+      website: origin,
+      issuer: { identifier: `${baseUrl}/issuer` },
+      credentials: [{ configurationId: 'pid' }],
+    })
+    expect(await wallet.listCredentials()).toEqual([])
+    expect(await wallet.approve(view.id)).toMatchObject({
+      type: 'offer',
+      credentials: [{ name: 'Test PID' }],
+      response,
+    })
+  })
+
+  test('has no response for an offer from a link', async () => {
+    expect(await receivePid()).not.toHaveProperty('response')
+  })
+
+  test('takes the metadata from the issuer, not from the website', async () => {
+    const { protocol, data } = parties.createDcApiOffer()
+    const credential_issuer_metadata = { credential_issuer: data.credential_issuer, display: [{ name: 'Your bank' }] }
+    const input = { protocol, data: { ...data, credential_issuer_metadata }, origin }
+    expect(await wallet.receiveDcApiRequest(input)).toMatchObject({ issuer: { name: 'Test PID Issuer' } })
+  })
+
+  test('keeps a percent sign in the offer', async () => {
+    const { protocol, data } = parties.createDcApiOffer({ txCode: '1234' })
+    const [[name, grant]] = Object.entries(data.grants ?? {}) as [[string, object]]
+    const tx_code = { description: '100% secret, not %41' }
+    const input = { protocol, data: { ...data, grants: { [name]: { ...grant, tx_code } } }, origin }
+    expect(await wallet.receiveDcApiRequest(input)).toMatchObject({ txCode: tx_code })
+  })
+
+  test('rejects what is not an offer, and an origin that is not a website', async () => {
+    const offer = parties.createDcApiOffer()
+    const send = (change: object) => wallet.receiveDcApiRequest({ ...offer, origin, ...change })
+    await expect(send({ data: {} })).rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(send({ origin: 'null' })).rejects.toMatchObject({ code: 'invalid_request' })
+  })
+})
+
 describe('Digital Credentials API', () => {
   beforeEach(async () => {
     await receivePid()
@@ -1013,7 +1060,7 @@ describe('Digital Credentials API', () => {
     for (const origin of ['null', '', `${baseUrl}/`, 'http://parties.example', 'chrome-extension://abc']) {
       await expect(send({ origin })).rejects.toMatchObject({ code: 'invalid_request' })
     }
-    await expect(send({ protocol: 'openid4vci-v1' })).rejects.toMatchObject({ code: 'unsupported' })
+    await expect(send({ protocol: 'openid4vp-v2' })).rejects.toMatchObject({ code: 'unsupported' })
     await expect(send({ protocol: 'openid4vp-v1-unsigned' })).rejects.toMatchObject({ code: 'invalid_request' })
     const { request: direct } = await parties.createDcApiRequest({ extraParams: { response_mode: 'direct_post' } })
     await expect(send(direct)).rejects.toMatchObject({ code: 'invalid_request' })

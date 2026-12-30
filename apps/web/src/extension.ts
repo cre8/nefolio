@@ -1,4 +1,4 @@
-import type { DcApiRequest, DcApiResponse } from '@wallet/core'
+import type { DcApiIssuanceResponse, DcApiRequest, DcApiResponse } from '@wallet/core'
 
 /**
  * The browser extension (`apps/extension`) opens the wallet in a window of its own when a website asks for something. It
@@ -26,6 +26,11 @@ export function onExtensionRequest(callback: (request: string | DcApiRequest) =>
     else callback({ protocol: request.protocol, data: request.data, origin: request.origin })
   })
   send({ type: 'ready' })
+}
+
+/** Gives the website the response for it, but leaves this window open. */
+export function answerExtensionRequest(response: DcApiIssuanceResponse): void {
+  if (attached) send({ type: 'answer', response })
 }
 
 /**

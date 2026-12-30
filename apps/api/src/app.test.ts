@@ -600,6 +600,16 @@ test('answers the Digital Credentials API once the user confirmed it', async () 
   expect(await parties.completeDcApi(id, body.response.data)).toMatchObject({ status: 'verified' })
 })
 
+test('receives a credential that a website offers with the Digital Credentials API', async () => {
+  const input = { ...parties.createDcApiOffer(), origin: 'https://shop.example' }
+  const view = await call('alice', 'POST', '/api/requests/dc-api', input)
+  expect(view).toMatchObject({ status: 201, body: { type: 'offer', website: 'https://shop.example' } })
+  expect(await call('alice', 'POST', `/api/requests/${view.body.id}/approve`, {})).toMatchObject({
+    status: 200,
+    body: { credentials: [{ name: 'Test PID' }], response: { protocol: 'openid4vci-v1', data: {} } },
+  })
+})
+
 test('answers a website with the protocol org-iso-mdoc, with what the user confirmed', async () => {
   const offer = await call('alice', 'POST', '/api/requests', {
     input: parties.createOffer({ configurationId: 'pid-mdoc' }),

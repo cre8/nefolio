@@ -21,11 +21,13 @@ import { inLanguage, readClaimLabels, readDisplay } from './display.ts'
 import { responseEncryption, withIdentifier } from './encryption.ts'
 import { WalletError, withErrorCode } from './error.ts'
 import type { CredentialFormats, IssuedCredential } from './format.ts'
-import { isUnbound } from './presentation.ts'
+import { isUnbound, isWebOrigin } from './presentation.ts'
 import { checkRegistration, registeredName } from './registration.ts'
 import type {
   CredentialCopy,
   CredentialFormatId,
+  DcApiIssuanceProtocol,
+  DcApiRequest,
   DeferredCredential,
   IssuerView,
   KeyRef,
@@ -91,6 +93,9 @@ const FORMATS: Record<string, CredentialFormatId> = {
   'vc+sd-jwt': 'dc+sd-jwt',
   mso_mdoc: 'mso_mdoc',
 }
+
+/** What a website passes to `navigator.credentials.create`. */
+export const ISSUANCE_PROTOCOL: DcApiIssuanceProtocol = 'openid4vci-v1'
 
 /** The user interface around it is in English. */
 const LANGUAGES = ['en']
@@ -172,6 +177,18 @@ export class IssuanceFlow {
         },
       },
     }
+  }
+
+  /** The same for an offer that a website passed to the Digital Credentials API. */
+  async receiveDcApi({ data, origin }: DcApiRequest, base: { id: string; createdAt: number }): Promise<OfferRequest> {
+    if (!isWebOrigin(origin)) throw new WalletError('invalid_request', 'The origin of the website is not valid')
+    // It can also have the metadata of the issuer. That is left out, as only the issuer itself can say what it is
+    const { credential_issuer, credential_configuration_ids, grants } = data
+    const offer = JSON.stringify({ credential_issuer, credential_configuration_ids, grants })
+    // Encoded twice, as the client also decodes it twice
+    const encoded = encodeURIComponent(encodeURIComponent(offer))
+    const request = await this.receive(`openid-credential-offer://?credential_offer=${encoded}`, base)
+    return { ...request, view: { ...request.view, website: origin } }
   }
 
   /** The credentials that the user can get by signing in at an issuer. `url` is its credential issuer identifier. */

@@ -26,7 +26,7 @@ import { api } from './api.ts'
 import { CredentialCard, StoredCredentialCard } from './credential-card.tsx'
 import { useCredentialNames } from './credential-list.ts'
 import { useProblems } from './credentials.tsx'
-import { finishExtensionRequest } from './extension.ts'
+import { answerExtensionRequest, finishExtensionRequest } from './extension.ts'
 import { Transactions } from './transactions.tsx'
 import {
   Button,
@@ -195,7 +195,7 @@ function Offer(props: { request: OfferView; txCode: string; onTxCode: (code: str
           </Field>
         </Panel>
       )}
-      <Party label="Offered by" party={request.issuer} />
+      <Party label="Offered by" party={request.issuer} website={request.website} />
       {request.signIn && (
         <Panel>
           <h3 className="font-semibold">You will sign in at the issuer</h3>
@@ -386,6 +386,10 @@ function Result(props: {
   const redirectUri = result.type === 'presentation' ? result.redirectUri : undefined
   const deferred = result.type === 'offer' ? result.deferred : []
   const waiting = result.type === 'offer' && result.credentials.length === 0
+  const issued = result.type === 'offer' ? result.response : undefined
+  useEffect(() => {
+    if (issued) answerExtensionRequest(issued)
+  }, [issued])
 
   return (
     <Sheet

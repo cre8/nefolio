@@ -129,6 +129,27 @@ The text of ISO is not public, so this follows [`@owf/mdoc`](https://github.com/
 A request for transaction data, a zero-knowledge proof or a second layer of encryption is refused. Registration certificates
 are not read from it.
 
+## Websites that offer a credential
+
+A website can pass a credential offer to the wallet with the Digital Credentials API, instead of showing a link or QR code:
+
+```js
+await navigator.credentials.create({ digital: { requests: [{ protocol: 'openid4vci-v1', data: credentialOffer }] } })
+```
+
+From there on it is an offer like any other, also when you have to sign in at the issuer. The wallet shows which website it is
+from, as that can be another one than the issuer.
+
+- **What the website hears back**: `{ protocol: 'openid4vci-v1', data: {} }`, once the credential is in the wallet or the
+  issuer needs more time for it. When you decline or close the wallet, the call fails with `NotAllowedError`. OpenID4VCI 1.0
+  doesn't define a response, so other wallets can answer earlier or with something else.
+- **Metadata in the offer** (`credential_issuer_metadata`, `authorization_server_metadata`) is ignored. The wallet gets it from
+  the issuer itself.
+- **The offer has to be in the request**. A `credential_offer_uri` is refused.
+- It works with the [browser extension](browser-extension.md), not with the Android app.
+
+To try it, open <http://localhost:3100> with the extension.
+
 ## Confirming a transaction
 
 A verifier can ask the user to confirm something together with a presentation, such as a payment (`transaction_data`). The

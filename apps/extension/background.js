@@ -133,6 +133,11 @@ async function onWalletMessage(message, sender) {
     await setPending({ ...pending, delivered: true })
     return { attached: true, request: pending.request }
   }
+  // The website continues, while the user still sees what they received. Closing the wallet then doesn't cancel the call
+  if (message.type === 'answer') {
+    await setPending({ ...pending, callId: undefined })
+    await answer(pending, message.response)
+  }
   if (message.type === 'finish') {
     const { response, redirectUri } = message
     // For a link, the website continues in its own tab. That is where a wallet app would return the user to as well
