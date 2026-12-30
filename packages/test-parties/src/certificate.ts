@@ -3,14 +3,19 @@ import 'reflect-metadata'
 import {
   AuthorityKeyIdentifierExtension,
   BasicConstraintsExtension,
+  CRLDistributionPointsExtension,
   type Extension,
   KeyUsageFlags,
   KeyUsagesExtension,
   SubjectAlternativeNameExtension,
+  X509Certificate,
   X509CertificateGenerator,
+  X509CrlGenerator,
+  X509CrlReason,
 } from '@peculiar/x509'
 import { type CryptoKey, generateKeyPair } from 'jose'
 
+const KEY_USAGE = '2.5.29.15'
 const HOUR_MS = 60 * 60 * 1000
 const SIGNING_ALGORITHM = { name: 'ECDSA', hash: 'SHA-256' }
 
@@ -22,27 +27,48 @@ export interface Authority {
   /** Its key identifier (base64url), as a DCQL query names trusted authorities with `aki`. */
   keyIdentifier: string
   issue(publicKey: CryptoKey, subject: string, extensions?: Extension[]): Promise<string>
+  /** An authority below this one. */
+  createAuthority(name: string, options?: AuthorityOptions): Promise<Authority>
+  /** Its list of revoked certificates (CRL), as DER. */
+  revocationList(options?: { revoked?: string[]; thisUpdate?: Date; nextUpdate?: Date | null }): Promise<Uint8Array>
 }
 
-export async function createAuthority(name: string): Promise<Authority> {
+export interface AuthorityOptions {
+  /** Where the certificates that it issues say that its CRL is. */
+  crlUrls?: string[]
+  /** Its own certificate says that it can't sign CRLs. */
+  withoutCrlSign?: boolean
+}
+
+export const createAuthority = (name: string, options?: AuthorityOptions): Promise<Authority> =>
+  createAuthorityBelow(undefined, name, options)
+
+async function createAuthorityBelow(
+  parent: { issue: Authority['issue'] } | undefined,
+  name: string,
+  { crlUrls = [], withoutCrlSign = false }: AuthorityOptions = {}
+): Promise<Authority> {
   const keys = await generateKeyPair('ES256', { extractable: true })
   const validity = {
     notBefore: new Date(Date.now() - HOUR_MS),
     notAfter: new Date(Date.now() + 365 * 24 * HOUR_MS),
   }
-  const certificate = await X509CertificateGenerator.createSelfSigned({
-    ...validity,
-    name,
-    keys,
-    signingAlgorithm: SIGNING_ALGORITHM,
-    extensions: [
-      new BasicConstraintsExtension(true, 0, true),
-      new KeyUsagesExtension(KeyUsageFlags.keyCertSign | KeyUsageFlags.cRLSign, true),
-    ],
-  })
+  const usages = new KeyUsagesExtension(KeyUsageFlags.keyCertSign | (withoutCrlSign ? 0 : KeyUsageFlags.cRLSign), true)
+  const certificate = parent
+    ? new X509Certificate(
+        await parent.issue(keys.publicKey, name, [new BasicConstraintsExtension(true, 0, true), usages])
+      )
+    : await X509CertificateGenerator.createSelfSigned({
+        ...validity,
+        name,
+        keys,
+        signingAlgorithm: SIGNING_ALGORITHM,
+        extensions: [new BasicConstraintsExtension(true, undefined, true), usages],
+      })
 
   const keyIdentifier = await AuthorityKeyIdentifierExtension.create(keys.publicKey)
-  return {
+  const crlExtensions = crlUrls.length > 0 ? [new CRLDistributionPointsExtension(crlUrls)] : []
+  const authority: Authority = {
     certificate: certificate.toString('base64'),
     keyIdentifier: Buffer.from(keyIdentifier.keyId ?? '', 'hex').toString('base64url'),
     issue: async (publicKey, subject, extensions = []) => {
@@ -53,9 +79,33 @@ export async function createAuthority(name: string): Promise<Authority> {
         publicKey,
         signingKey: keys.privateKey,
         signingAlgorithm: SIGNING_ALGORITHM,
-        extensions: [new KeyUsagesExtension(KeyUsageFlags.digitalSignature, true), keyIdentifier, ...extensions],
+        extensions: [
+          ...(extensions.some(({ type }) => type === KEY_USAGE)
+            ? []
+            : [new KeyUsagesExtension(KeyUsageFlags.digitalSignature, true)]),
+          keyIdentifier,
+          ...crlExtensions,
+          ...extensions,
+        ],
       })
       return issued.toString('base64')
     },
+    createAuthority: (childName, options) => createAuthorityBelow(authority, childName, options),
+    async revocationList({ revoked = [], thisUpdate = new Date(Date.now() - HOUR_MS), nextUpdate } = {}) {
+      const crl = await X509CrlGenerator.create({
+        issuer: certificate.subject,
+        thisUpdate,
+        nextUpdate: nextUpdate === null ? undefined : (nextUpdate ?? new Date(Date.now() + 24 * HOUR_MS)),
+        signingAlgorithm: SIGNING_ALGORITHM,
+        signingKey: keys.privateKey,
+        entries: revoked.map((issued) => ({
+          serialNumber: new X509Certificate(issued).serialNumber,
+          revocationDate: thisUpdate,
+          reason: X509CrlReason.keyCompromise,
+        })),
+      })
+      return new Uint8Array(crl.rawData)
+    },
   }
+  return authority
 }

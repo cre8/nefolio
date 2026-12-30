@@ -53,8 +53,8 @@ export function SignIn() {
         </Button>
         <ErrorMessage error={signIn.error} />
         <p className="text-center text-muted text-sm">
-          For testing issuers and verifiers only. Keys are kept on the server without protection, so don't add real
-          credentials.
+          For testing issuers and verifiers only. The server keeps the keys and can use them without you, so don't add
+          real credentials.
         </p>
         <p className="text-center text-sm">
           <a href="/get" className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">

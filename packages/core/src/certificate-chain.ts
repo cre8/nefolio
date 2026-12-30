@@ -23,17 +23,37 @@ const canIssue = ({ basicConstraints, keyUsage }: Certificate, intermediates: nu
   (basicConstraints.pathLenConstraint ?? Number.POSITIVE_INFINITY) >= intermediates &&
   (!keyUsage || keyUsage.includes('keyCertSign'))
 
+export const createSignatureVerifier =
+  (crypto: WalletCrypto): SignatureVerifier =>
+  ({ signatureAlgorithmName, publicKey, data, signatureP1363, signature }) =>
+    signatureAlgorithmName && publicKey.jwk
+      ? crypto.verify({
+          alg: signatureAlgorithmName,
+          publicJwk: publicKey.jwk as Jwk,
+          data,
+          signature: signatureP1363 ?? signature,
+        })
+      : false
+
+/** A certificate between a party and a trust anchor, and who issued it. */
+export interface ChainLink {
+  certificate: Certificate
+  /** Not set when the anchor is the certificate of the party itself, as nothing says who issued that. */
+  issuer?: Certificate
+}
+
 /**
  * The anchor that a certificate chain leads to. That is an authority that issued one of its certificates, or, as trust
- * lists can also name the certificate of a party itself, the leaf. Whether a certificate was revoked is not checked.
+ * lists can also name the certificate of a party itself, the leaf. Whether a certificate was revoked is not checked, but
+ * `path` has what is needed for it: the certificates below the anchor, with the leaf first.
  */
-export async function findTrustAnchor<Anchor extends { certificate: string }>(options: {
+export async function findTrustPath<Anchor extends { certificate: string }>(options: {
   /** Base64 encoded DER, with the leaf first. */
   x5c: string[]
   anchors: Anchor[]
   crypto: WalletCrypto
   now?: Date
-}): Promise<Anchor | undefined> {
+}): Promise<{ anchor: Anchor; path: ChainLink[] } | undefined> {
   const { x5c, crypto, now = new Date() } = options
   const chain = x5c.map((certificate) => parseCertificate(certificate))
   const anchors = options.anchors.flatMap((anchor) => {
@@ -45,15 +65,10 @@ export async function findTrustAnchor<Anchor extends { certificate: string }>(op
       return []
     }
   })
-  const verifier: SignatureVerifier = ({ signatureAlgorithmName, publicKey, data, signatureP1363, signature }) =>
-    signatureAlgorithmName && publicKey.jwk
-      ? crypto.verify({
-          alg: signatureAlgorithmName,
-          publicJwk: publicKey.jwk as Jwk,
-          data,
-          signature: signatureP1363 ?? signature,
-        })
-      : false
+  const verifier = createSignatureVerifier(crypto)
+  /** The first certificates of the chain. Each was issued by the next one. */
+  const pathTo = (length: number): ChainLink[] =>
+    chain.slice(0, length).map((certificate, index) => ({ certificate, issuer: chain[index + 1] }))
 
   for (const [index, certificate] of chain.entries()) {
     if (!isValid(certificate, now)) return undefined
@@ -67,10 +82,11 @@ export async function findTrustAnchor<Anchor extends { certificate: string }>(op
 
     const der = base64.encode(certificate.der)
     const listed = anchors.find((candidate) => candidate.der === der)
-    if (listed) return listed.anchor
+    if (listed) return { anchor: listed.anchor, path: index === 0 ? [{ certificate }] : pathTo(index) }
     for (const { anchor, certificate: authority } of anchors) {
       if (canIssue(authority, index) && (await verifyCertificateSignature(certificate, authority, verifier))) {
-        return anchor
+        // The chain can go on with another certificate of the same authority, but this is the one that is trusted
+        return { anchor, path: [...pathTo(index), { certificate, issuer: authority }] }
       }
     }
   }

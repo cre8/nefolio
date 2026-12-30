@@ -1,6 +1,7 @@
 import type { KeyStore, WalletStorage } from '@wallet/core'
 import { generateEs256KeyPair, signEs256 } from '@wallet/core/webcrypto'
 import { and, asc, desc, eq, inArray, lt, lte, sql } from 'drizzle-orm'
+import type { KeyVault } from './key-vault.ts'
 import {
   credential,
   type Database,
@@ -16,7 +17,11 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const UPDATE_ATTEMPTS = 10
 
 /** The stores of one user. Every query has the user id in it, so one user can't reach the data of another. */
-export function createStores(db: Database, userId: string): { storage: WalletStorage; keys: KeyStore } {
+export function createStores(
+  db: Database,
+  userId: string,
+  vault: KeyVault
+): { storage: WalletStorage; keys: KeyStore } {
   const ownKey = (id: string) => and(eq(holderKey.userId, userId), eq(holderKey.id, id))
   const ownCredential = (id: string) => and(eq(credential.userId, userId), eq(credential.id, id))
 
@@ -28,13 +33,13 @@ export function createStores(db: Database, userId: string): { storage: WalletSto
       async create() {
         const { publicJwk, privateJwk } = await generateEs256KeyPair()
         const keyId = crypto.randomUUID()
-        await db.insert(holderKey).values({ id: keyId, userId, privateJwk })
+        await vault.addHolderKey(userId, keyId, privateJwk)
         return { keyId, publicJwk }
       },
       async sign(keyId, data) {
-        const [key] = await db.select().from(holderKey).where(ownKey(keyId))
-        if (!key) throw new Error('Unknown key')
-        return signEs256(key.privateJwk as Parameters<typeof signEs256>[0], data)
+        const privateJwk = await vault.holderKey(userId, keyId)
+        if (!privateJwk) throw new Error('Unknown key')
+        return signEs256(privateJwk as Parameters<typeof signEs256>[0], data)
       },
       async delete(keyId) {
         await db.delete(holderKey).where(ownKey(keyId))

@@ -46,6 +46,8 @@ export async function createTrustInfrastructure(baseUrl: string) {
     return { privateKey, x5c: [await authority.issue(publicKey, subject)] }
   }
   const operatorSigner = await createSigner(operator, 'C=DE, O=Test Scheme Operator, CN=Test Trust Lists')
+  // So that the wallet can also be told to expect the authority of the signer
+  operatorSigner.x5c.push(operator.certificate)
   const registrarSigner = await createSigner(authorities.registration, 'C=DE, O=Test Registrar, CN=Test Registrar')
   const credentialStatusSigner = await createSigner(authorities.pid, 'C=DE, O=Test PID Issuer, CN=Test Status List')
 

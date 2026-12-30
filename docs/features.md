@@ -41,23 +41,23 @@ noted otherwise.
 
 ## Trust and status
 
-|     | Feature                                            | Notes                                                                                  |
-| --- | -------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| ✅  | Trust lists                                        | For issuers, verifiers and the signers of credentials, see [Trust](protocols.md#trust) |
-| ✅  | Registration certificates                          | With a warning when a party asks for or offers more than it registered                 |
-| ✅  | Status of credentials                              | Expired, revoked and suspended                                                         |
-| ❌  | Who signed a trust list                            | Not checked: whoever serves the URL decides who is trusted                             |
-| ❌  | Revoked access certificates and credential signers | Not checked                                                                            |
+|     | Feature                                            | Notes                                                                                                                                                  |
+| --- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| ✅  | Trust lists                                        | For issuers, verifiers and the signers of credentials, see [Trust](protocols.md#trust)                                                                 |
+| ✅  | Registration certificates                          | With a warning when a party asks for or offers more than it registered                                                                                 |
+| ✅  | Status of credentials                              | Expired, revoked and suspended                                                                                                                         |
+| ⚠️  | Who signed a trust list                            | Checked when `TRUST_LISTS` has the fingerprint of the signer. Otherwise whoever serves the URL decides who is trusted, see [Trust](protocols.md#trust) |
+| ⚠️  | Revoked access certificates and credential signers | With the CRL that a certificate names, not with OCSP. For credentials only when they are received or renewed, see [Trust](protocols.md#trust)          |
 
 ## The wallet itself
 
-|     | Feature                                | Notes                                                                            |
-| --- | -------------------------------------- | -------------------------------------------------------------------------------- |
-| ✅  | Web app, Chrome extension, Android app | With the same account and credentials                                            |
-| ✅  | Design of the issuer                   | Logo, background image, colors, and labels in the language of the browser        |
-| ✅  | History                                | What was received, shared, declined, deleted and what failed, without the values |
-| ✅  | Uses of a credential                   | Each credential shows where it was shared                                        |
-| ⚠️  | Sign in with a passkey                 | One for each wallet: there is no backup passkey or other way to recover it       |
-| ✅  | Several clients at once                | Each presentation uses another copy, and only one client renews a credential     |
-| ❌  | Protected keys                         | They are software keys, unprotected in the database                              |
-| ❌  | iPhone app                             |                                                                                  |
+|     | Feature                                | Notes                                                                                                                                        |
+| --- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| ✅  | Web app, Chrome extension, Android app | With the same account and credentials                                                                                                        |
+| ✅  | Design of the issuer                   | Logo, background image, colors, and labels in the language of the browser                                                                    |
+| ✅  | History                                | What was received, shared, declined, deleted and what failed, without the values                                                             |
+| ✅  | Uses of a credential                   | Each credential shows where it was shared                                                                                                    |
+| ✅  | Sign in with a passkey                 | With backup passkeys, each added or removed after a confirmation with another one. There is no other way to recover a wallet                 |
+| ✅  | Several clients at once                | Each presentation uses another copy, and only one client renews a credential                                                                 |
+| ⚠️  | Protected keys                         | Software keys. Encrypted in the database if the server has a [secret for it](deploy.md#encrypt-the-keys), but the server can always use them |
+| ❌  | iPhone app                             |                                                                                                                                              |

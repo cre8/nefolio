@@ -35,6 +35,27 @@ Change the ids of the account and the database in `ci.yml` and the `domains` in
 Later on, apply the migrations again if there are new ones, and run `pnpm cf:deploy --secrets-file .env.secrets`. Keep
 that file: a new secret signs everyone out.
 
+## Encrypt the keys
+
+By default the private keys are in the database in the clear. With the secret `KEY_ENCRYPTION_SECRET` the server encrypts
+them (AES-256-GCM). Create it, keep a copy in a safe place, and then set it:
+
+```bash
+openssl rand -base64 32
+pnpm cf workers secrets update KEY_ENCRYPTION_SECRET --worker nefolio --type secret_text --text "<the secret>"
+```
+
+Deployments keep it, also those of the workflow. For a Node.js server, set it in `apps/api/.env`.
+
+- **Without this secret all keys are lost**, and with them all credentials and the certificate of the wallet provider. It
+  can't be replaced or removed later on. If it is missing or wrong, the server refuses to use or create keys and says why.
+  It works again once the right one is set.
+- Don't use the value of `AUTH_SECRET`, as that one can be replaced.
+- Keys from before are encrypted when they are next used. Until then, and in older backups of the database such as Time
+  Travel of D1, they are still in the clear.
+- It protects the keys when someone gets a copy of the database. The server itself can still use them, and so can whoever
+  runs it. The rest of the database is not encrypted, such as the claims in the credentials and the access to issuers.
+
 ## Good to know
 
 - **Anyone with the URL can create a wallet.** To keep others out, put
