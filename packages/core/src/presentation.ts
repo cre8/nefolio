@@ -56,6 +56,10 @@ export const userClaims = ({ format, claims }: Pick<StoredCredential, 'format' |
     ? claims
     : Object.fromEntries(Object.entries(claims).filter(([name]) => !TECHNICAL_CLAIMS.has(name)))
 
+/** Whether anyone with a copy of the credential could use it, as it is not bound to a key of the wallet. */
+export const isUnbound = ({ copies }: Pick<StoredCredential, 'copies'>) =>
+  copies.some(({ keyId }) => keyId === undefined)
+
 interface Match {
   queryId: string
   /** Whether the verifier accepts more than one credential for it (OpenID4VP 1.0 Section 6.1). */
@@ -101,7 +105,7 @@ export async function matchCredentials(
           : credentialQuery
       ) as typeof query.credentials,
     },
-    credentials.map(({ format, type, claims }, index) => {
+    credentials.map(({ format, type, claims, copies }, index) => {
       const [first, ...rest] = acceptedBy[index] ?? []
       const authority = first === undefined ? undefined : { type: 'aki' as const, values: [first, ...rest] as never }
       return format === 'mso_mdoc'
@@ -116,7 +120,8 @@ export async function matchCredentials(
             credential_format: format,
             vct: type,
             claims: claims as never,
-            cryptographic_holder_binding: true,
+            // A query requires it unless it says otherwise (OpenID4VP 1.0 Section 6.1)
+            cryptographic_holder_binding: !isUnbound({ copies }),
             authority,
           }
     })
@@ -355,6 +360,7 @@ export class PresentationFlow {
       name: credential.name,
       format,
       claimLabels: credential.claimLabels,
+      unbound: isUnbound(credential) || undefined,
       disclosedClaims: userClaims({ format, claims: await handler.claims(presentation) }),
     }
   }
@@ -384,7 +390,8 @@ export class PresentationFlow {
     const vpToken = new Map<string, string[]>()
     for (const { queryId, credential, claims } of toPresent) {
       const copy = await this.takeCopy(credential)
-      const presentation = await formats[credential.format].present(copy.encoded, claims, {
+      // Also for a verifier that doesn't require it, which OpenID4VP allows (Appendix B.3): it protects the user
+      const binding = copy.keyId !== undefined && {
         keyId: copy.keyId,
         clientId: pending.clientId,
         nonce: pending.request.nonce,
@@ -392,7 +399,8 @@ export class PresentationFlow {
         origin: pending.dcApi?.origin,
         encryptionJwk: encryptionJwk(pending.request),
         claims: claimsToSign.get(queryId),
-      })
+      }
+      const presentation = await formats[credential.format].present(copy.encoded, claims, binding || undefined)
       vpToken.set(queryId, [...(vpToken.get(queryId) ?? []), presentation])
     }
 
@@ -414,7 +422,7 @@ export class PresentationFlow {
       }
     })
     // It can have been deleted or renewed since it was read, and then have other data in it
-    if (!taken || !credential.copies.some(({ keyId }) => keyId === taken?.keyId)) {
+    if (!taken || !credential.copies.some(({ encoded }) => encoded === taken?.encoded)) {
       throw new WalletError('request_not_found', 'The credential just changed. Try it again')
     }
     return taken

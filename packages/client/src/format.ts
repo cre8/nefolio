@@ -74,6 +74,15 @@ export function groupClaims(format: CredentialFormatId, claims: ClaimLabel[]): {
   return [...groups].map(([key, { name, parts }]) => ({ name: name ?? claimLabel(key), parts: [...parts] }))
 }
 
+/** For a list, where there is no space for the reason. */
+export const UNBOUND_HINT = 'Not tied to this wallet'
+
+/** The warning for a credential that is not bound to a key of the wallet. `sharing` is before a verifier gets it. */
+export const unboundText = ({ sharing = false } = {}) =>
+  sharing
+    ? "This credential isn't tied to your wallet. The verifier gets a copy, and could use it in your place. So could anyone else who gets that copy."
+    : "This credential isn't tied to your wallet. Anyone who gets a copy could use it, also a verifier that you share it with."
+
 const VALIDITY = {
   expired: { label: 'Expired', text: 'This credential is expired. A verifier will probably not accept it.' },
   revoked: { label: 'Revoked', text: 'The issuer revoked this credential. A verifier will probably not accept it.' },

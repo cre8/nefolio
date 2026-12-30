@@ -1,4 +1,4 @@
-import { displayOf, FORMAT_NAMES, type IssuerView } from '@wallet/client'
+import { displayOf, FORMAT_NAMES, type IssuerView, UNBOUND_HINT } from '@wallet/client'
 import ChevronRight from 'lucide-react-native/icons/chevron-right'
 import { Pressable, StyleSheet, View } from 'react-native'
 import { useColors } from './theme.ts'
@@ -31,7 +31,7 @@ export function IssuerSheet(props: {
             This issuer has no credential that this wallet supports.
           </Text>
         )}
-        {credentials.map(({ configurationId, name, format, display }) => (
+        {credentials.map(({ configurationId, name, format, display, unbound }) => (
           <Pressable
             key={configurationId}
             accessibilityRole="button"
@@ -42,7 +42,7 @@ export function IssuerSheet(props: {
             <View style={styles.text}>
               <Text weight="500">{displayOf({ name, display }).name}</Text>
               <Text size="sm" color="muted">
-                {FORMAT_NAMES[format]}
+                {unbound ? `${FORMAT_NAMES[format]} · ${UNBOUND_HINT}` : FORMAT_NAMES[format]}
               </Text>
             </View>
             <ChevronRight size={20} color={colors.muted} />

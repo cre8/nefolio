@@ -25,8 +25,11 @@ import { createTrustInfrastructure, organization, type TrustListId } from './tru
  */
 
 const PRE_AUTHORIZED_CODE_GRANT = 'urn:ietf:params:oauth:grant-type:pre-authorized_code'
-/** The last two need a key attestation, with the `jwt` and the `attestation` proof type. */
-const CONFIGURATION_IDS = ['pid', 'pid-mdoc', 'pid-attested', 'pid-attestation-proof'] as const
+/**
+ * Two need a key attestation, with the `jwt` and the `attestation` proof type. The last one is not bound to a key, so it
+ * belongs to whoever has it.
+ */
+const CONFIGURATION_IDS = ['pid', 'pid-mdoc', 'pid-attested', 'pid-attestation-proof', 'pid-unbound'] as const
 export type ConfigurationId = (typeof CONFIGURATION_IDS)[number]
 const VCT = 'urn:eudi:pid:1'
 
@@ -73,7 +76,8 @@ export interface DcApiRequestOptions extends Omit<PresentationRequestOptions, 'r
 
 interface Presentation {
   claims: Record<string, unknown>
-  holderKey: string
+  /** Not set for a credential without a key. */
+  holderKey?: string
   keyBinding?: JWTPayload
 }
 
@@ -131,13 +135,22 @@ export const MDOC_DCQL_QUERY = {
 }
 
 interface DcqlQuery {
-  credentials: { id: string; format: string; multiple?: boolean }[]
+  credentials: { id: string; format: string; multiple?: boolean; require_cryptographic_holder_binding?: boolean }[]
 }
 
 /** The same query, answered with as many credentials as the user likes. */
 export const withMultiple = <Query extends DcqlQuery>(query: Query) => ({
   ...query,
   credentials: query.credentials.map((credential) => ({ ...credential, multiple: true })),
+})
+
+/** The same query, which also accepts credentials without a proof that the wallet has their key. */
+export const withoutHolderBinding = <Query extends DcqlQuery>(query: Query) => ({
+  ...query,
+  credentials: query.credentials.map((credential) => ({
+    ...credential,
+    require_cryptographic_holder_binding: false,
+  })),
 })
 
 interface Session {
@@ -209,7 +222,10 @@ export async function createTestParties(options: TestPartiesOptions) {
 
   /** What a test can change to see how the wallet handles a wrong issuer. */
   const faults = Object.assign(trust.faults, {
+    /** Also binds a credential that should have no key. */
     bindToWrongKey: false,
+    /** Issue SD-JWT VCs without a key, although the metadata says that they have one. */
+    omitKey: false,
     invalidSignature: false,
     invalidRequestSignature: false,
     /** Return the user as if they signed in at another issuer. */
@@ -240,7 +256,7 @@ export async function createTestParties(options: TestPartiesOptions) {
     deferSeconds: undefined as number | undefined,
     /** Refuse a batch for a credential that is deferred, as EUDIPLO does. */
     deferOneByOne: false,
-    /** Without it the credentials belong to whoever has them. */
+    /** Whether the metadata says that `pid` and `pid-mdoc` are bound to a key. */
     keyBinding: true,
     /** How long credentials are valid. */
     validity: '30d',
@@ -349,12 +365,16 @@ export async function createTestParties(options: TestPartiesOptions) {
     return { keys, nonce: payload.nonce }
   }
 
-  async function issue(holderJwk: JWK) {
+  /** Whether the metadata says that a credential is not bound to a key. The wallet then sends no proof of one. */
+  const isUnbound = (id: ConfigurationId) => id === 'pid-unbound' || (id === 'pid' && !settings.keyBinding)
+
+  async function issue(holderJwk?: JWK) {
+    const key = faults.bindToWrongKey ? issuerKey.publicJwk : faults.omitKey ? undefined : holderJwk
     const disclosures = Object.entries(PID_CLAIMS).map((claim) => encode([randomId(), ...claim]))
     const jwt = await new SignJWT({
       iss: issuerUrl,
       vct: VCT,
-      cnf: { jwk: faults.bindToWrongKey ? issuerKey.publicJwk : holderJwk },
+      ...(key && { cnf: { jwk: key } }),
       _sd: await Promise.all(disclosures.map(sha256)),
       _sd_alg: 'sha-256',
       status: { status_list: { idx: 0, uri: `${issuerUrl}/status-list` } },
@@ -371,13 +391,26 @@ export async function createTestParties(options: TestPartiesOptions) {
   }
   const wrongKey = (await generateKeyPair('ES256')).privateKey
 
-  async function verifyPresentation(presentation: string, session: { nonce: string; clientId: string }) {
+  async function verifyPresentation(
+    presentation: string,
+    session: { nonce: string; clientId: string },
+    keyRequired: boolean
+  ): Promise<Presentation> {
     const parts = presentation.split('~')
     const [jwt = ''] = parts
     const keyBindingJwt = parts.at(-1) ?? ''
     const { payload } = await jwtVerify(jwt, issuerKey.publicKey, { typ: 'dc+sd-jwt' })
-    const { jwk } = payload.cnf as { jwk: JWK }
 
+    const claims: Record<string, unknown> = {}
+    for (const disclosure of parts.slice(1, -1)) {
+      if (!(payload._sd as string[]).includes(await sha256(disclosure))) throw new Error('Unknown disclosure')
+      const [, name, value] = JSON.parse(new TextDecoder().decode(base64url.decode(disclosure)))
+      claims[name] = value
+    }
+
+    const { jwk } = (payload.cnf ?? {}) as { jwk?: JWK }
+    if (!keyBindingJwt && !keyRequired) return { claims }
+    if (!jwk) throw new Error('The credential is not bound to a key')
     const keyBinding = await jwtVerify(keyBindingJwt, await importJWK(jwk, 'ES256'), {
       typ: 'kb+jwt',
       audience: session.clientId,
@@ -386,13 +419,6 @@ export async function createTestParties(options: TestPartiesOptions) {
     if (keyBinding.payload.nonce !== session.nonce) throw new Error('Wrong nonce')
     if (keyBinding.payload.sd_hash !== (await sha256(presentation.slice(0, presentation.lastIndexOf('~') + 1)))) {
       throw new Error('Wrong sd_hash')
-    }
-
-    const claims: Record<string, unknown> = {}
-    for (const disclosure of parts.slice(1, -1)) {
-      if (!(payload._sd as string[]).includes(await sha256(disclosure))) throw new Error('Unknown disclosure')
-      const [, name, value] = JSON.parse(new TextDecoder().decode(base64url.decode(disclosure)))
-      claims[name] = value
     }
     return { claims, holderKey: await calculateJwkThumbprint(jwk), keyBinding: keyBinding.payload }
   }
@@ -463,11 +489,13 @@ export async function createTestParties(options: TestPartiesOptions) {
                   issuerKey: mdocIssuer.publicKey,
                   encryptionJwk: session.encrypted ? encryptionKey.publicJwk : undefined,
                 })
-              : verifyPresentation(presentation, session)
+              : verifyPresentation(presentation, session, query.require_cryptographic_holder_binding !== false)
         )
       )
-      // Each credential has its own key, so with the same key it is the same credential again
-      if (new Set(results.map(({ holderKey }) => holderKey)).size < results.length) {
+      // Each credential has its own key, so with the same key it is the same credential again. Without a key it is the
+      // part that the issuer signed
+      const identities = results.map(({ holderKey }, index) => holderKey ?? encoded[index]?.split('~')[0])
+      if (new Set(identities).size < results.length) {
         throw new Error('A credential was presented twice')
       }
       presentations.push(...results.map((result) => ({ id, ...result })))
@@ -558,6 +586,16 @@ export async function createTestParties(options: TestPartiesOptions) {
               ],
             },
           },
+          'pid-unbound': {
+            ...(settings.scopes ? { scope: 'pid-unbound' } : {}),
+            format: 'dc+sd-jwt',
+            vct: VCT,
+            credential_signing_alg_values_supported: ['ES256'],
+            credential_metadata: {
+              display: [{ name: 'Test PID (without a key)', locale: 'en', background_color: '#7c2d12' }],
+              claims: [{ path: ['given_name'] }, { path: ['birthdate'] }],
+            },
+          },
           'pid-attested': {
             ...(settings.scopes ? { scope: 'pid-attested' } : {}),
             format: 'dc+sd-jwt',
@@ -590,9 +628,13 @@ export async function createTestParties(options: TestPartiesOptions) {
             ...(settings.scopes ? { scope: 'pid-mdoc' } : {}),
             format: 'mso_mdoc',
             doctype: MDOC_PID,
-            cryptographic_binding_methods_supported: ['cose_key'],
             credential_signing_alg_values_supported: [-7],
-            proof_types_supported: { jwt: { proof_signing_alg_values_supported: ['ES256'] } },
+            ...(settings.keyBinding
+              ? {
+                  cryptographic_binding_methods_supported: ['cose_key'],
+                  proof_types_supported: { jwt: { proof_signing_alg_values_supported: ['ES256'] } },
+                }
+              : {}),
             credential_metadata: { display: [{ name: 'Test PID (mdoc)', locale: 'en' }] },
           },
           ...(settings.unknownFormat
@@ -808,13 +850,14 @@ export async function createTestParties(options: TestPartiesOptions) {
         proofs?: { jwt?: string[]; attestation?: string[] }
       }>(c)
       if (error) return c.json({ error }, 400)
+      const unbound = isUnbound(token.configurationId)
       const attestationProof = token.configurationId === 'pid-attestation-proof'
       const proofs = (attestationProof ? request.proofs?.attestation : request.proofs?.jwt) ?? []
       if (
         (token.identifier
           ? request.credential_identifier !== token.identifier || request.credential_configuration_id
           : request.credential_configuration_id !== token.configurationId) ||
-        !proofs.length ||
+        (unbound ? request.proofs !== undefined : !proofs.length) ||
         proofs.length > batchSize
       ) {
         return c.json({ error: 'invalid_credential_request' }, 400)
@@ -826,7 +869,7 @@ export async function createTestParties(options: TestPartiesOptions) {
       }
 
       const usedNonces = new Set<string>()
-      const credentials = []
+      const credentials = unbound ? [{ credential: await issue() }] : []
       for (const proof of proofs) {
         let keys: JWK[]
         let nonce: unknown

@@ -1,4 +1,4 @@
-import { displayOf, FORMAT_NAMES } from '@wallet/client'
+import { displayOf, FORMAT_NAMES, UNBOUND_HINT } from '@wallet/client'
 import type { IssuerView } from '@wallet/core'
 import { ErrorMessage, OpenRow, Panel, Party, Sheet } from './ui.tsx'
 
@@ -27,11 +27,11 @@ export function IssuerSheet(props: {
           <p className="mt-1 text-muted text-sm">This issuer has no credential that this wallet supports.</p>
         )}
         <div className="divide-y divide-line">
-          {credentials.map(({ configurationId, name, format, display }) => (
+          {credentials.map(({ configurationId, name, format, display, unbound }) => (
             <OpenRow
               key={configurationId}
               title={displayOf({ name, display }).name}
-              detail={FORMAT_NAMES[format]}
+              detail={unbound ? `${FORMAT_NAMES[format]} · ${UNBOUND_HINT}` : FORMAT_NAMES[format]}
               onClick={() => !pending && onPick(configurationId)}
             />
           ))}

@@ -7,6 +7,8 @@ export interface IssuedCredential {
   /** The `vct` or doctype. */
   type: string
   claims: Record<string, unknown>
+  /** Whether the credential says that it is bound to a key, which can be one that the wallet can't read. */
+  bound: boolean
   /** The key the credential is bound to. */
   holderJwk?: Jwk
   /** The certificate chain the credential is signed with. */
@@ -41,7 +43,10 @@ export interface CredentialFormat {
   verifyIssued(encoded: string): Promise<IssuedCredential>
   /** Reads a stored credential, which was verified when it was received. */
   inspect(encoded: string): CredentialInfo
-  /** Discloses the queried claims. Without a `binding` the result is only good to read the claims of. */
+  /**
+   * Discloses the queried claims. Without a `binding` the result has no proof of the key. That is all there is for a
+   * credential without a key. For any other it is only good to read the claims of.
+   */
   present(encoded: string, queries: ClaimQuery[], binding?: PresentationBinding): Promise<string>
   /** The claims in a presentation. */
   claims(presentation: string): Promise<Record<string, unknown>>

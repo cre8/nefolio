@@ -65,6 +65,7 @@ export class MdocFormat implements CredentialFormat {
     return {
       type: mobileSecurityObject.docType,
       claims: readClaims(issuerSigned),
+      bound: true,
       holderJwk: mobileSecurityObject.deviceKeyInfo.deviceKey.jwk as Jwk,
       x5c: certificateChain.map((certificate) => base64.encode(certificate)),
     }

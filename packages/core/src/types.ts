@@ -99,11 +99,15 @@ export interface ClaimLabel {
 
 export type CredentialFormatId = 'dc+sd-jwt' | 'mso_mdoc'
 
-/** One issued copy of a credential. Each copy is bound to its own key, so that presentations can't be linked by it. */
+/**
+ * One issued copy of a credential. Each copy is bound to its own key, so that presentations can't be linked by it. Only
+ * an SD-JWT VC can come without a key. There is one copy of it then, which is used again and again.
+ */
 export interface CredentialCopy {
   /** As issued: a compact SD-JWT VC, or a base64url encoded `IssuerSigned`. */
   encoded: string
-  keyId: string
+  /** Not set when the credential is not bound to a key. */
+  keyId?: string
   uses: number
 }
 
@@ -156,7 +160,7 @@ export interface DeferredCredential {
   issuer: Omit<PartyView, 'signed'>
   configurationId: string
   credentialIdentifier?: string
-  /** Those that the credential was requested for. */
+  /** Those that the credential was requested for. None when it is not bound to a key. */
   keys: KeyRef[]
   /** The key that the tokens are bound to. */
   instanceKey: KeyRef
@@ -278,6 +282,8 @@ export interface OfferView {
     display: CredentialDisplay[]
     /** What the issuer says is in the credential. The values are only known once it is issued. */
     claims: ClaimLabel[]
+    /** Set when it is not bound to a key of the wallet. The user has to know that anyone with a copy could use it. */
+    unbound?: boolean
   }[]
   /** What the wallet provider will confirm to the issuer: that this is a wallet of it, and how it stores its keys. */
   attestations: { wallet: boolean; keys: boolean }
@@ -317,6 +323,8 @@ export interface PresentationOption {
   /** Exactly what the verifier will learn, including claims that are always disclosed. */
   disclosedClaims: Record<string, unknown>
   claimLabels?: ClaimLabel[]
+  /** Set when it is not bound to a key of the wallet. The verifier then gets a copy that it could use itself. */
+  unbound?: boolean
 }
 
 /** An issuer that the user named, to pick a credential from. The client then sends an offer for that credential. */
@@ -325,7 +333,7 @@ export interface IssuerView {
   /** Only tells views apart. Nothing is stored for it, so it can't be approved or declined. */
   id: string
   issuer: PartyView
-  credentials: Pick<OfferView['credentials'][number], 'configurationId' | 'name' | 'format' | 'display'>[]
+  credentials: Pick<OfferView['credentials'][number], 'configurationId' | 'name' | 'format' | 'display' | 'unbound'>[]
   /** Those that this wallet would refuse, and why. */
   unsupported: { configurationId: string; name: string; reason: string }[]
 }
@@ -341,7 +349,10 @@ export interface CredentialView {
   issuerName?: string
   trust: TrustResult
   claims: Record<string, unknown>
+  /** Always 1 when it is not bound to a key, as the only copy of it is never used up. */
   unusedCopies: number
+  /** Set when it is not bound to a key of the wallet, so that anyone with a copy could use it. */
+  unbound?: boolean
   createdAt: number
   display?: CredentialDisplay[]
   claimLabels?: ClaimLabel[]

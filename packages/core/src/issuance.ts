@@ -21,6 +21,7 @@ import { inLanguage, readClaimLabels, readDisplay } from './display.ts'
 import { responseEncryption, withIdentifier } from './encryption.ts'
 import { WalletError, withErrorCode } from './error.ts'
 import type { CredentialFormats, IssuedCredential } from './format.ts'
+import { isUnbound } from './presentation.ts'
 import { checkRegistration, registeredName } from './registration.ts'
 import type {
   CredentialCopy,
@@ -157,6 +158,7 @@ export class IssuanceFlow {
           format: FORMATS[String(configuration.format)] as CredentialFormatId,
           display: readDisplay(configurationId, configuration),
           claims: readClaimLabels(configuration),
+          unbound: isWithoutKey(configuration) || undefined,
         })),
         attestations: {
           wallet: this.usesWalletAttestation(authorizationServer),
@@ -209,9 +211,9 @@ export class IssuanceFlow {
       type: 'issuer',
       id,
       issuer: await this.identifyIssuer(issuerMetadata, supported),
-      credentials: supported.map(({ configurationId }) => {
+      credentials: supported.map(({ configurationId, configuration }) => {
         const { claims: _, ...credential } = this.describe({ issuerMetadata, configurationId })
-        return credential
+        return { ...credential, unbound: isWithoutKey(configuration) || undefined }
       }),
       unsupported,
     }
@@ -223,10 +225,10 @@ export class IssuanceFlow {
     configurationId: string
   ): CredentialConfigurationSupported {
     const configuration = supportedConfiguration(issuerMetadata, configurationId)
-    // Without these the issuer says that it does not bind the credential to a key, and anyone with a copy could use it
-    if (!configuration.cryptographic_binding_methods_supported && !configuration.proof_types_supported) {
+    // An SD-JWT VC can do without a key, and the user is warned about that. ISO 18013-5 requires one in every mdoc
+    if (isWithoutKey(configuration) && FORMATS[String(configuration.format)] === 'mso_mdoc') {
       const name = configurationName(configurationId, configuration)
-      throw new WalletError('unsupported', `'${name}' is not bound to a key of the wallet, so it is not accepted`)
+      throw new WalletError('unsupported', `'${name}' would have no key of the wallet, but an mdoc always needs one`)
     }
     if (keyProof(configuration).attestation && !this.options.provider) {
       throw new WalletError('unsupported', 'The issuer requires a key attestation, and this wallet has no provider')
@@ -460,13 +462,14 @@ export class IssuanceFlow {
   }
 
   /** Deletes those of the keys that nothing in the wallet needs. Credentials of the same offer can share one. */
-  async releaseKeys(candidates: { keyId: string }[]): Promise<void> {
+  async releaseKeys(candidates: { keyId?: string }[]): Promise<void> {
     const { keys, storage } = this.options
     const needed = new Set([
       ...(await storage.listCredentials()).flatMap(keysOf),
-      ...(await storage.listDeferred()).flatMap(({ keys, instanceKey }) => [...keys, instanceKey].map(idOf)),
+      ...(await storage.listDeferred()).flatMap(({ keys, instanceKey }) => [...keys, instanceKey].flatMap(idOf)),
     ])
-    await Promise.all(candidates.filter((key) => !needed.has(key.keyId)).map((key) => keys.delete(key.keyId)))
+    const unneeded = candidates.flatMap(idOf).filter((keyId) => !needed.has(keyId))
+    await Promise.all(unneeded.map((keyId) => keys.delete(keyId)))
   }
 
   /**
@@ -541,6 +544,13 @@ export class IssuanceFlow {
     const issuerMetadata = await withErrorCode('issuer_error', 'The issuer could not be reached', () =>
       client.resolveIssuerMetadata(credential.credentialIssuer)
     )
+    // The user was never warned about it, and automatic renewals don't ask
+    if (isWithoutKey(supportedConfiguration(issuerMetadata, configurationId)) && !isUnbound(credential)) {
+      throw new WalletError(
+        'unsupported',
+        'The issuer no longer ties this credential to your wallet, so it was not renewed. Get it again from the issuer'
+      )
+    }
     const token = await this.refreshAccessToken(refresh, issuerMetadata)
     const refreshToken = token.accessTokenResponse.refresh_token ?? refresh.token
 
@@ -944,6 +954,10 @@ export class IssuanceFlow {
     }
   ): Promise<StoredCredential | Transaction> {
     const { credentialIssuer } = options.issuerMetadata
+    // A batch has one credential for each key (OpenID4VCI 1.0 Section 8.3), so without a key there is one
+    if (isWithoutKey(supportedConfiguration(options.issuerMetadata, options.configurationId))) {
+      return this.requestCredential(options, 0)
+    }
     const batchSize = Math.min(credentialIssuer.batch_credential_issuance?.batch_size ?? 1, BATCH_SIZE)
     try {
       return await this.requestCredential(options, batchSize)
@@ -954,18 +968,23 @@ export class IssuanceFlow {
     }
   }
 
+  /** Requests one copy for each of `keyCount` new keys, or with 0 a credential that is not bound to a key. */
   private async requestCredential(
     options: Parameters<IssuanceFlow['retrieve']>[0],
-    batchSize: number
+    keyCount: number
   ): Promise<StoredCredential | Transaction> {
     const { issuerMetadata, configurationId, credentialIdentifier, token, createKey } = options
     const { callbacks, client, crypto } = this.options
 
-    const nonce = issuerMetadata.credentialIssuer.nonce_endpoint
-      ? (await client.requestNonce({ issuerMetadata })).c_nonce
-      : token.accessTokenResponse.c_nonce
     const keys: KeyRef[] = []
-    for (let index = 0; index < batchSize; index++) keys.push(await createKey())
+    for (let index = 0; index < keyCount; index++) keys.push(await createKey())
+    let proofs: Awaited<ReturnType<IssuanceFlow['createProofs']>> | undefined
+    if (keys.length > 0) {
+      const nonce = issuerMetadata.credentialIssuer.nonce_endpoint
+        ? (await client.requestNonce({ issuerMetadata })).c_nonce
+        : token.accessTokenResponse.c_nonce
+      proofs = await this.createProofs({ issuerMetadata, configurationId, nonce, keys })
+    }
 
     const encryption = await responseEncryption(issuerMetadata, crypto)
     const credentialClient = new Openid4vciClient({
@@ -979,7 +998,7 @@ export class IssuanceFlow {
       issuerMetadata,
       credentialConfigurationId: configurationId,
       ...accessOf(token),
-      proofs: await this.createProofs({ issuerMetadata, configurationId, nonce, keys }),
+      proofs,
       credentialResponseEncryption: encryption?.parameters,
     })
     options.onResponse(credentialResponse)
@@ -988,7 +1007,7 @@ export class IssuanceFlow {
     return this.verify(options, credentials ?? (credential ? [credential] : []), keys)
   }
 
-  /** Checks what the issuer returned for a request with `keys`. */
+  /** Checks what the issuer returned for a request with `keys`. Without any, the credential must not have one either. */
   private async verify(
     { issuerMetadata, issuerName, configurationId }: Target,
     issued: unknown[],
@@ -1005,6 +1024,15 @@ export class IssuanceFlow {
       const encoded = typeof entry === 'object' && entry && 'credential' in entry ? entry.credential : entry
       if (typeof encoded !== 'string') throw new WalletError('issuer_error', 'Unexpected credential in response')
       const verified = await formats[format].verifyIssued(encoded)
+      if (keys.length === 0) {
+        if (verified.bound) {
+          throw new WalletError('issuer_error', 'The credential is bound to a key that this wallet does not have')
+        }
+        if (first) throw new WalletError('issuer_error', 'The issuer returned more credentials than requested')
+        first = verified
+        copies.push({ encoded, uses: 0 })
+        continue
+      }
 
       // The order of the credentials is up to the issuer
       const { x, y } = verified.holderJwk ?? {}
@@ -1042,11 +1070,12 @@ export class IssuanceFlow {
 
 const notRenewable = () => new WalletError('unsupported', 'The issuer does not let the wallet renew this credential')
 
-const idOf = ({ keyId }: { keyId: string }) => keyId
+/** Its id, or none for a copy without a key. */
+const idOf = ({ keyId }: { keyId?: string }) => keyId ?? []
 
 /** The ids of the keys that a credential needs. */
 const keysOf = ({ copies, refresh }: StoredCredential) => [
-  ...copies.map(idOf),
+  ...copies.flatMap(idOf),
   ...(refresh ? [refresh.instanceKey.keyId] : []),
 ]
 
@@ -1164,6 +1193,10 @@ function grantedCredentials(
     ? granted
     : offer.credential_configuration_ids.map((configurationId) => ({ configurationId }))
 }
+
+/** Without these the issuer says that it does not bind the credential to a key (OpenID4VCI 1.0 Section 12.2.4). */
+const isWithoutKey = (configuration: CredentialConfigurationSupported) =>
+  !configuration.cryptographic_binding_methods_supported && !configuration.proof_types_supported
 
 /** How the issuer wants the keys to be proven. `attestation` is set when it needs a key attestation for that. */
 function keyProof({ proof_types_supported: types }: CredentialConfigurationSupported) {

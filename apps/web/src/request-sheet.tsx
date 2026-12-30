@@ -40,6 +40,7 @@ import {
   Party,
   ProblemMessage,
   Sheet,
+  UnboundMessage,
 } from './ui.tsx'
 
 type Selection = NonNullable<PresentationSelection['selection']>
@@ -163,7 +164,7 @@ function Offer(props: { request: OfferView; txCode: string; onTxCode: (code: str
 
   return (
     <>
-      {request.credentials.map(({ configurationId, name, format, display, claims }) => (
+      {request.credentials.map(({ configurationId, name, format, display, claims, unbound }) => (
         <Fragment key={configurationId}>
           <CredentialCard
             images={{ type: 'requests', id: request.id }}
@@ -172,6 +173,7 @@ function Offer(props: { request: OfferView; txCode: string; onTxCode: (code: str
             display={display}
             issuer={partyName(request.issuer)}
           />
+          <UnboundMessage unbound={unbound} />
           <Panel>
             <h3 className="mb-3 font-semibold">Data in this credential</h3>
             <ClaimNames format={format} claims={claims} />
@@ -325,10 +327,11 @@ function Presentation(props: {
             )}
             <p className="mt-1 text-muted text-sm">Only this will be shared:</p>
             {selected.map((option) => (
-              <div key={option.credentialId} className="mt-4">
+              <div key={option.credentialId} className="mt-4 space-y-4">
                 {selected.length > 1 && <h3 className="mb-3 font-semibold">From {numbered(option)}</h3>}
                 <Claims format={option.format} claims={option.disclosedClaims} labels={option.claimLabels} />
                 <ProblemMessage problem={problem(option.credentialId)} />
+                <UnboundMessage unbound={option.unbound} sharing />
               </div>
             ))}
           </Panel>

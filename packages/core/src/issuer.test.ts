@@ -51,10 +51,12 @@ test('shows what an issuer has, and stores nothing', async () => {
   })
   expect(view.credentials.map(({ configurationId, name, format }) => [configurationId, name, format])).toEqual([
     ['pid', 'Test PID', 'dc+sd-jwt'],
+    ['pid-unbound', 'Test PID (without a key)', 'dc+sd-jwt'],
     ['pid-attested', 'Test PID (attested)', 'dc+sd-jwt'],
     ['pid-attestation-proof', 'Test PID (mdoc, attested)', 'mso_mdoc'],
     ['pid-mdoc', 'Test PID (mdoc)', 'mso_mdoc'],
   ])
+  expect(view.credentials.map(({ unbound }) => unbound ?? false)).toEqual([false, true, false, false, false])
   expect(view.credentials[0]?.display).toHaveLength(2)
   await expect(wallet.approve(view.id)).rejects.toMatchObject({ code: 'request_not_found' })
   expect(await wallet.listHistory()).toEqual([])
@@ -65,7 +67,7 @@ test.each([false, true])('receives a credential, starting at the issuer (several
   parties.settings.otherAuthorizationServer = several
   const wallet = createWallet()
   const { credentials } = await describeIssuer(issuer, wallet)
-  const offer = await wallet.receiveRequest(offerOf(credentials[3]?.configurationId ?? ''))
+  const offer = await wallet.receiveRequest(offerOf(credentials[4]?.configurationId ?? ''))
   expect(offer).toMatchObject({ type: 'offer', signIn: { host: 'parties.example' } })
   const result = await wallet.approve(offer.id)
   if (result.type !== 'authorization') throw new Error('The user does not have to sign in')
@@ -77,11 +79,11 @@ test('says which credentials it does not accept', async () => {
   parties.settings.keyBinding = false
   parties.settings.unknownFormat = true
   const view = await describeIssuer(issuer, createWallet({ provider: undefined }))
-  expect(view.credentials.map(({ configurationId }) => configurationId)).toEqual(['pid-mdoc'])
+  expect(view.credentials.map(({ configurationId }) => configurationId)).toEqual(['pid', 'pid-unbound'])
   expect(view.unsupported).toEqual([
-    { configurationId: 'pid', name: 'Test PID', reason: expect.stringContaining('not bound to a key') },
     { configurationId: 'pid-attested', name: 'Test PID (attested)', reason: expect.stringContaining('attestation') },
     expect.objectContaining({ configurationId: 'pid-attestation-proof' }),
+    { configurationId: 'pid-mdoc', name: 'Test PID (mdoc)', reason: expect.stringContaining('an mdoc always needs') },
     { configurationId: 'pid-unknown', name: 'Test PID (unknown)', reason: expect.stringContaining("'unknown'") },
   ])
 })

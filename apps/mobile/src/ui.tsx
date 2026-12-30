@@ -11,6 +11,7 @@ import {
   partyName,
   problemText,
   type RegistrationView,
+  unboundText,
 } from '@wallet/client'
 import { Image } from 'expo-image'
 import type { LucideIcon } from 'lucide-react-native'
@@ -228,6 +229,10 @@ export const ErrorMessage = ({ error }: { error: Error | null }) =>
 
 export const ProblemMessage = ({ problem }: { problem?: Problem }) =>
   problem && <Notice color="warn">{problemText(problem)}</Notice>
+
+/** For a credential that anyone with a copy could use. */
+export const UnboundMessage = ({ unbound, sharing }: { unbound?: boolean; sharing?: boolean }) =>
+  unbound && <Notice color="warn">{unboundText({ sharing })}</Notice>
 
 const Strong = ({ children, color }: { children: string; color: Color }) => (
   <Text size="sm" weight="600" color={color}>

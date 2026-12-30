@@ -7,6 +7,7 @@ import {
   type Problem,
   partyName,
   problemText,
+  unboundText,
 } from '@wallet/client'
 import type { ClaimLabel, CredentialFormatId, PartyView, RegistrationView } from '@wallet/core'
 import { ChevronRight, CircleAlert, ShieldAlert, ShieldCheck, X } from 'lucide-react'
@@ -272,10 +273,16 @@ export function ClaimNames({ format, claims }: { format: CredentialFormatId; cla
   )
 }
 
+const Warning = ({ children }: { children: string }) => (
+  <p className="flex gap-3 rounded-2xl bg-warn p-4 text-on-warn text-sm">
+    <CircleAlert size={20} className="shrink-0" />
+    {children}
+  </p>
+)
+
 export const ProblemMessage = ({ problem }: { problem?: Problem }) =>
-  problem && (
-    <p className="flex gap-3 rounded-2xl bg-warn p-4 text-on-warn text-sm">
-      <CircleAlert size={20} className="shrink-0" />
-      {problemText(problem)}
-    </p>
-  )
+  problem && <Warning>{problemText(problem)}</Warning>
+
+/** For a credential that anyone with a copy could use. */
+export const UnboundMessage = ({ unbound, sharing }: { unbound?: boolean; sharing?: boolean }) =>
+  unbound && <Warning>{unboundText({ sharing })}</Warning>

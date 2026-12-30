@@ -1,5 +1,11 @@
 import type { PresentationSelection } from '@wallet/core'
-import { createTestParties, DEFAULT_DCQL_QUERY, MDOC_DCQL_QUERY, withMultiple } from '@wallet/test-parties'
+import {
+  createTestParties,
+  DEFAULT_DCQL_QUERY,
+  MDOC_DCQL_QUERY,
+  withMultiple,
+  withoutHolderBinding,
+} from '@wallet/test-parties'
 import { eq } from 'drizzle-orm'
 import { decodeProtectedHeader } from 'jose'
 import { beforeEach, expect, test } from 'vitest'
@@ -12,6 +18,7 @@ import {
   credential,
   type Database,
   deferredCredential,
+  holderKey,
   lease,
   passkey,
   session,
@@ -104,6 +111,35 @@ test('receives and presents a credential with the database stores', async () => 
   expect(JSON.stringify(list.body)).not.toContain('compact')
   expect(await call('alice', 'DELETE', `/api/credentials/${list.body[0].id}`)).toMatchObject({ status: 204 })
   expect((await call('alice', 'GET', '/api/credentials')).body).toEqual([])
+})
+
+test('receives a credential without a key, and shares the same copy at once and again', async () => {
+  const input = parties.createOffer({ configurationId: 'pid-unbound' })
+  const offer = await call('alice', 'POST', '/api/requests', { input })
+  expect(offer.body.credentials).toMatchObject([{ unbound: true }])
+  await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})
+  expect(await db.select().from(holderKey)).toHaveLength(0)
+
+  const present = async () => {
+    const { id, url } = parties.createPresentationRequest({ dcqlQuery: withoutHolderBinding(DEFAULT_DCQL_QUERY) })
+    const request = await call('alice', 'POST', '/api/requests', { input: url })
+    expect(request.body.queries[0].options).toMatchObject([{ unbound: true }])
+    // It still needs the passkey
+    expect(await call('alice', 'POST', `/api/requests/${request.body.id}/approve`, {})).toMatchObject({ status: 403 })
+    expect(await share('alice', request.body.id)).toMatchObject({ status: 200 })
+    return parties.outcome(id)
+  }
+  for (const outcome of await Promise.all([present(), present()])) {
+    expect(outcome).toMatchObject({ status: 'verified', claims: { given_name: 'Erika' } })
+  }
+  const { body } = await call('alice', 'GET', '/api/credentials')
+  expect(body).toMatchObject([{ unbound: true, unusedCopies: 1 }])
+  const [stored] = await db.select().from(credential)
+  expect(stored?.data.copies).toEqual([{ encoded: expect.any(String), uses: 2 }])
+
+  const { url } = parties.createPresentationRequest()
+  expect((await call('alice', 'POST', '/api/requests', { input: url })).body).toMatchObject({ satisfiable: false })
+  expect(await call('alice', 'DELETE', `/api/credentials/${body[0].id}`)).toMatchObject({ status: 204 })
 })
 
 test('attests the wallet with a provider that stays the same', async () => {
