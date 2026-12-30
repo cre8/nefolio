@@ -3,16 +3,18 @@ import {
   type ApproveResult,
   claimLabel,
   type DcApiResponse,
-  displayOf,
+  deferredMessage,
   type OfferResult,
   type OfferView,
   type PresentationView,
   partyName,
   type RequestView,
+  resultMessage,
   unwrap,
 } from '@wallet/client'
 import * as WebBrowser from 'expo-web-browser'
 import Check from 'lucide-react-native/icons/check'
+import Clock from 'lucide-react-native/icons/clock'
 import Fingerprint from 'lucide-react-native/icons/fingerprint-pattern'
 import { Fragment, useEffect, useState } from 'react'
 import { Linking, Pressable, StyleSheet, View } from 'react-native'
@@ -337,10 +339,12 @@ function Result(props: {
   const { verifier, result, onClose } = props
   const colors = useColors()
   const redirectUri = result.type === 'presentation' ? result.redirectUri : undefined
+  const deferred = result.type === 'offer' ? result.deferred : []
+  const waiting = result.type === 'offer' && result.credentials.length === 0
 
   return (
     <Sheet
-      title={result.type === 'offer' ? 'Added' : 'Shared'}
+      title={waiting ? 'Requested' : result.type === 'offer' ? 'Added' : 'Shared'}
       onClose={() => onClose()}
       footer={
         <Row>
@@ -362,13 +366,20 @@ function Result(props: {
     >
       <View style={styles.result}>
         <View style={[styles.check, { backgroundColor: colors.good }]}>
-          <Check size={40} strokeWidth={2.5} color={colors.onGood} />
+          {waiting ? (
+            <Clock size={40} strokeWidth={2.5} color={colors.onGood} />
+          ) : (
+            <Check size={40} strokeWidth={2.5} color={colors.onGood} />
+          )}
         </View>
         <Text size="lg" center>
-          {result.type === 'offer'
-            ? `${result.credentials.map((credential) => displayOf(credential).name).join(', ')} is now in your wallet.`
-            : `${verifier ?? 'The verifier'} received your data.`}
+          {resultMessage(result, verifier)}
         </Text>
+        {!waiting && deferred.length > 0 && (
+          <Text color="muted" center>
+            {deferredMessage(deferred)}
+          </Text>
+        )}
       </View>
       {result.type === 'offer' &&
         result.credentials.map((credential) => (

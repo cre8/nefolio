@@ -1,6 +1,6 @@
 import { base64url } from '@owf/identity-common'
 import type { Jwk } from '@owf/jose'
-import { CompactEncrypt, importJWK, type JWK } from 'jose'
+import { CompactEncrypt, compactDecrypt, exportJWK, generateKeyPair, importJWK, type JWK } from 'jose'
 import type { WalletCrypto } from './types.ts'
 
 const ES256 = { name: 'ECDSA', hash: 'SHA-256' }
@@ -41,6 +41,17 @@ export const webCrypto: WalletCrypto = {
       apv: encryptor.apv ? base64url.decode(encryptor.apv) : undefined,
     })
     return { jwe: await encrypt.encrypt(key), encryptionJwk: publicJwk }
+  },
+
+  async createDecryptionKey() {
+    const { publicKey, privateKey } = await generateKeyPair('ECDH-ES')
+    return {
+      publicJwk: (await exportJWK(publicKey)) as Jwk,
+      async decrypt(jwe) {
+        const { plaintext } = await compactDecrypt(jwe, privateKey, { keyManagementAlgorithms: ['ECDH-ES'] })
+        return new TextDecoder().decode(plaintext)
+      },
+    }
   },
 
   async verify({ alg, publicJwk, data, signature }) {

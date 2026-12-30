@@ -19,6 +19,8 @@ export interface KeyStore {
 
 export interface WalletCrypto extends Pick<CallbackContext, 'hash' | 'generateRandom' | 'encryptJwe'> {
   verify(options: { alg: string; publicJwk: Jwk; data: Uint8Array; signature: Uint8Array }): Promise<boolean>
+  /** A key for responses that are encrypted with ECDH-ES. It is never stored. */
+  createDecryptionKey(): Promise<{ publicJwk: Jwk; decrypt(jwe: string): Promise<string> }>
 }
 
 /**
@@ -136,6 +138,35 @@ export interface RefreshGrant {
   instanceKey: KeyRef
 }
 
+/** A credential that the issuer needs more time for. The wallet asks for it again until it is ready. */
+export interface DeferredCredential {
+  id: string
+  createdAt: number
+  /** The issuer asks the wallet not to come back before. */
+  nextCheckAt: number
+  transactionId: string
+  name: string
+  format: CredentialFormatId
+  display: CredentialDisplay[]
+  /** What the issuer says is in the credential. */
+  claims: ClaimLabel[]
+  issuer: Omit<PartyView, 'signed'>
+  configurationId: string
+  credentialIdentifier?: string
+  /** Those that the credential was requested for. */
+  keys: KeyRef[]
+  /** The key that the tokens are bound to. */
+  instanceKey: KeyRef
+  accessToken: string
+  /** Of the access token. */
+  expiresAt?: number
+  dpop: boolean
+  authorizationServer?: string
+  refreshToken?: string
+  /** The credential in the wallet that it replaces. */
+  renews?: string
+}
+
 /** Those of OpenID4VP 1.0 Appendix A.1, without requests that are signed more than once. */
 export type DcApiProtocol = 'openid4vp-v1-signed' | 'openid4vp-v1-unsigned'
 
@@ -190,6 +221,12 @@ export interface WalletStorage {
   listCredentials(): Promise<StoredCredential[]>
   saveCredential(credential: StoredCredential): Promise<void>
   deleteCredential(id: string): Promise<void>
+  listDeferred(): Promise<DeferredCredential[]>
+  /** Replaces the one with the same id, if there is one. */
+  saveDeferred(deferred: DeferredCredential): Promise<void>
+  /** Returns it when it is due, and postpones the next check in one step, so that it isn't checked twice at once. */
+  claimDeferred(id: string, nextCheckAt: number): Promise<DeferredCredential | undefined>
+  deleteDeferred(id: string): Promise<void>
   saveRequest(request: PendingRequest): Promise<void>
   /** Returns and removes the request in one step, so that a request can't be approved twice at once. */
   takeRequest(id: string): Promise<PendingRequest | undefined>
@@ -294,6 +331,16 @@ export type ApproveResult =
 export interface OfferResult {
   type: 'offer'
   credentials: CredentialView[]
+  /** Those that the issuer needs more time for. */
+  deferred: DeferredView[]
+}
+
+export interface DeferredView
+  extends Pick<DeferredCredential, 'id' | 'createdAt' | 'nextCheckAt' | 'name' | 'format' | 'display'> {
+  issuerName?: string
+  credentialIssuer: string
+  /** Whether it replaces a credential in the wallet. */
+  renewal: boolean
 }
 
 /** Something the user did with the wallet, as it was at that time. */
@@ -302,8 +349,8 @@ export interface HistoryEntry {
   id: string
   createdAt: number
   type: 'issuance' | 'presentation' | 'deletion'
-  /** A presentation that failed can have been received nonetheless. */
-  status: 'completed' | 'declined' | 'failed'
+  /** Only an issuance can be pending, when the issuer needs more time, or then be cancelled. A presentation that failed can have been received nonetheless. */
+  status: 'completed' | 'declined' | 'failed' | 'pending' | 'cancelled'
   /** Set for an issuance that the user didn't start with an offer: the wallet got new copies of the credential. */
   renewed?: boolean
   /** Why it failed. */

@@ -1,6 +1,13 @@
 import type { Jwk } from '@owf/jose'
 import type { TrustListCache, TrustListState } from './trust-lists.ts'
-import type { HistoryEntry, KeyStore, PendingRequest, StoredCredential, WalletStorage } from './types.ts'
+import type {
+  DeferredCredential,
+  HistoryEntry,
+  KeyStore,
+  PendingRequest,
+  StoredCredential,
+  WalletStorage,
+} from './types.ts'
 import { generateEs256KeyPair, signEs256 } from './webcrypto.ts'
 
 export function createMemoryTrustListCache(): TrustListCache {
@@ -14,6 +21,7 @@ export function createMemoryTrustListCache(): TrustListCache {
 /** In-memory storage and keys, for tests. */
 export function createMemoryStores(): { storage: WalletStorage; keys: KeyStore; keyCount: () => number } {
   const credentials = new Map<string, StoredCredential>()
+  const deferred = new Map<string, DeferredCredential>()
   const requests = new Map<string, PendingRequest>()
   const history = new Map<string, HistoryEntry>()
   const privateJwks = new Map<string, Jwk>()
@@ -40,6 +48,15 @@ export function createMemoryStores(): { storage: WalletStorage; keys: KeyStore; 
       listCredentials: async () => structuredClone([...credentials.values()]),
       saveCredential: async (credential) => void credentials.set(credential.id, structuredClone(credential)),
       deleteCredential: async (id) => void credentials.delete(id),
+      listDeferred: async () => structuredClone([...deferred.values()]),
+      saveDeferred: async (credential) => void deferred.set(credential.id, structuredClone(credential)),
+      async claimDeferred(id, nextCheckAt) {
+        const credential = deferred.get(id)
+        if (!credential || credential.nextCheckAt > Date.now()) return undefined
+        deferred.set(id, { ...credential, nextCheckAt })
+        return structuredClone(credential)
+      },
+      deleteDeferred: async (id) => void deferred.delete(id),
       saveRequest: async (request) => void requests.set(request.id, structuredClone(request)),
       async takeRequest(id) {
         const request = requests.get(id)

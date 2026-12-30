@@ -1,12 +1,39 @@
 import type { HistoryEntry } from '@wallet/core'
 
 const TITLES = {
-  issuance: { completed: 'Added', declined: 'Offer declined', failed: 'Could not be added' },
-  presentation: { completed: 'Shared', declined: 'Request declined', failed: 'Not accepted' },
-  deletion: { completed: 'Deleted', declined: 'Not deleted', failed: 'Not deleted' },
+  issuance: {
+    pending: 'Requested',
+    cancelled: 'Request cancelled',
+    completed: 'Added',
+    declined: 'Offer declined',
+    failed: 'Could not be added',
+  },
+  presentation: {
+    pending: 'Not shared',
+    cancelled: 'Not shared',
+    completed: 'Shared',
+    declined: 'Request declined',
+    failed: 'Not accepted',
+  },
+  deletion: {
+    pending: 'Not deleted',
+    cancelled: 'Not deleted',
+    completed: 'Deleted',
+    declined: 'Not deleted',
+    failed: 'Not deleted',
+  },
 }
 
-export const titleOf = ({ type, status, renewed }: HistoryEntry) => (renewed ? 'Renewed' : TITLES[type][status])
+const RENEWAL_TITLES = {
+  pending: 'Renewal requested',
+  completed: 'Renewed',
+  cancelled: 'Renewal cancelled',
+  declined: 'Renewal declined',
+  failed: 'Could not be renewed',
+}
+
+export const titleOf = ({ type, status, renewed }: HistoryEntry) =>
+  renewed ? RENEWAL_TITLES[status] : TITLES[type][status]
 export const timeOf = ({ createdAt }: HistoryEntry) =>
   new Date(createdAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
 

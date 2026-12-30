@@ -5,7 +5,7 @@ import { createAndroidApp } from './android.ts'
 import { createApp } from './app.ts'
 import type { Auth } from './auth.ts'
 import { openDatabase } from './db.ts'
-import { type Database, passkey, trustList, user, verification } from './schema.ts'
+import { type Database, deferredCredential, passkey, trustList, user, verification } from './schema.ts'
 import { createSoftwarePasskey } from './software-passkey.ts'
 import { parseTrustLists } from './trust.ts'
 
@@ -150,6 +150,28 @@ test('receives a credential after the user signed in at the issuer', async () =>
     status: 200,
     body: { type: 'offer', credentials: [{ name: 'Test PID' }] },
   })
+})
+
+test('waits for a credential that the issuer is still preparing', async () => {
+  parties.settings.encryption = 'required'
+  const input = parties.createOffer({ deferSeconds: 3600 })
+  const offer = await call('alice', 'POST', '/api/requests', { input })
+  const approved = await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})
+  expect(approved.body).toMatchObject({ credentials: [], deferred: [{ name: 'Test PID' }] })
+  const check = async (userId: string) => (await call(userId, 'POST', '/api/deferred-credentials/check')).body
+
+  parties.finishDeferred()
+  // It is not due yet
+  expect(await check('alice')).toMatchObject({ changed: false, deferred: [{ name: 'Test PID' }] })
+  await db.update(deferredCredential).set({ nextCheckAt: 0 })
+  await call('bob', 'DELETE', `/api/deferred-credentials/${approved.body.deferred[0].id}`)
+  expect(await check('bob')).toEqual({ changed: false, deferred: [] })
+
+  const checks = await Promise.all([check('alice'), check('alice')])
+  expect(checks.filter(({ changed }) => changed)).toHaveLength(1)
+  expect((await call('alice', 'GET', '/api/credentials')).body).toMatchObject([{ unusedCopies: 3 }])
+  expect((await call('alice', 'GET', '/api/history')).body).toMatchObject([{ status: 'completed' }])
+  expect(await check('alice')).toEqual({ changed: false, deferred: [] })
 })
 
 test('keeps users apart', async () => {

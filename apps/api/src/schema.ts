@@ -1,4 +1,4 @@
-import type { HistoryEntry, PendingRequest, StoredCredential, TrustListState } from '@wallet/core'
+import type { DeferredCredential, HistoryEntry, PendingRequest, StoredCredential, TrustListState } from '@wallet/core'
 import type { WalletProviderIdentity } from '@wallet/core/provider'
 import { type BaseSQLiteDatabase, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
@@ -106,6 +106,19 @@ export const credential = sqliteTable(
     id: text('id').notNull(),
     userId: userId(),
     data: text('data', { mode: 'json' }).$type<StoredCredential>().notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.id] })]
+)
+
+/** Those that an issuer is still preparing. */
+export const deferredCredential = sqliteTable(
+  'deferred_credential',
+  {
+    id: text('id').notNull(),
+    userId: userId(),
+    data: text('data', { mode: 'json' }).$type<Omit<DeferredCredential, 'nextCheckAt'>>().notNull(),
+    nextCheckAt: integer('next_check_at').notNull(),
     createdAt: integer('created_at').notNull(),
   },
   (table) => [primaryKey({ columns: [table.userId, table.id] })]

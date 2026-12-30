@@ -125,6 +125,11 @@ export function createApp(options: AppOptions) {
       return c.body(null, 204)
     })
     .post('/credentials/:id/renew', async (c) => c.json(await c.var.wallet.renewCredential(c.req.param('id'))))
+    .post('/deferred-credentials/check', async (c) => c.json(await c.var.wallet.checkDeferred()))
+    .delete('/deferred-credentials/:id', async (c) => {
+      await c.var.wallet.cancelDeferred(c.req.param('id'))
+      return c.body(null, 204)
+    })
     .get('/credentials/statuses', async (c) => c.json(await c.var.wallet.credentialStatuses()))
     // Not loaded from the issuer by the browser, as the issuer would then see when a user opens the wallet
     .get('/credentials/:id/image', async (c) => {

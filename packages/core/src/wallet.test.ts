@@ -1,5 +1,5 @@
 import { type ConfigurationId, createTestParties, DEFAULT_DCQL_QUERY, MDOC_DCQL_QUERY } from '@wallet/test-parties'
-import { beforeEach, describe, expect, test } from 'vitest'
+import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { createMemoryStores } from './memory.ts'
 import { createWalletProviderIdentity, TestWalletProvider } from './provider.ts'
 import { Wallet } from './wallet.ts'
@@ -10,14 +10,19 @@ const baseUrl = 'https://parties.example'
 let parties: Awaited<ReturnType<typeof createTestParties>>
 let stores: ReturnType<typeof createMemoryStores>
 let wallet: Wallet
+let online: boolean
 
 beforeEach(async () => {
   parties = await createTestParties({ baseUrl })
   stores = createMemoryStores()
+  online = true
   wallet = new Wallet({
     ...stores,
     crypto: webCrypto,
-    fetch: async (url, init) => parties.app.fetch(new Request(String(url), init as RequestInit)),
+    fetch: async (url, init) => {
+      if (!online) throw new TypeError('fetch failed')
+      return parties.app.fetch(new Request(String(url), init as RequestInit))
+    },
   })
 })
 
@@ -158,7 +163,7 @@ describe('renewal', () => {
     const [credential] = await wallet.listCredentials()
     parties.settings.refreshTokens = false
     await expect(wallet.renewCredential(credential?.id ?? '')).rejects.toThrow(
-      'does not renew this credential any more'
+      'does not give access to this credential any more'
     )
     await verify()
   })
@@ -169,6 +174,183 @@ describe('renewal', () => {
     expect(credential).toMatchObject({ renewable: false })
     await expect(wallet.renewCredential(credential?.id ?? '')).rejects.toMatchObject({ code: 'unsupported' })
     await expect(wallet.renewCredential('other')).rejects.toMatchObject({ code: 'request_not_found' })
+  })
+})
+
+describe('encryption', () => {
+  test.each(['pid', 'pid-mdoc'] as const)('requires encrypted requests and responses for %s', async (id) => {
+    parties.settings.encryption = 'required'
+    await receivePid(id)
+    expect(parties.credentialRequests).toEqual([{ encrypted: true, responseEncrypted: true }])
+    expect(await wallet.listCredentials()).toHaveLength(1)
+  })
+
+  test('is used when the issuer only supports it, and not otherwise', async () => {
+    await receivePid()
+    parties.settings.encryption = 'supported'
+    await receivePid()
+    expect(parties.credentialRequests.map(({ responseEncrypted }) => responseEncrypted)).toEqual([false, true])
+  })
+
+  test('refuses a response that is not encrypted', async () => {
+    parties.settings.encryption = 'supported'
+    parties.faults.plainCredentialResponse = true
+    await expect(receivePid()).rejects.toMatchObject({ code: 'issuer_error' })
+    expect(await wallet.listCredentials()).toEqual([])
+    expect(stores.keyCount()).toBe(0)
+  })
+})
+
+describe('deferred issuance', () => {
+  const DAYS = 24 * 60 * 60
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    return () => vi.useRealTimers()
+  })
+  const wait = (seconds: number) => vi.setSystemTime(Date.now() + seconds * 1000)
+  const requestPid = async (deferSeconds = 10 * DAYS, configurationId?: ConfigurationId) => {
+    const offer = await wallet.receiveRequest(parties.createOffer({ deferSeconds, configurationId }))
+    return wallet.approve(offer.id)
+  }
+
+  test.each(['pid', 'pid-mdoc'] as const)('receives %s once it is ready', async (configurationId) => {
+    parties.settings.encryption = 'required'
+    const result = await requestPid(12, configurationId)
+    expect(result).toMatchObject({
+      credentials: [],
+      deferred: [{ name: expect.stringContaining('Test PID'), issuerName: 'Test PID Issuer', renewal: false }],
+    })
+    // The tokens are secrets of the server
+    expect(JSON.stringify(result)).not.toMatch(/token|transactionId|instanceKey/)
+    expect(await wallet.listHistory()).toMatchObject([{ status: 'pending' }])
+    // Three for the copies, and the one that the access token is bound to
+    expect(stores.keyCount()).toBe(4)
+
+    // The issuer asked to wait for 5 seconds
+    expect(await wallet.checkDeferred()).toMatchObject({ changed: false, deferred: [{}] })
+    expect(parties.credentialRequests).toHaveLength(1)
+    wait(6)
+    expect(await wallet.checkDeferred()).toMatchObject({ changed: false, deferred: [{}] })
+    expect(parties.credentialRequests).toHaveLength(2)
+
+    wait(7)
+    expect(await wallet.checkDeferred()).toEqual({ changed: true, deferred: [] })
+    expect(await wallet.listCredentials()).toMatchObject([{ unusedCopies: 3 }])
+    expect(await wallet.listHistory()).toMatchObject([{ status: 'completed', type: 'issuance' }])
+    expect(parties.notifications).toEqual([{ event: 'credential_accepted' }])
+    expect(parties.credentialRequests.every(({ responseEncrypted }) => responseEncrypted)).toBe(true)
+    expect(stores.keyCount()).toBe(3)
+  })
+
+  test('asks only once when it is checked twice at the same time', async () => {
+    await requestPid(1)
+    wait(6)
+    const results = await Promise.all([wallet.checkDeferred(), wallet.checkDeferred()])
+    expect(results.filter(({ changed }) => changed)).toHaveLength(1)
+    expect(await wallet.listCredentials()).toHaveLength(1)
+    expect(await wallet.listHistory()).toMatchObject([{ status: 'completed' }])
+  })
+
+  test('requests one copy when the issuer does not defer batches', async () => {
+    parties.settings.deferOneByOne = true
+    await requestPid(1)
+    expect(stores.keyCount()).toBe(2)
+    wait(6)
+    await wallet.checkDeferred()
+    expect(await wallet.listCredentials()).toMatchObject([{ unusedCopies: 1 }])
+  })
+
+  test('gets a new access token when it takes long, and can renew the credential later', async () => {
+    parties.settings.refreshTokens = true
+    await requestPid(2 * DAYS)
+    wait(DAYS)
+    parties.expireAccessTokens()
+    expect(await wallet.checkDeferred()).toMatchObject({ changed: false, deferred: [{}] })
+    // The issuer can also end it early
+    parties.expireAccessTokens()
+    wait(60)
+    expect(await wallet.checkDeferred()).toMatchObject({ changed: false, deferred: [{}] })
+
+    wait(DAYS)
+    parties.expireAccessTokens()
+    expect(await wallet.checkDeferred()).toEqual({ changed: true, deferred: [] })
+    const [credential] = await wallet.listCredentials()
+    expect(credential).toMatchObject({ renewable: true })
+    await wallet.renewCredential(credential?.id ?? '')
+  })
+
+  test('gives up when the access expired, or the issuer refuses', async () => {
+    await requestPid()
+    wait(6)
+    parties.expireAccessTokens()
+    expect(await wallet.checkDeferred()).toEqual({ changed: true, deferred: [] })
+    expect((await wallet.listHistory())[0]).toMatchObject({
+      status: 'failed',
+      reason: expect.stringContaining('expired'),
+    })
+
+    await requestPid()
+    parties.finishDeferred({ denied: true })
+    wait(6)
+    expect(await wallet.checkDeferred()).toEqual({ changed: true, deferred: [] })
+    expect((await wallet.listHistory())[0]).toMatchObject({
+      status: 'failed',
+      reason: 'The issuer does not issue the credential: You are not entitled to it',
+    })
+    expect(stores.keyCount()).toBe(0)
+  })
+
+  test('tries again later when the issuer can not be reached', async () => {
+    await requestPid(1)
+    wait(6)
+    online = false
+    expect(await wallet.checkDeferred()).toMatchObject({ changed: false, deferred: [{}] })
+    online = true
+    expect(await wallet.checkDeferred()).toMatchObject({ changed: false, deferred: [{}] })
+    wait(61)
+    expect(await wallet.checkDeferred()).toEqual({ changed: true, deferred: [] })
+    expect(await wallet.listCredentials()).toHaveLength(1)
+  })
+
+  test('refuses a credential that is not valid', async () => {
+    parties.faults.bindToWrongKey = true
+    await requestPid(1)
+    wait(6)
+    expect(await wallet.checkDeferred()).toEqual({ changed: true, deferred: [] })
+    expect(await wallet.listCredentials()).toEqual([])
+    expect(parties.notifications).toMatchObject([{ event: 'credential_failure' }])
+    expect(stores.keyCount()).toBe(0)
+  })
+
+  test('can be cancelled', async () => {
+    await requestPid()
+    const { deferred } = await wallet.checkDeferred()
+    await wallet.cancelDeferred(deferred[0]?.id ?? '')
+    expect(await wallet.checkDeferred()).toEqual({ changed: false, deferred: [] })
+    expect(await wallet.listHistory()).toMatchObject([{ status: 'cancelled' }])
+    expect(stores.keyCount()).toBe(0)
+  })
+
+  test('keeps a credential while its renewal is deferred', async () => {
+    parties.settings.refreshTokens = true
+    await receivePid()
+    const [before] = await wallet.listCredentials()
+    const id = before?.id ?? ''
+    parties.settings.deferSeconds = 1
+    expect(await wallet.renewCredential(id)).toEqual(before)
+    await expect(wallet.renewCredential(id)).rejects.toThrow('still preparing')
+
+    wait(6)
+    expect(await wallet.checkDeferred()).toEqual({ changed: true, deferred: [] })
+    expect(await wallet.listCredentials()).toMatchObject([{ id, createdAt: before?.createdAt, unusedCopies: 3 }])
+    expect((await wallet.listCredentials())[0]?.renewedAt).toBeGreaterThan(0)
+    expect(stores.keyCount()).toBe(4)
+
+    // Without the credential there is nothing to renew
+    await wallet.renewCredential(id)
+    await wallet.deleteCredential(id)
+    expect((await wallet.checkDeferred()).deferred).toEqual([])
+    expect(stores.keyCount()).toBe(0)
   })
 })
 

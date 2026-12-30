@@ -17,10 +17,10 @@ noted otherwise.
 | ✅  | Batches                                     | Up to 5 copies                                                                                                                               |
 | ✅  | Notifications                               | `credential_accepted` and `credential_failure`, see [Notifications](protocols.md#notifications)                                              |
 | ✅  | Refresh tokens                              | Get new copies of a credential, see [Renewing credentials](protocols.md#renewing-credentials)                                                |
+| ✅  | Deferred issuance                           | While the wallet is open, see [Credentials that take longer](protocols.md#credentials-that-take-longer)                                      |
+| ✅  | Encrypted credential requests and responses | `ECDH-ES`, whenever the issuer supports it, see [Encryption](protocols.md#encryption)                                                        |
 | ⚠️  | Used-up copies                              | Renewed when the issuer allows it. Otherwise the copy that was used least is used again, so verifiers could recognize it                     |
 | ❌  | Notification `credential_deleted`           | Deleting a credential works, but the issuer isn't told                                                                                       |
-| ❌  | Deferred issuance                           |                                                                                                                                              |
-| ❌  | Encrypted credential requests and responses |                                                                                                                                              |
 | ❌  | Starting at the wallet                      | There is no list of issuers: it always begins with an offer                                                                                  |
 | ❌  | Credentials without a key of the wallet     | Refused, as anyone with a copy could use them                                                                                                |
 

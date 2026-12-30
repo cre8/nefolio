@@ -1,8 +1,8 @@
 import { startAuthentication } from '@simplewebauthn/browser'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { claimLabel, displayOf, partyName, unwrap } from '@wallet/client'
+import { claimLabel, deferredMessage, partyName, resultMessage, unwrap } from '@wallet/client'
 import type { ApproveResult, OfferResult, OfferView, PresentationView, RequestView } from '@wallet/core'
-import { BadgeCheck, Check, ExternalLink, Fingerprint, KeyRound } from 'lucide-react'
+import { BadgeCheck, Check, Clock, ExternalLink, Fingerprint, KeyRound } from 'lucide-react'
 import { type FormEvent, Fragment, useEffect, useId, useState } from 'react'
 import { api } from './api.ts'
 import { CredentialCard, StoredCredentialCard } from './credential-card.tsx'
@@ -330,10 +330,12 @@ function Result(props: {
 }) {
   const { verifier, result, onClose } = props
   const redirectUri = result.type === 'presentation' ? result.redirectUri : undefined
+  const deferred = result.type === 'offer' ? result.deferred : []
+  const waiting = result.type === 'offer' && result.credentials.length === 0
 
   return (
     <Sheet
-      title={result.type === 'offer' ? 'Added' : 'Shared'}
+      title={waiting ? 'Requested' : result.type === 'offer' ? 'Added' : 'Shared'}
       onClose={onClose}
       footer={
         <div className="flex gap-3">
@@ -352,13 +354,10 @@ function Result(props: {
     >
       <div className="flex flex-col items-center gap-4 py-6 text-center" role="status">
         <span className="grid size-20 animate-pop place-items-center rounded-full bg-good text-on-good">
-          <Check size={40} strokeWidth={2.5} />
+          {waiting ? <Clock size={40} strokeWidth={2.5} /> : <Check size={40} strokeWidth={2.5} />}
         </span>
-        <p className="text-balance text-lg">
-          {result.type === 'offer'
-            ? `${result.credentials.map((credential) => displayOf(credential).name).join(', ')} is now in your wallet.`
-            : `${verifier ?? 'The verifier'} received your data.`}
-        </p>
+        <p className="text-balance text-lg">{resultMessage(result, verifier)}</p>
+        {!waiting && deferred.length > 0 && <p className="text-balance text-muted">{deferredMessage(deferred)}</p>}
       </div>
       {result.type === 'offer' &&
         result.credentials.map((credential) => (

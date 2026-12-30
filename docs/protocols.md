@@ -36,6 +36,28 @@ The token is bound to the key that the credential was received with (DPoP and wa
 key. It is stored unprotected, like the other keys. An issuer can learn from a renewal that the copies were used, but not
 where. Credentials from before the wallet kept refresh tokens have to be received again once.
 
+## Credentials that take longer
+
+An issuer can need time to prepare a credential, for example when somebody has to approve it. The overview then shows that
+it is still being prepared, and the wallet asks for it again as often as the issuer allows. **It only does that while the
+overview is open**, as the server does nothing by itself.
+
+- The access token usually expires long before the credential is ready, so the issuer should also return a refresh token.
+  Without one the wallet has to give up when the access expired.
+- When the issuer refuses the credential, or what it sends is not valid, the activity shows why.
+- When the issuer can't be reached, the wallet tries again a minute later.
+- Some issuers, such as EUDIPLO, only accept one key for a credential that they defer. The wallet first asks for a batch,
+  and when the issuer answers `invalid_proof` once more with one key.
+- A renewal can be deferred as well. The credential stays usable until the new one is there.
+
+To try it, use `curl "http://localhost:3100/offer?deferred=30"` for a credential that is ready after 30 seconds.
+
+## Encryption
+
+When an issuer supports encrypted credential responses, the wallet asks for them, also when the issuer doesn't require it.
+The request is then encrypted too, so that nobody in between can replace the key. That key is new for each request and is
+never stored. A response that is not encrypted although the wallet asked for it is refused.
+
 ## Trust
 
 The setting `TRUST_LISTS` has the URLs of Lists of Trusted Entities (ETSI TS 119 602), signed as a compact JWS, with

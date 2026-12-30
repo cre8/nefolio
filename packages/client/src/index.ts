@@ -1,5 +1,6 @@
 export type * from '@wallet/core'
 export * from './card.ts'
+export * from './deferred.ts'
 export * from './format.ts'
 export * from './history.ts'
 export * from './renewal.ts'

@@ -5,6 +5,7 @@ import { History, ScanLine, Settings as SettingsIcon, WalletCards } from 'lucide
 import { useEffect, useState } from 'react'
 import { api, auth } from './api.ts'
 import { Credentials } from './credentials.tsx'
+import { DeferredCredentials } from './deferred.tsx'
 import { finishExtensionRequest, onExtensionRequest } from './extension.ts'
 import { Activity } from './history.tsx'
 import { PasteLink, Scanner } from './receive-request.tsx'
@@ -70,7 +71,12 @@ function Home({ name }: { name: string }) {
       </header>
 
       <main className={`flex-1 px-5 ${tab === 'overview' ? 'pb-24' : 'pb-6'}`}>
-        {tab === 'overview' && <Credentials />}
+        {tab === 'overview' && (
+          <>
+            <Credentials />
+            <DeferredCredentials />
+          </>
+        )}
         {tab === 'activity' && <Activity />}
         {tab === 'settings' && <Settings />}
       </main>

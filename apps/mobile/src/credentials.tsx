@@ -51,12 +51,16 @@ function useAutomaticRenewal(credentials: CredentialView[] = []) {
   useEffect(() => {
     const due = takeDueForRenewal(credentials)
     if (due.length === 0) return
-    Promise.allSettled(due.map(({ id }) => unwrap(api.credentials[':id'].renew.$post({ param: { id } })))).then(
-      (results) => {
-        for (const result of results) if (result.status === 'rejected') console.warn('Not renewed:', result.reason)
-        return queryClient.invalidateQueries({ queryKey: ['credentials'] })
+    const renew = async () => {
+      // One after the other, as credentials of the same offer can share a refresh token that can be used once
+      for (const { id } of due) {
+        await unwrap(api.credentials[':id'].renew.$post({ param: { id } })).catch((error) =>
+          console.warn('Not renewed:', error)
+        )
       }
-    )
+      await queryClient.invalidateQueries({ queryKey: ['credentials'] })
+    }
+    renew()
   }, [credentials, queryClient])
 }
 

@@ -11,6 +11,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { api, auth } from './api.ts'
 import { Credentials, useCredentialList } from './credentials.tsx'
 import { registerCredentials } from './dc-api.ts'
+import { DeferredCredentials } from './deferred.tsx'
 import { Activity } from './history.tsx'
 import { type IncomingLink, useIncomingLink } from './links.ts'
 import { queryClient } from './query-client.ts'
@@ -128,7 +129,12 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
           style={{ flex: 1 }}
           contentContainerStyle={[styles.content, tab === 'overview' && { paddingBottom: 96 }]}
         >
-          {tab === 'overview' && <Credentials />}
+          {tab === 'overview' && (
+            <>
+              <Credentials />
+              <DeferredCredentials />
+            </>
+          )}
           {tab === 'activity' && <Activity />}
           {tab === 'settings' && <Settings />}
         </ScrollView>

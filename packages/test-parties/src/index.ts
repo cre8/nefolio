@@ -2,6 +2,7 @@ import { type Context, Hono } from 'hono'
 import { html } from 'hono/html'
 import {
   base64url,
+  CompactEncrypt,
   type CryptoKey,
   calculateJwkThumbprint,
   compactDecrypt,
@@ -50,6 +51,8 @@ export interface OfferOptions {
   configurationId?: ConfigurationId
   /** With `authorization_code` or `none` the user has to sign in at the issuer. */
   grant?: 'pre-authorized_code' | 'authorization_code' | 'none'
+  /** Issue the credential only after this time. */
+  deferSeconds?: number
 }
 
 export interface PresentationRequestOptions {
@@ -115,6 +118,9 @@ interface Session {
   authorization?: string
 }
 
+/** In seconds. */
+const DEFERRAL_INTERVAL = 5
+
 export interface TestPartiesOptions {
   baseUrl: string
   batchSize?: number
@@ -144,11 +150,16 @@ export async function createTestParties(options: TestPartiesOptions) {
   const mdocIssuer = await createMdocIssuer(authorities.pid)
   const requestObjects = new Map<string, Record<string, unknown>>()
 
-  const codes = new Map<string, { txCode?: string; configurationId: ConfigurationId }>()
+  const codes = new Map<string, { txCode?: string; configurationId: ConfigurationId; deferSeconds?: number }>()
   const issuerStates = new Set<string>()
   const authorizationRequests = new Map<string, Record<string, string>>()
   const authorizationCodes = new Map<string, { request: Record<string, string>; configurationId: ConfigurationId }>()
-  const accessTokens = new Map<string, { jkt: string; configurationId: ConfigurationId; identifier?: string }>()
+  const accessTokens = new Map<
+    string,
+    { jkt: string; configurationId: ConfigurationId; identifier?: string; deferSeconds?: number }
+  >()
+  /** The credentials that are not ready yet, by their `transaction_id`. */
+  const transactions = new Map<string, { jkt: string; readyAt: number; denied?: boolean; credentials: unknown[] }>()
   const refreshTokens = new Map<string, { jkt: string; configurationId: ConfigurationId; identifier?: string }>()
   const nonces = new Set<string>()
   /** The access token that each `notification_id` was issued with. */
@@ -165,7 +176,11 @@ export async function createTestParties(options: TestPartiesOptions) {
     /** Return the user as if they signed in at another issuer. */
     wrongAuthorizationIssuer: false,
     rejectNotifications: false,
+    /** Ignore that the wallet asked for an encrypted response. */
+    plainCredentialResponse: false,
   })
+  /** How the wallet sent the requests for credentials. */
+  const credentialRequests: { encrypted: boolean; responseEncrypted: boolean }[] = []
 
   /** How the authorization server authenticates the wallet. It always accepts a wallet attestation. */
   const settings = {
@@ -180,6 +195,12 @@ export async function createTestParties(options: TestPartiesOptions) {
     scopes: true,
     /** Let the wallet renew credentials. */
     refreshTokens: false,
+    /** Encrypted credential requests and responses. */
+    encryption: 'none' as 'none' | 'supported' | 'required',
+    /** Only issue credentials after this time. */
+    deferSeconds: undefined as number | undefined,
+    /** Refuse a batch for a credential that is deferred, as EUDIPLO does. */
+    deferOneByOne: false,
     /** Without it the credentials belong to whoever has them. */
     keyBinding: true,
     /** How long credentials are valid. */
@@ -230,6 +251,33 @@ export async function createTestParties(options: TestPartiesOptions) {
       return c.json({ error: 'invalid_client' }, 401)
     }
     return jkt
+  }
+
+  /** Reads a request that can be encrypted. `respond` encrypts the response when the wallet asked for that. */
+  async function readCredentialRequest<T>(c: Context) {
+    const encrypted = c.req.header('Content-Type') === 'application/jwt'
+    const body = await c.req.text()
+    const text = encrypted
+      ? new TextDecoder().decode((await compactDecrypt(body, encryptionKey.privateKey)).plaintext)
+      : body
+    const request = JSON.parse(text) as T & { credential_response_encryption?: { jwk: JWK; enc: string } }
+    const encryption = request.credential_response_encryption
+    credentialRequests.push({ encrypted, responseEncrypted: encryption !== undefined })
+    const allowed =
+      settings.encryption === 'none'
+        ? !encrypted && !encryption
+        : settings.encryption === 'required'
+          ? encrypted && encryption
+          : encrypted || !encryption
+    const respond = async (response: Record<string, unknown>, status: 200 | 202 = 200) => {
+      if (!encryption || faults.plainCredentialResponse) return c.json(response, status)
+      const { jwk, enc } = encryption
+      const jwe = await new CompactEncrypt(new TextEncoder().encode(JSON.stringify(response)))
+        .setProtectedHeader({ alg: String(jwk.alg), enc })
+        .encrypt(await importJWK(jwk, jwk.alg))
+      return c.body(jwe, status, { 'Content-Type': 'application/jwt' })
+    }
+    return { request, respond, error: allowed ? undefined : 'invalid_encryption_parameters' }
   }
 
   /** The credential that the wallet asks authorization for. */
@@ -379,6 +427,21 @@ export async function createTestParties(options: TestPartiesOptions) {
         credential_endpoint: `${issuerUrl}/credential`,
         nonce_endpoint: `${issuerUrl}/nonce`,
         notification_endpoint: `${issuerUrl}/notification`,
+        deferred_credential_endpoint: `${issuerUrl}/deferred`,
+        ...(settings.encryption === 'none'
+          ? {}
+          : {
+              credential_request_encryption: {
+                jwks: { keys: [{ ...encryptionKey.publicJwk, use: 'enc', alg: 'ECDH-ES' }] },
+                enc_values_supported: ['A256GCM'],
+                encryption_required: settings.encryption === 'required',
+              },
+              credential_response_encryption: {
+                alg_values_supported: ['ECDH-ES'],
+                enc_values_supported: ['A128GCM'],
+                encryption_required: settings.encryption === 'required',
+              },
+            }),
         display: [{ name: 'Test PID Issuer', locale: 'en' }],
         ...(batchSize > 1 ? { batch_credential_issuance: { batch_size: batchSize } } : {}),
         credential_configurations_supported: {
@@ -614,8 +677,8 @@ export async function createTestParties(options: TestPartiesOptions) {
         return c.json({ error: 'invalid_grant' }, 400)
       }
       codes.delete(code)
-      const { configurationId } = grant
-      accessTokens.set(accessToken, { jkt, configurationId })
+      const { configurationId, deferSeconds } = grant
+      accessTokens.set(accessToken, { jkt, configurationId, deferSeconds })
       return c.json({
         access_token: accessToken,
         token_type: 'DPoP',
@@ -634,11 +697,12 @@ export async function createTestParties(options: TestPartiesOptions) {
       const token = accessTokens.get(accessToken)
       if (token?.jkt !== jkt) return c.json({ error: 'invalid_token' }, 401)
 
-      const request = await c.req.json<{
+      const { request, respond, error } = await readCredentialRequest<{
         credential_configuration_id?: string
         credential_identifier?: string
         proofs?: { jwt?: string[]; attestation?: string[] }
-      }>()
+      }>(c)
+      if (error) return c.json({ error }, 400)
       const attestationProof = token.configurationId === 'pid-attestation-proof'
       const proofs = (attestationProof ? request.proofs?.attestation : request.proofs?.jwt) ?? []
       if (
@@ -649,6 +713,11 @@ export async function createTestParties(options: TestPartiesOptions) {
         proofs.length > batchSize
       ) {
         return c.json({ error: 'invalid_credential_request' }, 400)
+      }
+
+      const { deferSeconds = settings.deferSeconds } = token
+      if (deferSeconds !== undefined && settings.deferOneByOne && proofs.length > 1) {
+        return c.json({ error: 'invalid_proof', error_description: 'Exactly one key proof is required' }, 400)
       }
 
       const usedNonces = new Set<string>()
@@ -682,9 +751,33 @@ export async function createTestParties(options: TestPartiesOptions) {
       // Nothing says that they are in the order of the keys
       credentials.reverse()
       for (const nonce of usedNonces) nonces.delete(nonce)
+      if (deferSeconds !== undefined) {
+        const id = randomId()
+        transactions.set(id, { jkt, readyAt: Date.now() + deferSeconds * 1000, credentials })
+        return respond({ transaction_id: id, interval: DEFERRAL_INTERVAL }, 202)
+      }
       const notificationId = randomId()
       notificationIds.set(notificationId, accessToken)
-      return c.json({ credentials, notification_id: notificationId })
+      return respond({ credentials, notification_id: notificationId })
+    })
+    .post('/issuer/deferred', async (c) => {
+      const accessToken = c.req.header('Authorization')?.replace(/^DPoP /, '') ?? ''
+      const jkt = await verifyDpop(c.req.header('DPoP'), 'POST', `${issuerUrl}/deferred`, accessToken)
+      if (accessTokens.get(accessToken)?.jkt !== jkt) return c.json({ error: 'invalid_token' }, 401)
+
+      const { request, respond, error } = await readCredentialRequest<{ transaction_id?: string }>(c)
+      if (error) return c.json({ error }, 400)
+      const id = request.transaction_id ?? ''
+      const transaction = transactions.get(id)
+      if (transaction?.jkt !== jkt) return c.json({ error: 'invalid_transaction_id' }, 400)
+      if (transaction.denied) {
+        return c.json({ error: 'credential_request_denied', error_description: 'You are not entitled to it' }, 400)
+      }
+      if (transaction.readyAt > Date.now()) return respond({ transaction_id: id, interval: DEFERRAL_INTERVAL }, 202)
+      transactions.delete(id)
+      const notificationId = randomId()
+      notificationIds.set(notificationId, accessToken)
+      return respond({ credentials: transaction.credentials, notification_id: notificationId })
     })
     .post('/issuer/notification', async (c) => {
       const accessToken = c.req.header('Authorization')?.replace(/^DPoP /, '') ?? ''
@@ -733,9 +826,9 @@ export async function createTestParties(options: TestPartiesOptions) {
   const outcome = (id: string): PresentationOutcome => sessions.get(id)?.outcome ?? { status: 'pending' }
 
   function createOffer(options: OfferOptions = {}): string {
-    const { txCode, configurationId = 'pid', grant = 'pre-authorized_code' } = options
+    const { txCode, configurationId = 'pid', grant = 'pre-authorized_code', deferSeconds } = options
     const code = randomId()
-    if (grant === 'pre-authorized_code') codes.set(code, { txCode, configurationId })
+    if (grant === 'pre-authorized_code') codes.set(code, { txCode, configurationId, deferSeconds })
     if (grant === 'authorization_code') issuerStates.add(code)
     const grants = {
       'pre-authorized_code': {
@@ -862,6 +955,12 @@ export async function createTestParties(options: TestPartiesOptions) {
     faults,
     /** What the wallet told the issuer about the credentials it issued. */
     notifications,
+    credentialRequests,
+    /** Makes the deferred credentials ready, or refuses them. */
+    finishDeferred({ denied = false } = {}) {
+      for (const transaction of transactions.values()) Object.assign(transaction, { readyAt: 0, denied })
+    },
+    expireAccessTokens: () => accessTokens.clear(),
     settings,
     attestations,
     trustListUrls: trust.trustListUrls,

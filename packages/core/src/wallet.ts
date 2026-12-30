@@ -5,7 +5,7 @@ import { createCallbacks, randomId, type WalletFetch } from './callbacks.ts'
 import { WalletError } from './error.ts'
 import type { CredentialFormats } from './format.ts'
 import { describeClaims, offered, presented, stored } from './history.ts'
-import { IssuanceFlow, keyIdsOf } from './issuance.ts'
+import { IssuanceFlow, type ReceivedCredentials } from './issuance.ts'
 import { MdocFormat } from './mdoc.ts'
 import { PresentationFlow, type PresentationSelection, selectedOptions, userClaims } from './presentation.ts'
 import { SdJwtVcFormat } from './sd-jwt-vc.ts'
@@ -17,6 +17,8 @@ import type {
   CredentialView,
   DcApiRequest,
   DcApiResponse,
+  DeferredCredential,
+  DeferredView,
   HistoryEntry,
   KeyStore,
   OfferResult,
@@ -182,17 +184,20 @@ export class Wallet {
   }
 
   /** Receives credentials, and keeps in the history how that went. */
-  private async issue(request: { view: OfferView }, receive: () => Promise<StoredCredential[]>): Promise<OfferResult> {
-    const credentials = await this.logFailure(request, receive)
+  private async issue(request: { view: OfferView }, receive: () => Promise<ReceivedCredentials>): Promise<OfferResult> {
+    const { credentials, deferred } = await this.logFailure(request, receive)
     const views = credentials.map((credential) => this.toView(credential))
-    await this.log({
-      id: request.view.id,
-      type: 'issuance',
-      status: 'completed',
-      party: request.view.issuer,
-      credentials: views.map((view) => ({ ...stored(view), claims: describeClaims(view.claims, view.claimLabels) })),
-    })
-    return { type: 'offer', credentials: views }
+    if (views.length > 0) {
+      await this.log({
+        id: request.view.id,
+        type: 'issuance',
+        status: 'completed',
+        party: request.view.issuer,
+        credentials: views.map(issuedEntry),
+      })
+    }
+    for (const credential of deferred) await this.logDeferred(credential, { status: 'pending' })
+    return { type: 'offer', credentials: views, deferred: deferred.map(deferredView) }
   }
 
   private async logFailure<T>({ view }: { view: OfferView }, action: () => Promise<T>): Promise<T> {
@@ -204,6 +209,22 @@ export class Wallet {
       await this.log({ id: view.id, type: 'issuance', status: 'failed', reason, party: view.issuer, credentials })
       throw error
     }
+  }
+
+  /** The entry of a deferred credential is replaced when it is known what became of it. */
+  private logDeferred(
+    { id, name, format, claims, issuer, renews }: DeferredCredential,
+    outcome: Pick<HistoryEntry, 'status' | 'reason'> & Partial<Pick<HistoryEntry, 'credentials'>>
+  ): Promise<void> {
+    const renewed = renews ? true : undefined
+    return this.log({
+      id,
+      type: 'issuance',
+      renewed,
+      party: issuer,
+      credentials: [{ name, format, claims }],
+      ...outcome,
+    })
   }
 
   private log(entry: Omit<HistoryEntry, 'createdAt'>): Promise<void> {
@@ -328,6 +349,10 @@ export class Wallet {
     const credential = (await this.storage.listCredentials()).find((credential) => credential.id === id)
     if (!credential) throw new WalletError('request_not_found', 'The credential does not exist')
     const renewed = await this.issuance.renew(credential)
+    if ('transactionId' in renewed) {
+      await this.logDeferred(renewed, { status: 'pending' })
+      return this.toView(credential)
+    }
     const view = this.toView(renewed)
     await this.log({
       id: await randomId(this.crypto),
@@ -335,21 +360,57 @@ export class Wallet {
       renewed: true,
       status: 'completed',
       party: { identifier: view.credentialIssuer, name: view.issuerName, trust: view.trust },
-      credentials: [{ ...stored(view), claims: describeClaims(view.claims, view.claimLabels) }],
+      credentials: [issuedEntry(view)],
     })
     return view
   }
 
+  /**
+   * Asks the issuers again for the credentials that they needed more time for, when it is time to. The client has to
+   * call it, as the wallet does nothing by itself.
+   */
+  async checkDeferred(): Promise<{ deferred: DeferredView[]; changed: boolean }> {
+    let changed = false
+    // One after the other, as credentials of the same offer can share a refresh token that can be used once
+    for (const { id, nextCheckAt } of await this.storage.listDeferred()) {
+      if (nextCheckAt > Date.now()) continue
+      const deferred = await this.storage.claimDeferred(id, Date.now() + MINUTE_MS)
+      if (!deferred) continue
+      const result = await this.issuance.checkDeferred(deferred)
+      if (result.status === 'pending') continue
+
+      changed = true
+      await this.forgetDeferred(deferred)
+      if (result.status === 'failed') await this.logDeferred(deferred, result)
+      else {
+        const credentials = [issuedEntry(this.toView(result.credential))]
+        await this.logDeferred(deferred, { status: 'completed', credentials })
+      }
+    }
+    return { deferred: (await this.storage.listDeferred()).map(deferredView), changed }
+  }
+
+  /** Stops asking for a credential that the issuer is still preparing. The issuer is not told. */
+  async cancelDeferred(id: string): Promise<void> {
+    const deferred = (await this.storage.listDeferred()).find((credential) => credential.id === id)
+    if (!deferred) return
+    await this.forgetDeferred(deferred)
+    await this.logDeferred(deferred, { status: 'cancelled' })
+  }
+
+  private async forgetDeferred({ id, keys, instanceKey }: DeferredCredential): Promise<void> {
+    await this.storage.deleteDeferred(id)
+    await this.issuance.releaseKeys([...keys, instanceKey])
+  }
+
   async deleteCredential(id: string): Promise<void> {
-    const credentials = await this.storage.listCredentials()
-    const credential = credentials.find((credential) => credential.id === id)
+    const credential = (await this.storage.listCredentials()).find((credential) => credential.id === id)
     if (!credential) return
     await this.storage.deleteCredential(id)
-    // Credentials of the same offer are renewed with the same key
-    const needed = new Set(credentials.filter((other) => other !== credential).flatMap(keyIdsOf))
-    const unneeded = keyIdsOf(credential).filter((keyId) => !needed.has(keyId))
-    await Promise.all(unneeded.map((keyId) => this.keys.delete(keyId)))
-    const { credentialIssuer: identifier, issuerName: name, trust } = credential
+    const { copies, refresh, credentialIssuer: identifier, issuerName: name, trust } = credential
+    await this.issuance.releaseKeys([...copies, ...(refresh ? [refresh.instanceKey] : [])])
+    const renewal = (await this.storage.listDeferred()).find(({ renews }) => renews === id)
+    if (renewal) await this.cancelDeferred(renewal.id)
     await this.log({
       id: await randomId(this.crypto),
       type: 'deletion',
@@ -376,5 +437,25 @@ export class Wallet {
       unusedCopies: copies.filter(({ uses }) => uses === 0).length,
       validUntil: this.formats[credential.format].inspect(copies[0]?.encoded ?? '').validUntil?.getTime(),
     }
+  }
+}
+
+const issuedEntry = (view: CredentialView) => ({
+  ...stored(view),
+  claims: describeClaims(view.claims, view.claimLabels),
+})
+
+const deferredView = (deferred: DeferredCredential): DeferredView => {
+  const { id, createdAt, nextCheckAt, name, format, display, issuer, renews } = deferred
+  return {
+    id,
+    createdAt,
+    nextCheckAt,
+    name,
+    format,
+    display,
+    issuerName: issuer.name,
+    credentialIssuer: issuer.identifier,
+    renewal: renews !== undefined,
   }
 }

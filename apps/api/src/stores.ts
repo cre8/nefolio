@@ -1,7 +1,7 @@
 import type { KeyStore, WalletStorage } from '@wallet/core'
 import { generateEs256KeyPair, signEs256 } from '@wallet/core/webcrypto'
-import { and, asc, desc, eq, inArray, lt } from 'drizzle-orm'
-import { credential, type Database, historyEntry, holderKey, pendingRequest } from './schema.ts'
+import { and, asc, desc, eq, inArray, lt, lte } from 'drizzle-orm'
+import { credential, type Database, deferredCredential, historyEntry, holderKey, pendingRequest } from './schema.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -10,6 +10,7 @@ export function createStores(db: Database, userId: string): { storage: WalletSto
   const ownKey = (id: string) => and(eq(holderKey.userId, userId), eq(holderKey.id, id))
   const ownCredential = (id: string) => and(eq(credential.userId, userId), eq(credential.id, id))
 
+  const ownDeferred = (id: string) => and(eq(deferredCredential.userId, userId), eq(deferredCredential.id, id))
   const ownRequest = (id: string) => and(eq(pendingRequest.userId, userId), eq(pendingRequest.id, id))
 
   return {
@@ -47,6 +48,34 @@ export function createStores(db: Database, userId: string): { storage: WalletSto
       },
       async deleteCredential(id) {
         await db.delete(credential).where(ownCredential(id))
+      },
+      async listDeferred() {
+        const rows = await db
+          .select()
+          .from(deferredCredential)
+          .where(eq(deferredCredential.userId, userId))
+          .orderBy(asc(deferredCredential.createdAt))
+        return rows.map(({ data, nextCheckAt }) => ({ ...data, nextCheckAt }))
+      },
+      async saveDeferred({ nextCheckAt, ...data }) {
+        await db
+          .insert(deferredCredential)
+          .values({ id: data.id, userId, data, nextCheckAt, createdAt: data.createdAt })
+          .onConflictDoUpdate({
+            target: [deferredCredential.userId, deferredCredential.id],
+            set: { data, nextCheckAt },
+          })
+      },
+      async claimDeferred(id, nextCheckAt) {
+        const [row] = await db
+          .update(deferredCredential)
+          .set({ nextCheckAt })
+          .where(and(ownDeferred(id), lte(deferredCredential.nextCheckAt, Date.now())))
+          .returning()
+        return row && { ...row.data, nextCheckAt }
+      },
+      async deleteDeferred(id) {
+        await db.delete(deferredCredential).where(ownDeferred(id))
       },
       async saveRequest(data) {
         // Requests that were never answered, of all users
