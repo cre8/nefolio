@@ -1,4 +1,4 @@
-import { cardLook, FORMAT_NAMES, guilloche, imageUrl, type Problem, partyName, problemLabel } from '@wallet/client'
+import { cardLook, guilloche, imageUrl, type Problem, partyName, problemLabel } from '@wallet/client'
 import type { CredentialDisplay, CredentialFormatId, CredentialView } from '@wallet/core'
 import { useState } from 'react'
 
@@ -76,9 +76,11 @@ export function CredentialCard({ images, name, format, issuer, claims, display, 
             <p className="truncate text-sm">{issuer}</p>
           </div>
         </div>
-        <span className="shrink-0 rounded-full bg-black/60 px-2.5 py-1 font-medium text-white text-xs">
-          {problem ? problemLabel(problem) : FORMAT_NAMES[format]}
-        </span>
+        {problem && (
+          <span className="shrink-0 rounded-full bg-black/60 px-2.5 py-1 font-medium text-white text-xs">
+            {problemLabel(problem)}
+          </span>
+        )}
       </div>
       {background ? (
         // Below the name and not behind it, and all of it, as most of these images are a whole card with a logo and text

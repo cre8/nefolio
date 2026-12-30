@@ -4,7 +4,6 @@ import {
   type CredentialFormatId,
   type CredentialView,
   cardLook,
-  FORMAT_NAMES,
   guilloche,
   imageUrl,
   type Problem,
@@ -48,7 +47,7 @@ export function CredentialCard(props: {
   display?: CredentialDisplay[]
   problem?: Problem
 }) {
-  const { images, format, issuer, problem } = props
+  const { images, issuer, problem } = props
   const { look, seed, holder, color, textColor } = cardLook(props)
   // They may be gone by now
   const [failed, setFailed] = useState<string[]>([])
@@ -79,11 +78,13 @@ export function CredentialCard(props: {
             {issuer}
           </Text>
         </View>
-        <View style={styles.badge}>
-          <Text size="xs" weight="500" style={{ color: '#fff' }}>
-            {problem ? problemLabel(problem) : FORMAT_NAMES[format]}
-          </Text>
-        </View>
+        {problem && (
+          <View style={styles.badge}>
+            <Text size="xs" weight="500" style={{ color: '#fff' }}>
+              {problemLabel(problem)}
+            </Text>
+          </View>
+        )}
       </View>
       {background ? (
         // Below the name and not behind it, and all of it, as most of these images are a whole card with a logo and text
