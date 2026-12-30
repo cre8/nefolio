@@ -247,8 +247,9 @@ What is not checked:
 The server is also the wallet provider: it attests its own wallets, with the claims of the EUDI technical specification
 [TS3](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications).
 
-- **Wallet attestation**: sent when the authorization server supports `attest_jwt_client_auth`. Each issuance uses a new
-  key, which is also the DPoP key.
+- **Wallet attestation**: sent when the authorization server supports `attest_jwt_client_auth` or
+  `attest_jwt_client_auth_dpop`. With the second one, the DPoP proof also proves that the wallet has the attested key. When
+  the server supports both, the wallet uses the first one. Each issuance uses a new key, which is also the DPoP key.
 - **Key attestation**: sent when the credential requires it, in a `jwt` proof or as an `attestation` proof. It covers the
   whole batch.
 
@@ -256,6 +257,5 @@ An issuer that checks them has to trust the certificate of your server first. Do
 or from `/api/wallet-provider/certificate.pem`. It is created on first use and kept in the database.
 
 The attestations say what the issuer wants to hear: the first `key_storage` and `user_authentication` level it accepts,
-although the keys are software keys that the server can use by itself. The status list they refer to never revokes anything. Issuers that only
-support `attest_jwt_client_auth_dpop` don't get a wallet attestation, and the wallet doesn't check that an access token is
-bound to its DPoP key.
+although the keys are software keys that the server can use by itself. The status list they refer to never revokes anything.
+The wallet doesn't check that an access token is bound to its DPoP key.

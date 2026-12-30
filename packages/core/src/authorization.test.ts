@@ -68,6 +68,17 @@ test.each(['authorization_code', 'none'] as const)(
   }
 )
 
+test('signs in with a wallet attestation and only the DPoP proof', async () => {
+  parties.settings.requireWalletAttestation = true
+  parties.settings.walletAttestationMethod = 'attest_jwt_client_auth_dpop'
+  const url = await authorize()
+  const result = await wallet.completeAuthorization(await parties.signIn(url))
+  expect(result.credentials).toMatchObject([{ name: 'Test PID' }])
+  const [, pushed, token] = parties.attestations.wallet
+  expect(parties.attestations.wallet).toHaveLength(3)
+  expect(pushed?.cnf).toEqual(token?.cnf)
+})
+
 test('tells the website that passed on the offer once the user signed in', async () => {
   const offer = parties.createDcApiOffer({ grant: 'authorization_code' })
   const { id } = await wallet.receiveDcApiRequest({ ...offer, origin: 'https://shop.example' })
