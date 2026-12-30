@@ -36,6 +36,8 @@ import type {
 type OfferRequest = Extract<PendingRequest, { type: 'offer' }>
 type AuthorizationRequest = Extract<PendingRequest, { type: 'authorization' }>
 type AccessToken = Awaited<ReturnType<Openid4vciClient['retrievePreAuthorizedCodeAccessTokenFromOffer']>>
+/** What came of one credential request. */
+type Received = { token: AccessToken; notificationId?: string; credential?: StoredCredential }
 type Offer = Pick<OfferRequest, 'offer' | 'issuerMetadata' | 'view'>
 
 /** How many copies of a credential are requested when the issuer supports batches. */
@@ -290,7 +292,9 @@ export class IssuanceFlow {
       return key
     }
 
+    const received: Received[] = []
     const credentials: StoredCredential[] = []
+    const saved = new Set<StoredCredential>()
     try {
       await withErrorCode('issuer_error', 'The credential could not be received', async () => {
         const authorizationServer = authorizationServerFor({ offer, issuerMetadata })
@@ -298,18 +302,63 @@ export class IssuanceFlow {
         const token = await retrieveToken(client, this.dpopFor(authorizationServer, instanceKey))
 
         for (const granted of grantedCredentials(offer, token)) {
-          credentials.push(
-            await this.retrieve({ issuerMetadata, issuerName: view.issuer.name, ...granted, token, createKey })
-          )
+          const response: Received = { token }
+          received.push(response)
+          response.credential = await this.retrieve({
+            issuerMetadata,
+            issuerName: view.issuer.name,
+            ...granted,
+            token,
+            createKey,
+            onResponse: ({ notification_id }) => {
+              response.notificationId = notification_id
+            },
+          })
+          credentials.push(response.credential)
         }
       })
+      for (const credential of credentials) {
+        await storage.saveCredential(credential)
+        saved.add(credential)
+      }
+      await this.notify(issuerMetadata, received, saved)
+      return credentials
+    } catch (error) {
+      const reason = error instanceof WalletError ? error.message : 'The credential could not be saved'
+      await this.notify(issuerMetadata, received, saved, reason)
+      throw error
     } finally {
-      const used = new Set(credentials.flatMap(({ copies }) => copies.map(({ keyId }) => keyId)))
+      // After the notifications, which are signed with the instance key
+      const used = new Set([...saved].flatMap(({ copies }) => copies.map(({ keyId }) => keyId)))
       await Promise.all(createdKeys.filter(({ keyId }) => !used.has(keyId)).map(({ keyId }) => keys.delete(keyId)))
     }
+  }
 
-    for (const credential of credentials) await storage.saveCredential(credential)
-    return credentials
+  /** Tells the issuer what became of the credentials it issued. That is only a courtesy, so it never fails. */
+  private async notify(
+    issuerMetadata: IssuerMetadataResult,
+    received: Received[],
+    saved: Set<StoredCredential>,
+    reason?: string
+  ): Promise<void> {
+    if (!issuerMetadata.credentialIssuer.notification_endpoint) return
+    await Promise.allSettled(
+      received.map(async ({ notificationId, token, credential }) => {
+        if (!notificationId) return
+        const accepted = credential !== undefined && saved.has(credential)
+        await this.options.client.sendNotification({
+          issuerMetadata,
+          accessToken: token.accessTokenResponse.access_token,
+          dpop: token.dpop,
+          notification: {
+            notificationId,
+            event: accepted ? 'credential_accepted' : 'credential_failure',
+            // The only characters that are allowed
+            eventDescription: accepted ? undefined : reason?.replace(/[^\x20\x21\x23-\x5b\x5d-\x7e]/g, '?'),
+          },
+        })
+      })
+    )
   }
 
   /** The host of the page where the user signs in. */
@@ -413,6 +462,7 @@ export class IssuanceFlow {
     credentialIdentifier?: string
     token: AccessToken
     createKey: () => Promise<KeyRef>
+    onResponse: (response: { notification_id?: string }) => void
   }): Promise<StoredCredential> {
     const { issuerMetadata, configurationId, credentialIdentifier, token, createKey } = options
     const { callbacks, client, formats, trust } = this.options
@@ -438,6 +488,7 @@ export class IssuanceFlow {
       dpop: token.dpop,
       proofs: await this.createProofs({ issuerMetadata, configurationId, nonce, keys: unusedKeys }),
     })
+    options.onResponse(credentialResponse)
     const issued =
       credentialResponse.credentials ?? (credentialResponse.credential ? [credentialResponse.credential] : [])
     if (issued.length === 0) throw new WalletError('unsupported', 'Deferred issuance is not supported')

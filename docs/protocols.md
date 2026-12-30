@@ -14,6 +14,15 @@ Many issuers only accept clients they know. Register these there:
 - **Client ID**: `nefolio`, or what you set as `CLIENT_ID`
 - **Redirect URI**: the origin of the wallet with `/callback`, such as `https://wallet.example/callback`
 
+## Notifications
+
+When the issuer has a notification endpoint and returned a `notification_id`, the wallet tells it what became of the
+credential: `credential_accepted` once it is saved, or `credential_failure` with the reason when a check or saving it
+failed. The user keeps the credential when the notification fails.
+
+Nothing is sent when the user declines an offer, as nothing was issued then, or deletes a credential later, as the
+wallet doesn't keep the access token.
+
 ## Trust
 
 The setting `TRUST_LISTS` has the URLs of Lists of Trusted Entities (ETSI TS 119 602), signed as a compact JWS, with

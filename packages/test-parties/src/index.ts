@@ -150,6 +150,9 @@ export async function createTestParties(options: TestPartiesOptions) {
   const authorizationCodes = new Map<string, { request: Record<string, string>; configurationId: ConfigurationId }>()
   const accessTokens = new Map<string, { jkt: string; configurationId: ConfigurationId; identifier?: string }>()
   const nonces = new Set<string>()
+  /** The access token that each `notification_id` was issued with. */
+  const notificationIds = new Map<string, string>()
+  const notifications: { event: string; event_description?: string }[] = []
   const challenges = new Set<string>()
   const sessions = new Map<string, Session>()
 
@@ -160,6 +163,7 @@ export async function createTestParties(options: TestPartiesOptions) {
     invalidRequestSignature: false,
     /** Return the user as if they signed in at another issuer. */
     wrongAuthorizationIssuer: false,
+    rejectNotifications: false,
   })
 
   /** How the authorization server authenticates the wallet. It always accepts a wallet attestation. */
@@ -371,6 +375,7 @@ export async function createTestParties(options: TestPartiesOptions) {
         credential_issuer: issuerUrl,
         credential_endpoint: `${issuerUrl}/credential`,
         nonce_endpoint: `${issuerUrl}/nonce`,
+        notification_endpoint: `${issuerUrl}/notification`,
         display: [{ name: 'Test PID Issuer', locale: 'en' }],
         ...(batchSize > 1 ? { batch_credential_issuance: { batch_size: batchSize } } : {}),
         credential_configurations_supported: {
@@ -652,7 +657,27 @@ export async function createTestParties(options: TestPartiesOptions) {
       // Nothing says that they are in the order of the keys
       credentials.reverse()
       for (const nonce of usedNonces) nonces.delete(nonce)
-      return c.json({ credentials })
+      const notificationId = randomId()
+      notificationIds.set(notificationId, accessToken)
+      return c.json({ credentials, notification_id: notificationId })
+    })
+    .post('/issuer/notification', async (c) => {
+      const accessToken = c.req.header('Authorization')?.replace(/^DPoP /, '') ?? ''
+      const jkt = await verifyDpop(c.req.header('DPoP'), 'POST', `${issuerUrl}/notification`, accessToken)
+      if (accessTokens.get(accessToken)?.jkt !== jkt) return c.json({ error: 'invalid_token' }, 401)
+
+      const { notification_id: id, event, event_description } = await c.req.json<Record<string, string>>()
+      if (!id || notificationIds.get(id) !== accessToken || faults.rejectNotifications) {
+        return c.json({ error: 'invalid_notification_id' }, 400)
+      }
+      if (
+        !['credential_accepted', 'credential_failure', 'credential_deleted'].includes(String(event)) ||
+        !/^[\x20\x21\x23-\x5b\x5d-\x7e]*$/.test(event_description ?? '')
+      ) {
+        return c.json({ error: 'invalid_notification_request' }, 400)
+      }
+      notifications.push({ event: String(event), ...(event_description ? { event_description } : {}) })
+      return c.body(null, 204)
     })
     .get('/verifier/request/:id', async (c) => {
       const params = requestObjects.get(c.req.param('id'))
@@ -810,6 +835,8 @@ export async function createTestParties(options: TestPartiesOptions) {
     completeDcApi,
     outcome,
     faults,
+    /** What the wallet told the issuer about the credentials it issued. */
+    notifications,
     settings,
     attestations,
     trustListUrls: trust.trustListUrls,

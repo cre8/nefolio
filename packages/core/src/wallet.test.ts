@@ -48,6 +48,31 @@ describe('issuance', () => {
     ])
     // One per copy: the key of the DPoP proofs is not kept
     expect(stores.keyCount()).toBe(3)
+    expect(parties.notifications).toEqual([{ event: 'credential_accepted' }])
+  })
+
+  test('keeps the credential when the issuer does not accept the notification', async () => {
+    parties.faults.rejectNotifications = true
+    await receivePid()
+    expect(await wallet.listCredentials()).toHaveLength(1)
+    expect(parties.notifications).toEqual([])
+  })
+
+  test('tells the issuer when the credential could not be saved', async () => {
+    stores.storage.saveCredential = async () => {
+      throw new Error('Disk full')
+    }
+    await expect(receivePid()).rejects.toThrow('Disk full')
+    expect(stores.keyCount()).toBe(0)
+    expect(parties.notifications).toEqual([
+      { event: 'credential_failure', event_description: 'The credential could not be saved' },
+    ])
+  })
+
+  test('sends no notification when the user declines, as nothing was issued', async () => {
+    const offer = await wallet.receiveRequest(parties.createOffer())
+    await wallet.decline(offer.id)
+    expect(parties.notifications).toEqual([])
   })
 
   test('can be retried after a wrong transaction code', async () => {
@@ -65,6 +90,9 @@ describe('issuance', () => {
     await expect(receivePid()).rejects.toMatchObject({ code: 'issuer_error' })
     expect(await wallet.listCredentials()).toEqual([])
     expect(stores.keyCount()).toBe(0)
+    expect(parties.notifications).toEqual([
+      { event: 'credential_failure', event_description: expect.stringMatching(/.+/) },
+    ])
   })
 
   test('deletes the keys with the credential', async () => {
