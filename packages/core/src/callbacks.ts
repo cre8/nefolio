@@ -2,7 +2,7 @@ import { type CallbackContext, clientAuthenticationNone } from '@openid4vc/oauth
 import { base64url } from '@owf/identity-common'
 import type { Jwk, JwsSigner, VerifyJwsCallback } from '@owf/jose'
 import { parseCertificate } from '@owf/x509'
-import type { KeyRef, KeyStore, WalletCrypto } from './types.ts'
+import type { KeyRef, Signer, WalletCrypto } from './types.ts'
 
 export type WalletFetch = NonNullable<CallbackContext['fetch']>
 
@@ -39,12 +39,12 @@ export function createVerifyJws(crypto: WalletCrypto, now?: Date): VerifyJwsCall
 }
 
 export function createCallbacks(options: {
-  keys: KeyStore
+  signer: Signer
   crypto: WalletCrypto
   fetch: WalletFetch
   clientId: string
 }): CallbackContext {
-  const { keys, crypto, fetch } = options
+  const { crypto, fetch } = options
 
   return {
     fetch,
@@ -56,7 +56,7 @@ export function createCallbacks(options: {
     verifyJws: createVerifyJws(crypto),
     signJws: async (signer, { signingInputBytes }) => {
       if (signer.method !== 'jwk' || !signer.kid) throw new Error('The wallet only signs with keys of its key store')
-      const signature = await keys.sign(signer.kid, signingInputBytes)
+      const signature = await options.signer.signForIssuance(signer.kid, signingInputBytes)
       return { signature: base64url.encode(signature), signerJwk: signer.publicJwk }
     },
     getX509CertificateMetadata: (certificate) => {

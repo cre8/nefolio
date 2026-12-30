@@ -1,16 +1,7 @@
 import type { KeyStore, WalletStorage } from '@wallet/core'
-import { generateEs256KeyPair, signEs256 } from '@wallet/core/webcrypto'
-import { and, asc, desc, eq, inArray, lt, lte, sql } from 'drizzle-orm'
-import type { KeyVault } from './key-vault.ts'
-import {
-  credential,
-  type Database,
-  deferredCredential,
-  historyEntry,
-  holderKey,
-  lease,
-  pendingRequest,
-} from './schema.ts'
+import { and, asc, desc, eq, lt, lte, sql } from 'drizzle-orm'
+import { createKeyStore, type KeyVault } from './key-vault.ts'
+import { credential, type Database, deferredCredential, historyEntry, lease, pendingRequest } from './schema.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 /** Each time another client changed the credential first, so even a few in a row are unlikely. */
@@ -20,31 +11,17 @@ const UPDATE_ATTEMPTS = 10
 export function createStores(
   db: Database,
   userId: string,
-  vault: KeyVault
+  vault: KeyVault,
+  /** Also for keys of others, as what expired is cleaned up for all users at once. */
+  deleteKey = (owner: string, keyId: string) => vault.deleteHolderKey(owner, keyId)
 ): { storage: WalletStorage; keys: KeyStore } {
-  const ownKey = (id: string) => and(eq(holderKey.userId, userId), eq(holderKey.id, id))
   const ownCredential = (id: string) => and(eq(credential.userId, userId), eq(credential.id, id))
 
   const ownDeferred = (id: string) => and(eq(deferredCredential.userId, userId), eq(deferredCredential.id, id))
   const ownRequest = (id: string) => and(eq(pendingRequest.userId, userId), eq(pendingRequest.id, id))
 
   return {
-    keys: {
-      async create() {
-        const { publicJwk, privateJwk } = await generateEs256KeyPair()
-        const keyId = crypto.randomUUID()
-        await vault.addHolderKey(userId, keyId, privateJwk)
-        return { keyId, publicJwk }
-      },
-      async sign(keyId, data) {
-        const privateJwk = await vault.holderKey(userId, keyId)
-        if (!privateJwk) throw new Error('Unknown key')
-        return signEs256(privateJwk as Parameters<typeof signEs256>[0], data)
-      },
-      async delete(keyId) {
-        await db.delete(holderKey).where(ownKey(keyId))
-      },
-    },
+    keys: createKeyStore(vault, userId),
 
     storage: {
       async listCredentials() {
@@ -132,8 +109,9 @@ export function createStores(
           .delete(pendingRequest)
           .where(lt(pendingRequest.createdAt, Date.now() - DAY_MS))
           .returning()
-        const keyIds = expired.flatMap(({ data }) => (data.type === 'authorization' ? [data.key.keyId] : []))
-        if (keyIds.length > 0) await db.delete(holderKey).where(inArray(holderKey.id, keyIds))
+        for (const { userId: owner, data } of expired) {
+          if (data.type === 'authorization') await deleteKey(owner, data.key.keyId)
+        }
         await db.insert(pendingRequest).values({ id: data.id, userId, data, createdAt: data.createdAt })
       },
       async takeRequest(id) {

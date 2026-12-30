@@ -1,4 +1,6 @@
+import type { KeyStore } from '@wallet/core'
 import { createWalletProviderIdentity, type WalletProviderIdentity } from '@wallet/core/provider'
+import { generateEs256KeyPair, signEs256 } from '@wallet/core/webcrypto'
 import { and, eq, sql } from 'drizzle-orm'
 import { fromBase64, toBase64 } from './base64.ts'
 import { type Database, holderKey, walletProvider } from './schema.ts'
@@ -117,10 +119,30 @@ export function createKeyVault(db: Database, secret: string | undefined) {
       }
       return row.privateJwk
     },
+
+    async deleteHolderKey(userId: string, id: string): Promise<void> {
+      await db.delete(holderKey).where(and(eq(holderKey.userId, userId), eq(holderKey.id, id)))
+    },
   }
 }
 
 export type KeyVault = ReturnType<typeof createKeyVault>
+
+/** The keys of one user. */
+export const createKeyStore = (vault: KeyVault, userId: string): KeyStore => ({
+  async create() {
+    const { publicJwk, privateJwk } = await generateEs256KeyPair()
+    const keyId = crypto.randomUUID()
+    await vault.addHolderKey(userId, keyId, privateJwk)
+    return { keyId, publicJwk }
+  },
+  async sign(keyId, data) {
+    const privateJwk = await vault.holderKey(userId, keyId)
+    if (!privateJwk) throw new Error('Unknown key')
+    return signEs256(privateJwk as Parameters<typeof signEs256>[0], data)
+  },
+  delete: (keyId) => vault.deleteHolderKey(userId, keyId),
+})
 
 const parameters = (iv: Uint8Array<ArrayBuffer>, place: string[]) => ({
   name: 'AES-GCM',

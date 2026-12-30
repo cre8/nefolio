@@ -52,6 +52,8 @@ See [Test it against others](docs/testing.md) for the EUDI playground and Wallet
 To run it as one server, `pnpm build`, set `WEB_URL` to the public origin, and run `pnpm --filter @wallet/api start`.
 Passkeys and the camera need https, except on localhost.
 
+Or run it with [Docker](docs/docker.md), with the private keys in a container of their own.
+
 `pnpm dev` uses other ports if these are taken, and prints them. So several git worktrees can run at once. `pnpm setup:worktree`
 prepares a new one.
 
@@ -59,6 +61,7 @@ prepares a new one.
 
 - [What the wallet supports](docs/features.md): what works and what is missing
 - [Deploy it to Cloudflare](docs/deploy.md): GitHub Actions, settings, another account
+- [Run it with Docker](docs/docker.md): the wallet and its signer, on your own server
 - [Monitoring](docs/monitoring.md): errors in Sentry, what is sent and what is not
 - [Android app](docs/android.md): signing key, installation
 - [Browser extension](docs/browser-extension.md): installation, what it opens, limits

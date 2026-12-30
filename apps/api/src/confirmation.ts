@@ -3,11 +3,11 @@ import {
   generateAuthenticationOptions,
   verifyAuthenticationResponse,
 } from '@simplewebauthn/server'
-import { type PendingRequest, type PresentationSelection, WalletError } from '@wallet/core'
+import { type PresentationRequest, type PresentationSelection, WalletError } from '@wallet/core'
 import { and, eq, like, lt, or } from 'drizzle-orm'
 import type { AndroidApp } from './android.ts'
 import { fromBase64, toBase64Url } from './base64.ts'
-import { type Database, passkey, pendingRequest, verification } from './schema.ts'
+import { type Database, passkey, verification } from './schema.ts'
 
 export const LIFETIME_MS = 5 * 60 * 1000
 const ACTIONS = ['presentation', 'add-passkey', 'remove-passkey'] as const
@@ -106,22 +106,13 @@ export function createConfirmer({ db, webUrl, android, userId }: ConfirmationOpt
 
 /** Lets a user confirm a presentation: the request, with its verifier and claims, and what the user selected. */
 export function createConfirmations(options: ConfirmationOptions) {
-  const { db, userId } = options
   const confirmer = createConfirmer(options)
 
   return {
-    async start(requestId: string, selection: PresentationSelection) {
-      const [row] = await db
-        .select()
-        .from(pendingRequest)
-        .where(and(eq(pendingRequest.userId, userId), eq(pendingRequest.id, requestId)))
-      if (row?.data.type !== 'presentation') {
-        throw new WalletError('request_not_found', 'The request expired or was already handled')
-      }
-      return confirmer.start(presentationOf(row.data, selection))
-    },
+    start: (request: PresentationRequest, selection: PresentationSelection) =>
+      confirmer.start(presentationOf(request, selection)),
 
-    async verify(request: PendingRequest, selection: PresentationSelection, response: unknown): Promise<void> {
+    async verify(request: PresentationRequest, selection: PresentationSelection, response: unknown): Promise<void> {
       if (!response) throw new WalletError('not_confirmed', 'Confirm with your passkey to share your data')
       await confirmer.verify(presentationOf(request, selection), response)
     },
@@ -132,7 +123,7 @@ export function createConfirmations(options: ConfirmationOptions) {
  * The selection is hashed as the client sent it, as JSON. There one id, a list with it and a longer list all differ, so a
  * confirmation is only for exactly these credentials.
  */
-function presentationOf(request: PendingRequest, { selection, choices }: PresentationSelection): ConfirmedAction {
+function presentationOf(request: PresentationRequest, { selection, choices }: PresentationSelection): ConfirmedAction {
   const selected = Object.entries(selection ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))
   return { type: 'presentation', id: request.id, details: [request, selected, choices ?? []] }
 }

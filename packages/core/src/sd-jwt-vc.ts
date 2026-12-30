@@ -38,9 +38,10 @@ async function fetchJson(fetch: WalletFetch, url: string): Promise<Record<string
 const decodeJson = (part: string) => JSON.parse(bytesToString(base64url.decode(part))) as Record<string, unknown>
 
 export class SdJwtVcFormat implements CredentialFormat {
-  private readonly options: { keys: KeyStore; crypto: WalletCrypto; fetch: WalletFetch }
+  private readonly options: { keys?: KeyStore; crypto: WalletCrypto; fetch: WalletFetch }
 
-  constructor(options: { keys: KeyStore; crypto: WalletCrypto; fetch: WalletFetch }) {
+  /** Without `keys` it can't sign, which is for the signer. */
+  constructor(options: { keys?: KeyStore; crypto: WalletCrypto; fetch: WalletFetch }) {
     this.options = options
   }
 
@@ -106,8 +107,9 @@ export class SdJwtVcFormat implements CredentialFormat {
       hasher: this.hasher,
       kbSignAlg: 'ES256',
       kbSigner: async (data) => {
-        if (!binding) throw new Error('No key to sign with')
-        return base64url.encode(await this.options.keys.sign(binding.keyId, stringToBytes(data)))
+        const { keys } = this.options
+        if (!binding || !keys) throw new Error('No key to sign with')
+        return base64url.encode(await keys.sign(binding.keyId, stringToBytes(data)))
       },
     })
     const frame = presentationFrame(await this.claims(compact), queries) as Parameters<typeof instance.present>[1]

@@ -31,10 +31,10 @@ import type {
   DeferredCredential,
   IssuerView,
   KeyRef,
-  KeyStore,
   PartyView,
   PendingRequest,
   RefreshGrant,
+  Signer,
   StoredCredential,
   TrustPolicy,
   WalletCrypto,
@@ -112,7 +112,7 @@ export class IssuanceFlow {
     clientId: string
     crypto: WalletCrypto
     formats: CredentialFormats
-    keys: KeyStore
+    signer: Signer
     provider?: WalletProvider
     redirectUri?: string
     storage: WalletStorage
@@ -290,7 +290,7 @@ export class IssuanceFlow {
 
   /** Receives the credentials of an offer with a pre-authorized code. */
   async approve(request: OfferRequest, txCode?: string): Promise<ReceivedCredentials> {
-    return this.receiveCredentials(request, await this.options.keys.create(), async (client, dpop) => {
+    return this.receiveCredentials(request, await this.options.signer.createKey(), async (client, dpop) => {
       try {
         return await client.retrievePreAuthorizedCodeAccessTokenFromOffer({
           credentialOffer: request.offer,
@@ -322,7 +322,7 @@ export class IssuanceFlow {
     if (presentation) return { ...authorization, presentation }
     // A pushed request can only be opened once, and that was just done
     if (!new URL(authorization.url).searchParams.has('request_uri')) return authorization
-    await this.options.keys.delete(authorization.request.key.keyId)
+    await this.options.signer.deleteKey(authorization.request.key.keyId)
     return this.requestAuthorization(offer)
   }
 
@@ -331,11 +331,11 @@ export class IssuanceFlow {
     issuerMetadata,
     view,
   }: OfferRequest): Promise<{ request: AuthorizationRequest; url: string }> {
-    const { clientId, crypto, keys, redirectUri } = this.options
+    const { clientId, crypto, signer, redirectUri } = this.options
     if (!redirectUri) throw new WalletError('unsupported', 'This wallet has no redirect URI')
 
     const id = await randomId(crypto)
-    const key = await keys.create()
+    const key = await signer.createKey()
     try {
       return await withErrorCode('issuer_error', 'The issuer did not accept the request', async () => {
         const authorizationServer = authorizationServerFor({ offer, issuerMetadata })
@@ -365,7 +365,7 @@ export class IssuanceFlow {
         }
       })
     } catch (error) {
-      await keys.delete(key.keyId)
+      await signer.deleteKey(key.keyId)
       throw error
     }
   }
@@ -402,10 +402,10 @@ export class IssuanceFlow {
       dpop: ReturnType<IssuanceFlow['dpopFor']>
     ) => Promise<AccessToken> | AccessToken
   ): Promise<ReceivedCredentials> {
-    const { crypto, keys, storage } = this.options
+    const { crypto, signer, storage } = this.options
     const createdKeys = [instanceKey]
     const createKey = async () => {
-      const key = await keys.create()
+      const key = await signer.createKey()
       createdKeys.push(key)
       return key
     }
@@ -480,13 +480,13 @@ export class IssuanceFlow {
 
   /** Deletes those of the keys that nothing in the wallet needs. Credentials of the same offer can share one. */
   async releaseKeys(candidates: { keyId?: string }[]): Promise<void> {
-    const { keys, storage } = this.options
+    const { signer, storage } = this.options
     const needed = new Set([
       ...(await storage.listCredentials()).flatMap(keysOf),
       ...(await storage.listDeferred()).flatMap(({ keys, instanceKey }) => [...keys, instanceKey].flatMap(idOf)),
     ])
     const unneeded = candidates.flatMap(idOf).filter((keyId) => !needed.has(keyId))
-    await Promise.all(unneeded.map((keyId) => keys.delete(keyId)))
+    await Promise.all(unneeded.map((keyId) => signer.deleteKey(keyId)))
   }
 
   /**
@@ -550,7 +550,7 @@ export class IssuanceFlow {
   }
 
   private async renewWithGrant(credential: StoredCredential): Promise<StoredCredential | DeferredCredential> {
-    const { client, crypto, keys, storage } = this.options
+    const { client, crypto, signer, storage } = this.options
     const { refresh, id, issuerName, trust } = credential
     if (!refresh) throw notRenewable()
     if ((await storage.listDeferred()).some(({ renews }) => renews === id)) {
@@ -585,7 +585,7 @@ export class IssuanceFlow {
           credentialIdentifier,
           token,
           createKey: async () => {
-            const key = await keys.create()
+            const key = await signer.createKey()
             createdKeys.push(key)
             return key
           },

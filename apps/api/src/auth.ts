@@ -3,6 +3,8 @@ import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { APIError, isAPIError } from 'better-auth/api'
 import type { AndroidApp } from './android.ts'
+import { toBase64 } from './base64.ts'
+import type { EnrolledPasskey } from './remote-signer.ts'
 import type { Database } from './schema.ts'
 import * as schema from './schema.ts'
 
@@ -12,10 +14,12 @@ export function createAuth(options: {
   secret: string
   webUrl: string
   android?: AndroidApp
+  /** Tells a signer that runs apart about the first passkey of a new wallet. The wallet is only created if it accepts it. */
+  enroll?: (userId: string, passkey: EnrolledPasskey) => Promise<void>
   /** Gets the errors that nobody expected. */
   reportError?: (error: unknown) => void
 }) {
-  const { db, secret, webUrl, android, reportError } = options
+  const { db, secret, webUrl, android, enroll, reportError } = options
 
   return betterAuth({
     secret,
@@ -50,7 +54,7 @@ export function createAuth(options: {
             return { id: crypto.randomUUID(), name, displayName: name }
           },
           // Only now, so that a cancelled registration leaves no user behind
-          afterVerification: async ({ ctx, user }) => {
+          afterVerification: async ({ ctx, user, verification: { registrationInfo }, clientData }) => {
             // Only `passkeys.ts` adds one to a wallet that exists, as that has to be confirmed
             if (await ctx.context.internalAdapter.findUserById(user.id)) {
               throw new APIError('FORBIDDEN', { message: 'Sign out to create another wallet' })
@@ -64,6 +68,20 @@ export function createAuth(options: {
               },
               { method: 'passkey' }
             )
+            if (enroll && registrationInfo) {
+              const { credential, credentialDeviceType: deviceType, credentialBackedUp: backedUp } = registrationInfo
+              await enroll(created.id, {
+                credentialID: credential.id,
+                publicKey: toBase64(credential.publicKey),
+                counter: credential.counter,
+                deviceType,
+                backedUp,
+                transports: clientData.response.transports?.join(','),
+              }).catch(async (error) => {
+                await ctx.context.internalAdapter.deleteUser(created.id)
+                throw error
+              })
+            }
             return { userId: created.id }
           },
         },
