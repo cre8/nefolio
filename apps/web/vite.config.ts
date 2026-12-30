@@ -55,7 +55,7 @@ export default defineConfig(({ mode }) => ({
         ],
       },
       // Only the app itself is cached. Credentials stay on the server
-      workbox: { navigateFallbackDenylist: [/^\/(api|\.well-known)\//] },
+      workbox: { navigateFallbackDenylist: [/^\/(api|\.well-known)\//], sourcemap: false },
     }),
     uploadSourceMaps &&
       sentryVitePlugin({

@@ -47,7 +47,8 @@ jobs:
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          # With 22, the upload of the source maps fails: https://github.com/getsentry/sentry-javascript/issues/27978
+          node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # So that the server accepts the Android app that is signed with this key, see docs/android.md
