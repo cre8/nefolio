@@ -22,6 +22,7 @@ import { Settings } from './settings.tsx'
 import { SignIn } from './sign-in.tsx'
 import { useColors } from './theme.ts'
 import { ErrorMessage, Text } from './ui.tsx'
+import { UpdateNotice } from './update.tsx'
 
 const TABS = [
   { id: 'overview', label: 'Overview', Icon: WalletCards },
@@ -132,6 +133,7 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
         >
           {tab === 'overview' && (
             <>
+              <UpdateNotice />
               <Credentials />
               <DeferredCredentials />
             </>

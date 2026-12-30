@@ -12,6 +12,11 @@
 It doesn't update by itself. Replace the folder with the one of the latest build, and reload the extension in
 `chrome://extensions`. If the folder is in the same place, it keeps its settings.
 
+The popup says when a newer build is available. For this, it asks the API of GitHub for the latest release each time you open
+it, so GitHub sees your IP address. When that fails, it says nothing. The extension and the Android app share a build number,
+so a newer build can also be one where only the app changed. The extension from `apps/extension` has no build number, and
+doesn't check.
+
 To work on it, select `apps/extension` instead. It has no build step.
 
 ## What it does

@@ -48,6 +48,11 @@ button {
   margin: 0.25rem 0;
 }
 
+#update {
+  margin-bottom: 1rem;
+  font-weight: 600;
+}
+
 #open,
 #get {
   margin-top: 0.5rem;
