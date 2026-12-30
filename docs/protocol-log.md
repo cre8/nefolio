@@ -39,7 +39,8 @@ first. Expired logs are deleted when any wallet writes the next one. Nothing of 
 
 Not logged are:
 
-- Input that is not a link, or a request that expired or was already handled
+- Input that is not a link, or a request that expired or was already handled. But the return from a sign-in that the wallet
+  doesn't expect is logged, as an issuer can have changed the `state`
 - An issuer whose address was entered, unless it could not be read, and catalogs
 - Trust lists, the status of credentials in the overview, and images
 - Asking again for a credential that is not ready yet

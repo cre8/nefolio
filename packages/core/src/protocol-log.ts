@@ -1,3 +1,4 @@
+import { type ValidationIssue, validationErrorMessage } from '@owf/identity-common'
 import type { WalletFetch } from './callbacks.ts'
 import { WalletError } from './error.ts'
 import { body, createRedactor, describeData, describeHeaders, describeIsoMdocResponse } from './protocol-fields.ts'
@@ -307,9 +308,18 @@ function messagesOf(error: unknown, redactor: Redactor): string[] {
     const message = String(text(messageOf(current), redactor))
     // Often the message of an error ends with that of its cause
     if (message && !messages.at(-1)?.endsWith(message)) messages.push(message)
+    const invalid = invalidResponseOf(current)
+    if (invalid) messages.push(String(text(invalid, redactor)))
     current = current instanceof Error ? current.cause : undefined
   }
   return messages
+}
+
+/** What is wrong with a credential response. The library only has it next to the response, and not as a cause. */
+function invalidResponseOf(error: unknown): string | undefined {
+  const { response } = error as { response?: Record<string, { issues?: ValidationIssue[] } | undefined> }
+  const { issues } = response?.credentialResponseResult ?? response?.deferredCredentialResponseResult ?? {}
+  return issues?.length ? validationErrorMessage('The credential response is not valid', issues) : undefined
 }
 
 /** The first line. What is below it can be all of the data that was wrong, unless it is a list of what is wrong with it. */

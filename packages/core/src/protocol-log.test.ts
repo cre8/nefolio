@@ -103,6 +103,19 @@ test('shows what the issuer answered when it refuses', async () => {
   expect(texts).not.toMatch(/9876|1234/)
 })
 
+test('says what is wrong with a credential response that can not be read', async () => {
+  const wallet = createWallet()
+  const offer = await wallet.receiveRequest(parties.createOffer())
+  intercept = (request) =>
+    request.url.endsWith('/credential')
+      ? Promise.resolve(Response.json({ transaction_id: 'abc', interval: { name: 'Erika' } }))
+      : undefined
+  await failureOf(wallet.approve(offer.id))
+  const messages = stepsOf(offer.id, 'approve').flatMap((step) => (step.type === 'error' ? step.messages : []))
+  expect(messages.at(-1)).toMatch(/interval: expected number, received object/)
+  expect(JSON.stringify([...logs])).not.toContain('Erika')
+})
+
 test('does not mix requests that run at once', async () => {
   const wallet = createWallet()
   const offers = await Promise.all([1, 2, 3].map(() => wallet.receiveRequest(parties.createOffer())))
@@ -147,6 +160,23 @@ test('keeps only the last failure of a renewal, and none once it worked', async 
   expect(logs.has(id)).toBe(false)
   const entry = (await wallet.listHistory()).find(({ renewed }) => renewed)
   expect(logs.get(entry?.id ?? '')).toMatchObject([{ flow: 'renewal' }])
+})
+
+test('forgets that a renewal had to wait for the issuer, once that is done', async () => {
+  parties.settings.refreshTokens = true
+  const wallet = createWallet()
+  await wallet.approve((await wallet.receiveRequest(parties.createOffer())).id)
+  const id = (await wallet.listCredentials())[0]?.id ?? ''
+  parties.settings.deferSeconds = 100 * 60 * 60
+  await wallet.renewCredential(id)
+  // Such as from another client
+  expect((await failureOf(wallet.renewCredential(id))).logId).toBe(id)
+
+  parties.finishDeferred()
+  vi.useFakeTimers({ now: Date.now() + 24 * 60 * 60_000, toFake: ['Date'] })
+  expect(await wallet.checkDeferred()).toMatchObject({ changed: true })
+  vi.useRealTimers()
+  expect(logs.has(id)).toBe(false)
 })
 
 test('shows how a deferred credential started and ended, without the checks in between', async () => {

@@ -158,6 +158,19 @@ test('survives values that are nested without an end', () => {
   expect(JSON.stringify(body(nested, undefined, createRedactor())).length).toBeLessThan(200)
 })
 
+test('hides everything when a message is made to keep it busy', () => {
+  const access_token = Array.from({ length: 2000 }, (_, index) => `not-a-token-${index}`)
+  const error_uri = `https://a.example/${'ab/'.repeat(100_000)}`
+  const redactor = createRedactor()
+  for (let round = 0; round < 10; round++) body(JSON.stringify({ access_token, error_uri }), undefined, redactor)
+  expect(text('The request failed', redactor)).toBe('[hidden]')
+})
+
+test('survives a URL in a parameter of a URL, without an end', () => {
+  const nested = JSON.stringify({ error_uri: 'https://a.example?error_uri='.repeat(10_000) })
+  expect(JSON.stringify(body(nested, undefined, createRedactor())).length).toBeLessThan(1000)
+})
+
 test('cuts the largest parts first', () => {
   const value = { small: 'x', large: Array(100).fill('y'.repeat(100)) }
   const fitted = fit(value, 1000)

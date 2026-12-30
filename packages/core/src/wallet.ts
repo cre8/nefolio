@@ -530,6 +530,8 @@ export class Wallet {
   private async forgetDeferred(deferred: DeferredCredential): Promise<void> {
     await this.storage.deleteDeferred(deferred.id)
     await this.issuance.releaseDeferredKeys(deferred)
+    // Of a client that tried to renew the credential while the issuer was preparing it
+    if (deferred.renews) await this.protocolLog.delete(deferred.renews)
   }
 
   async deleteCredential(id: string): Promise<void> {

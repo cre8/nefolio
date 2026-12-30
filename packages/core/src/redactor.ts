@@ -20,6 +20,13 @@ const MAX_WORDS = 2000
 const MAX_INPUT = 1000
 /** A short secret, such as a transaction code, can be part of a word or a number that has nothing to do with it. */
 const MIN_UNIQUE = 8
+/**
+ * How many comparisons with secrets one action may take, so that a party can't keep the server busy with a message that is
+ * made for it. Real ones need less than a tenth. It is counted, as the clock of Cloudflare stands still in a computation.
+ */
+const MAX_WORK = 20_000_000
+/** What a word costs when the pattern for all of them is created again. */
+const PATTERN_WORK = 50
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 const JWT = /\beyJ[\w.~+/=-]*/g
@@ -67,6 +74,7 @@ export class Redactor {
   private readonly words = new Set<string>()
   private patterns: RegExp[] | undefined
   private depth = 0
+  private work = 0
   /** The rule for a parameter of a URL. */
   readonly parameter: (name: string) => Rule
 
@@ -86,7 +94,7 @@ export class Redactor {
   hideWord(value: unknown): void {
     if (typeof value !== 'string' && typeof value !== 'number') return
     const word = String(value).trim()
-    if (word.length < 2 || word.length > 1000 || this.words.size >= MAX_WORDS) return
+    if (word.length < 2 || word.length > 1000 || this.words.size >= MAX_WORDS || this.words.has(word)) return
     this.words.add(word)
     this.patterns = undefined
   }
@@ -102,13 +110,21 @@ export class Redactor {
     }
   }
 
+  /** Once it is used up, all texts are hidden. */
+  private canSpend(work: number): boolean {
+    this.work += work
+    return this.work <= MAX_WORK
+  }
+
   withoutSecrets(text: string): string {
+    if (!this.canSpend(this.secrets.size)) return HIDDEN
     let result = text
     for (const secret of this.secrets) result = result.replaceAll(secret, HIDDEN)
     return result
   }
 
   withoutWords(text: string): string {
+    if (!this.patterns && !this.canSpend(this.words.size * PATTERN_WORK)) return HIDDEN
     const words = [...this.words]
     // The code of a country can also be a word, such as `IT`
     this.patterns ??= [
@@ -235,6 +251,11 @@ export const queryOf = (params: URLSearchParams, redactor: Redactor): LogValue =
 function redactUrl(value: string, redactor: Redactor): string {
   if (/^data:/i.test(value)) return '[data URL]'
   if (!URL.canParse(value)) return nameOf(value, redactor)
+  // A URL can have another one in a parameter, and so on
+  return String(redactor.nested(() => joinUrl(value, redactor)))
+}
+
+function joinUrl(value: string, redactor: Redactor): string {
   const { address, query } = splitUrl(value, redactor)
   if (typeof query !== 'object' || query === null) return address
   const params = Object.entries(query).map(

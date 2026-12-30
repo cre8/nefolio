@@ -57,8 +57,8 @@ export function createProtocolLog(db: Database, userId: string): ProtocolLogStor
     },
     async copy(from, to) {
       const rows = await db.select().from(protocolLog).where(ownLog(from)).orderBy(asc(protocolLog.id))
-      if (rows.length === 0) return
-      await db.insert(protocolLog).values(rows.map(({ id: _, ...row }) => ({ ...row, logId: to })))
+      // One by one, as D1 only takes 100 values in a query
+      for (const { id: _, ...row } of rows) await db.insert(protocolLog).values({ ...row, logId: to })
       await limitSize()
     },
     async delete(id) {
