@@ -27,6 +27,8 @@ export default defineConfig({
       CLIENT_ID: bindings.text(process.env.CLIENT_ID ?? ''),
       // Of the certificate that the Android app is signed with. When empty, passkeys don't work in the app
       ANDROID_CERT_SHA256: bindings.text(process.env.ANDROID_CERT_SHA256 ?? ''),
+      // Only the workflow sets it, see .github/workflows/ci.yml
+      COMMIT: bindings.text(process.env.COMMIT ?? ''),
       ALLOW_LOCAL_PARTIES: bindings.text(process.env.ALLOW_LOCAL_PARTIES ?? 'false'),
     },
   },

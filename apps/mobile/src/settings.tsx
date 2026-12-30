@@ -5,7 +5,7 @@ import { auth, WALLET_URL } from './api.ts'
 import { unregisterCredentials } from './dc-api.ts'
 import { Button, Link, Panel, Row, Text } from './ui.tsx'
 
-const { version, android } = Constants.expoConfig ?? {}
+const { version, android, extra } = Constants.expoConfig ?? {}
 
 export function Settings() {
   return (
@@ -23,6 +23,7 @@ export function Settings() {
         <Text weight="600">This app</Text>
         <Text size="sm">
           Version {version}, {android?.versionCode ? `build ${android.versionCode}` : 'not a published build'}
+          {extra?.commit && ` (${extra.commit})`}
         </Text>
         <Text size="sm" color="muted">
           It doesn't update by itself. The download page has the latest build, and the browser extension.
