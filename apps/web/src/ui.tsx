@@ -9,7 +9,7 @@ import {
   problemText,
 } from '@wallet/client'
 import type { ClaimLabel, CredentialFormatId, PartyView, RegistrationView } from '@wallet/core'
-import { CircleAlert, ShieldAlert, ShieldCheck, X } from 'lucide-react'
+import { ChevronRight, CircleAlert, ShieldAlert, ShieldCheck, X } from 'lucide-react'
 import { type ComponentProps, type ReactNode, useEffect, useRef } from 'react'
 
 const BUTTON = {
@@ -101,6 +101,22 @@ export function Sheet(props: {
 
 export const Panel = ({ children }: { children: ReactNode }) => (
   <section className="rounded-2xl bg-surface p-4">{children}</section>
+)
+
+/** A line in a panel that opens a sheet with more. */
+export const OpenRow = (props: { title: string; detail: string; problem?: boolean; onClick: () => void }) => (
+  <button
+    type="button"
+    onClick={props.onClick}
+    className="flex min-h-11 w-full items-center gap-3 py-3 text-left hover:opacity-80"
+  >
+    <span className="min-w-0 flex-1">
+      <span className="block truncate font-medium">{props.title}</span>
+      <span className="block truncate text-muted text-sm">{props.detail}</span>
+    </span>
+    {props.problem && <CircleAlert size={20} aria-label="Has a problem" className="shrink-0" />}
+    <ChevronRight size={20} className="shrink-0 text-muted" />
+  </button>
 )
 
 export const ErrorMessage = ({ error }: { error: Error | null }) =>

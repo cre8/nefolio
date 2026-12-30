@@ -10,6 +10,7 @@ import { createConfirmations } from './confirmation.ts'
 import { createProvider } from './provider.ts'
 import type { Database } from './schema.ts'
 import { SECURITY_HEADERS } from './security-headers.ts'
+import { createSessions } from './sessions.ts'
 import { createStores } from './stores.ts'
 import { createTrust } from './trust.ts'
 
@@ -109,12 +110,17 @@ export function createApp(options: AppOptions) {
   const provider = createProvider(db, webUrl)
   const trust = createTrust({ db, urls: options.trustLists, fetch })
 
-  type Variables = { wallet: Wallet; confirmations: ReturnType<typeof createConfirmations> }
+  type Variables = {
+    wallet: Wallet
+    confirmations: ReturnType<typeof createConfirmations>
+    sessions: ReturnType<typeof createSessions>
+  }
   const withWallet = createMiddleware<{ Variables: Variables }>(async (c, next) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers })
     if (!session) return c.json({ error: 'unauthorized', message: 'Sign in first' }, 401)
     const confirmations = createConfirmations({ db, webUrl, android, userId: session.user.id })
     c.set('confirmations', confirmations)
+    c.set('sessions', createSessions({ db, userId: session.user.id, currentId: session.session.id }))
     c.set(
       'wallet',
       new Wallet({
@@ -153,6 +159,16 @@ export function createApp(options: AppOptions) {
     .get('/history', async (c) => c.json(await c.var.wallet.listHistory()))
     .delete('/history/:id', async (c) => {
       await c.var.wallet.deleteHistoryEntry(c.req.param('id'))
+      return c.body(null, 204)
+    })
+    .get('/sessions', async (c) => c.json(await c.var.sessions.list()))
+    // All but the one that asks
+    .delete('/sessions/others', async (c) => {
+      await c.var.sessions.signOutOthers()
+      return c.body(null, 204)
+    })
+    .delete('/sessions/:id', async (c) => {
+      await c.var.sessions.signOut(c.req.param('id'))
       return c.body(null, 204)
     })
     .get('/trust-lists', async (c) => c.json((await trust.states()).map(trustListView)))

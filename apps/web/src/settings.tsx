@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { unwrap } from '@wallet/client'
 import type { InferResponseType } from 'hono/client'
-import { ChevronRight, CircleAlert, Download, LogOut, MonitorSmartphone, RefreshCw } from 'lucide-react'
+import { Download, LogOut, MonitorSmartphone, RefreshCw } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { api, auth } from './api.ts'
-import { Button, ErrorMessage, INPUT, Panel, Sheet } from './ui.tsx'
+import { Devices } from './devices.tsx'
+import { Button, ErrorMessage, INPUT, OpenRow, Panel, Sheet } from './ui.tsx'
 
 const ROLES = {
   pid: 'PID providers',
@@ -38,20 +39,12 @@ function TrustLists() {
           const { url, list, error } = trustList
           return (
             <li key={url}>
-              <button
-                type="button"
+              <OpenRow
+                title={trustListTitle(trustList)}
+                detail={list ? `${list.entities.length} trusted · ${list.operator}` : url}
+                problem={Boolean(error)}
                 onClick={() => setOpenUrl(url)}
-                className="flex min-h-11 w-full items-center gap-3 py-3 text-left hover:opacity-80"
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">{trustListTitle(trustList)}</span>
-                  <span className="block truncate text-muted text-sm">
-                    {list ? `${list.entities.length} trusted · ${list.operator}` : url}
-                  </span>
-                </span>
-                {error && <CircleAlert size={20} aria-label="Has a problem" className="shrink-0" />}
-                <ChevronRight size={20} className="shrink-0 text-muted" />
-              </button>
+              />
             </li>
           )
         })}
@@ -133,6 +126,7 @@ const Detail = ({ label, children }: { label: string; children: ReactNode }) => 
 export function Settings() {
   return (
     <div className="space-y-4">
+      <Devices />
       <TrustLists />
       <Panel>
         <h3 className="font-semibold">Wallet provider certificate</h3>

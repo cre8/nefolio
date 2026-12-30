@@ -12,6 +12,7 @@ import {
   deferredCredential,
   lease,
   passkey,
+  session,
   trustList,
   user,
   verification,
@@ -55,7 +56,7 @@ beforeEach(async () => {
       api: {
         getSession: async ({ headers }: { headers: Headers }) => {
           const id = headers.get('x-user')
-          return id ? { user: { id } } : null
+          return id ? { user: { id }, session: { id: `${id}-1` } } : null
         },
       },
       handler: async () => Response.json({ handled: true }),
@@ -137,6 +138,39 @@ test('trusts the parties on the trust lists, and keeps the lists in the database
   ])
   expect(await call(undefined, 'POST', '/api/trust-lists/check')).toMatchObject({ status: 401 })
   expect((await call('alice', 'POST', '/api/trust-lists/check')).body).toHaveLength(3)
+})
+
+test('lists where a user is signed in, and signs them out', async () => {
+  const now = Date.now()
+  const add = (id: string, userId: string, expiresIn = 1000_000) => ({
+    ...{ id, userId, token: `token-${id}`, userAgent: 'okhttp/4.12.0' },
+    ...{ createdAt: new Date(now), updatedAt: new Date(now), expiresAt: new Date(now + expiresIn) },
+  })
+  await db
+    .insert(session)
+    .values([
+      ...['alice-1', 'alice-2', 'alice-3', 'alice-4'].map((id) => add(id, 'alice')),
+      ...[add('alice-expired', 'alice', -1000), add('bob-1', 'bob')],
+    ])
+  const idsOf = async (userId: string) =>
+    (await call(userId, 'GET', '/api/sessions')).body.map(({ id }: { id: string }) => id).sort()
+
+  const { body } = await call('alice', 'GET', '/api/sessions')
+  expect(body.filter(({ current }: { current: boolean }) => current)).toEqual([
+    { id: 'alice-1', userAgent: 'okhttp/4.12.0', createdAt: now, lastActiveAt: now, current: true },
+  ])
+  expect(JSON.stringify(body)).not.toContain('token')
+  expect(await idsOf('alice')).toEqual(['alice-1', 'alice-2', 'alice-3', 'alice-4'])
+
+  expect(await call('bob', 'DELETE', '/api/sessions/alice-2')).toMatchObject({ status: 204 })
+  expect(await idsOf('alice')).toHaveLength(4)
+  expect(await call('alice', 'DELETE', '/api/sessions/alice-2')).toMatchObject({ status: 204 })
+  expect(await idsOf('alice')).toEqual(['alice-1', 'alice-3', 'alice-4'])
+
+  expect(await call(undefined, 'DELETE', '/api/sessions/others')).toMatchObject({ status: 401 })
+  expect(await call('alice', 'DELETE', '/api/sessions/others')).toMatchObject({ status: 204 })
+  expect(await idsOf('alice')).toEqual(['alice-1'])
+  expect(await idsOf('bob')).toEqual(['bob-1'])
 })
 
 test('reads the setting for the trust lists', () => {
