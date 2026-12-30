@@ -72,3 +72,7 @@ prepares a new one.
 The name reflects the core idea of a cloud-based digital credential wallet that makes credentials accessible across multiple
 devices and platforms. It also continues the Greek-inspired naming tradition of EUDIPLO while establishing its own independent
 identity.
+
+## License
+
+[Apache-2.0](LICENSE)
