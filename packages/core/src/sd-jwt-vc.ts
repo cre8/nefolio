@@ -5,6 +5,7 @@ import { leafJwk, type WalletFetch } from './callbacks.ts'
 import { type ClaimQuery, presentationFrame } from './disclosure.ts'
 import { WalletError } from './error.ts'
 import type { CredentialFormat, CredentialInfo, IssuedCredential, PresentationBinding } from './format.ts'
+import { limitedFetch } from './limited-fetch.ts'
 import type { KeyStore, WalletCrypto } from './types.ts'
 
 /**
@@ -30,7 +31,7 @@ async function fetchIssuerJwk(fetch: WalletFetch, issuer: unknown, kid: string |
 }
 
 async function fetchJson(fetch: WalletFetch, url: string): Promise<Record<string, unknown>> {
-  const response = await fetch(url, { headers: { Accept: 'application/json' } }, { type: 'jwks' })
+  const response = await limitedFetch(fetch, url, { headers: { Accept: 'application/json' } })
   if (!response.ok) throw new WalletError('issuer_error', `Could not fetch ${url}: status ${response.status}`)
   return (await response.json()) as Record<string, unknown>
 }

@@ -1,4 +1,4 @@
-import { type IssuerView, WalletError, type WalletOptions } from '@wallet/core'
+import { fetchImage, type IssuerView, limitedFetch, WalletError, type WalletOptions } from '@wallet/core'
 import { z } from 'zod'
 
 const REFRESH_MS = 10 * 60 * 1000
@@ -81,7 +81,7 @@ export function createCatalogs(options: {
 
   const read = (url: string) =>
     cached(`catalog ${url}`, async () => {
-      const response = await fetch(url, { headers: { Accept: 'application/json' } }, { type: 'jwks' })
+      const response = await limitedFetch(fetch, url, { headers: { Accept: 'application/json' } })
       if (!response.ok) throw new Error(`The catalog answered with ${response.status}`)
       return zCatalog.parse(await response.json())
     })
@@ -148,8 +148,7 @@ export function createCatalogs(options: {
         credentials.flatMap(({ display }) => display ?? [])
       )
       if (!displays.some(({ logo, backgroundImage }) => url === logo || url === backgroundImage)) return undefined
-      const response = await fetch(url, { headers: { Accept: 'image/*' } }, { type: 'jwks' })
-      return response.ok ? (response as unknown as Response) : undefined
+      return fetchImage(fetch, url)
     },
   }
 }

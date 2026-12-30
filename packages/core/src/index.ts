@@ -1,5 +1,6 @@
 export { setGlobalConfig } from '@openid4vc/utils'
 export { WalletError, type WalletErrorCode } from './error.ts'
+export { fetchImage, limitedFetch } from './limited-fetch.ts'
 export type { PresentationSelection } from './presentation.ts'
 export { noTrustAnchors } from './trust.ts'
 export { parseTrustSource, type TrustListCache, type TrustListState, TrustLists } from './trust-lists.ts'

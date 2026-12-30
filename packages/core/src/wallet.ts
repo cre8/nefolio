@@ -7,6 +7,7 @@ import { WalletError } from './error.ts'
 import type { CredentialFormats } from './format.ts'
 import { describeClaims, offered, presented, stored } from './history.ts'
 import { ISSUANCE_PROTOCOL, IssuanceFlow, type ReceivedCredentials } from './issuance.ts'
+import { fetchImage } from './limited-fetch.ts'
 import { MdocFormat } from './mdoc.ts'
 import { isUnbound, PresentationFlow, type PresentationSelection, selectedOptions, userClaims } from './presentation.ts'
 import { SdJwtVcFormat } from './sd-jwt-vc.ts'
@@ -359,8 +360,7 @@ export class Wallet {
 
   private async loadImage(displays: CredentialDisplay[] = [], url: string): Promise<Response | undefined> {
     if (!displays.some(({ logo, backgroundImage }) => url === logo || url === backgroundImage)) return undefined
-    const response = await this.fetch(url, { headers: { Accept: 'image/*' } }, { type: 'jwks' })
-    return response.ok ? (response as unknown as Response) : undefined
+    return fetchImage(this.fetch, url)
   }
 
   /** Gets new copies of a credential from its issuer, which can also have other data in them. */

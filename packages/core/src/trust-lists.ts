@@ -4,6 +4,7 @@ import { base64, base64url, bytesToString, hex } from '@owf/identity-common'
 import { type Certificate, parseCertificate } from '@owf/x509'
 import { createVerifyJws, type WalletFetch } from './callbacks.ts'
 import { findTrustPath } from './certificate-chain.ts'
+import { limitedFetch } from './limited-fetch.ts'
 import { createRevocationCheck } from './revocation.ts'
 import type { TrustPolicy, TrustResult, TrustRole, WalletCrypto } from './types.ts'
 
@@ -39,6 +40,8 @@ const SIGNER_FRAGMENT = /^sha256=(.+)$/
 const MINUTE_MS = 60 * 1000
 const REFRESH_MS = 6 * 60 * MINUTE_MS
 const RETRY_MS = 5 * MINUTE_MS
+/** Those of the European Commission have less than 100 KB, but one can have the authorities of all countries. */
+const MAX_LIST_BYTES = 10 * 1024 * 1024
 
 export interface TrustList {
   role: TrustRole
@@ -211,7 +214,7 @@ export class TrustLists implements TrustPolicy {
   private async load(source: string): Promise<TrustList> {
     const { role, url, signers } = parseTrustSource(source)
     const headers = { Accept: 'application/jwt, */*;q=0.5' }
-    const response = await this.options.fetch(url, { headers }, { type: 'jwks' })
+    const response = await limitedFetch(this.options.fetch, url, { headers }, MAX_LIST_BYTES)
     if (!response.ok) throw new Error(`The server returned status ${response.status}`)
     const text = (await response.text()).trim()
     const { crypto } = this.options

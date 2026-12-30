@@ -1,4 +1,5 @@
 import type { WalletFetch } from './callbacks.ts'
+import { limitedFetch } from './limited-fetch.ts'
 
 const MAX_REDIRECTS = 5
 const WALLET_LINK = /\b(?:openid4vp|haip-vp|haip|eudi-openid4vp):\/\/[^\s"'<>\\]+/i
@@ -6,7 +7,7 @@ const WALLET_LINK = /\b(?:openid4vp|haip-vp|haip|eudi-openid4vp):\/\/[^\s"'<>\\]
 /** The URL that a page redirects to, or `undefined` with the page itself when it doesn't. */
 async function open(fetch: WalletFetch, url: string): Promise<{ next?: string; response: Response }> {
   const init = { redirect: 'manual', headers: { Accept: 'text/html' } } as const
-  const response = (await fetch(url, init, { type: 'oauth' } as never)) as unknown as Response
+  const response = await limitedFetch(fetch, url, init)
   const location = response.headers.get('location')
   if (response.status < 300 || response.status > 399 || !location) return { response }
   return { next: new URL(location, url).href, response }
