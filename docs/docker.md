@@ -48,10 +48,13 @@ docker compose pull
 docker compose up -d
 ```
 
-A merge to `main` publishes new images once the tests passed, but no server takes them by itself. Now and then `compose.yaml`
-changes too, for example for a new setting, so download it again when something is missing. For another version, set
-`NEFOLIO_VERSION` in `.env` to the commit, such as `1a2b3c4`, as the settings of the wallet show it. Don't go back to a
-version from before a change to the database, as it is only ever migrated forward.
+A merge to `main` publishes new images once the tests passed. With this `compose.yaml` your server only takes them when you run
+these commands. <https://nefolio.eudi-wallet.dev> runs them with Podman and `AutoUpdate=registry` instead, so there each merge
+is live within about an hour, with only the nightly backup before it.
+
+Now and then `compose.yaml` changes too, for example for a new setting, so download it again when something is missing. For
+another version, set `NEFOLIO_VERSION` in `.env` to the commit, such as `1a2b3c4`, as the settings of the wallet show it.
+Don't go back to a version from before a change to the database, as it is only ever migrated forward.
 
 With your own code, it is `git pull` and `COMMIT=$(git rev-parse HEAD) docker compose up -d --build`.
 

@@ -4,8 +4,9 @@ A cloud wallet to test EUDI issuers and verifiers with. @docs/architecture.md ha
 
 Before you finish a change, run what CI runs: `pnpm style:check`, `pnpm types:check` and `pnpm test`.
 
-A merge to `main` doesn't deploy the server, see docs/docker.md, and doesn't release the Android app and the extension, see
-docs/android.md. Work on a branch and open a pull request.
+A merge to `main` deploys the server: CI publishes the images, and <https://nefolio.eudi-wallet.dev> takes them within about an
+hour, see docs/docker.md. So say in the pull request when it changes the database, as that needs a backup before the merge. A
+merge doesn't release the Android app and the extension, see docs/android.md. Work on a branch and open a pull request.
 
 ## Working in parallel
 
