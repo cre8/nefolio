@@ -14,6 +14,33 @@ wallet continues as with an offer without grants, see [Signing in at an issuer](
 
 To try it, enter `http://localhost:3100/issuer`.
 
+### Catalogs
+
+With + the user picks a credential from a catalog instead. The setting `CATALOGS` has the URLs of catalogs with spaces
+between them, or `none`. Without it, the wallet has some credentials of the EUDI playground. A catalog is a JSON file:
+
+```json
+{
+  "name": "My issuers",
+  "credentials": [
+    { "issuer": "https://issuer.example/tenant", "configurationId": "pid" },
+    {
+      "issuer": "https://issuer.example/tenant",
+      "configurationId": "mdl",
+      "authorizationServer": "https://issuer.example/tenant/login"
+    }
+  ]
+}
+```
+
+- It only says where a credential is. The name and the look come from the metadata of the issuer, which the server keeps for
+  ten minutes, as it does with the catalog.
+- `authorizationServer` is where the user signs in, for an issuer with several. Without it, the wallet uses the first one that
+  supports signing in.
+- Being in a catalog doesn't make an issuer trusted. It is checked against the trust lists like any other.
+- Many issuers have to know the redirect URI of the wallet before a user can sign in without an offer, see below. EUDIPLO has
+  `walletInitiatedRedirectUris` for it.
+
 ## Signing in at an issuer
 
 For an offer with the authorization code grant, or without any grant, the wallet opens the page of the issuer after the

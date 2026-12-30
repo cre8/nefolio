@@ -2,6 +2,7 @@ import { QueryClientProvider, useMutation } from '@tanstack/react-query'
 import { issuerOffer, type RequestView, unwrap } from '@wallet/client'
 import { StatusBar } from 'expo-status-bar'
 import History from 'lucide-react-native/icons/history'
+import Plus from 'lucide-react-native/icons/plus'
 import ScanLine from 'lucide-react-native/icons/scan-line'
 import SettingsIcon from 'lucide-react-native/icons/settings'
 import WalletCards from 'lucide-react-native/icons/wallet-cards'
@@ -9,6 +10,7 @@ import { useEffect, useState } from 'react'
 import { BackHandler, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { api, auth } from './api.ts'
+import { CatalogSheet } from './catalog.tsx'
 import { useCredentialList } from './credential-list.ts'
 import { Credentials } from './credentials.tsx'
 import { registerCredentials } from './dc-api.ts'
@@ -23,7 +25,7 @@ import { AuthorizationResponse, RequestSheet } from './request-sheet.tsx'
 import { Settings } from './settings.tsx'
 import { SignIn } from './sign-in.tsx'
 import { useColors } from './theme.ts'
-import { ErrorMessage, Text } from './ui.tsx'
+import { ErrorMessage, IconButton, Text } from './ui.tsx'
 import { UpdateNotice } from './update.tsx'
 
 const TABS = [
@@ -65,7 +67,7 @@ function Main() {
 function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink; onLinkOpened: () => void }) {
   const insets = useSafeAreaInsets()
   const colors = useColors()
-  const [sheet, setSheet] = useState<'scan' | 'paste'>()
+  const [sheet, setSheet] = useState<'scan' | 'paste' | 'catalog'>()
   const [tab, setTab] = useState<(typeof TABS)[number]['id']>('overview')
   const [request, setRequest] = useState<{ view: RequestView; fromLink: boolean }>()
   const [response, setResponse] = useState<string>()
@@ -127,9 +129,19 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
             Nefolio
           </Text>
         )}
-        <Text size="2xl" weight="600" numberOfLines={1} accessibilityRole="header">
-          {tab === 'overview' ? name : TABS.find(({ id }) => id === tab)?.label}
-        </Text>
+        <View style={styles.title}>
+          <Text size="2xl" weight="600" numberOfLines={1} accessibilityRole="header" style={{ flex: 1 }}>
+            {tab === 'overview' ? name : TABS.find(({ id }) => id === tab)?.label}
+          </Text>
+          {tab === 'overview' && (
+            <IconButton
+              label="Add a credential"
+              icon={Plus}
+              onPress={() => open('catalog')}
+              disabled={receive.isPending}
+            />
+          )}
+        </View>
       </View>
       <View style={{ flex: 1 }}>
         <ScrollView
@@ -215,6 +227,14 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
           error={receive.error}
         />
       )}
+      {sheet === 'catalog' && (
+        <CatalogSheet
+          onClose={close}
+          onPick={(input) => mutate({ input })}
+          pending={receive.isPending}
+          error={receive.error}
+        />
+      )}
       {response && <AuthorizationResponse url={response} onClose={() => setResponse(undefined)} />}
       {issuer && (
         <IssuerSheet
@@ -246,6 +266,7 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
 
 const styles = StyleSheet.create({
   header: { paddingHorizontal: 20, paddingBottom: 20 },
+  title: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   content: { paddingHorizontal: 20, paddingBottom: 24 },
   scan: {
     ...{ position: 'absolute', right: 20, bottom: 16, width: 64, height: 64, borderRadius: 32, borderWidth: 2 },

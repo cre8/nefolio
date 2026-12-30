@@ -14,6 +14,7 @@ import { validator } from 'hono/validator'
 import { z } from 'zod'
 import type { AndroidApp } from './android.ts'
 import type { Auth } from './auth.ts'
+import { type CatalogCache, createCatalogs, type parseCatalogs } from './catalog.ts'
 import { createKeyVault, KeyVaultError } from './key-vault.ts'
 import { listPasskeys } from './passkeys.ts'
 import { createProvider } from './provider.ts'
@@ -131,6 +132,10 @@ export interface AppOptions {
   android?: AndroidApp
   /** The URLs of the trust lists. Without any, nobody is trusted. */
   trustLists: string[]
+  /** The lists of credentials that users can pick from. Without any, there is nothing to pick. */
+  catalogs?: ReturnType<typeof parseCatalogs>
+  /** Set when an app only lives for one request. */
+  catalogCache?: CatalogCache
   /** Refuse verifiers that are not on a trust list, instead of leaving it to the user. */
   requireTrustedVerifiers?: boolean
   /** Encrypts the private keys in the database. Without it they are in there in the clear. */
@@ -156,6 +161,7 @@ export function createApp(options: AppOptions) {
   const provider = createProvider(vault, webUrl)
   const headers = Object.entries(securityHeaders(options.sentryDsn))
   const trust = createTrust({ db, urls: options.trustLists, fetch })
+  const catalogs = createCatalogs({ sources: options.catalogs ?? [], cache: options.catalogCache, fetch })
 
   type Variables = {
     wallet: Wallet
@@ -189,6 +195,13 @@ export function createApp(options: AppOptions) {
     )
     await next()
   })
+
+  /** What an issuer has. It is the same for each user. */
+  const describeWith = (wallet: Wallet) => async (issuer: string) => {
+    const view = await wallet.receiveRequest(issuer)
+    if (view.type !== 'issuer') throw new WalletError('invalid_request', 'This is not the address of an issuer')
+    return view
+  }
 
   const wallet = new Hono<{ Variables: Variables }>()
     .use(withWallet)
@@ -240,6 +253,10 @@ export function createApp(options: AppOptions) {
     })
     .get('/trust-lists', async (c) => c.json((await trust.states()).map(trustListView)))
     .post('/trust-lists/check', async (c) => c.json((await trust.check()).map(trustListView)))
+    .get('/catalogs', async (c) => c.json(await catalogs.list(describeWith(c.var.wallet))))
+    .get('/catalogs/image', async (c) =>
+      imageResponse(await catalogs.fetchImage(c.req.query('url') ?? '', describeWith(c.var.wallet)))
+    )
     // A request is received, shown to the user, and then approved or declined. How it arrived, and how the
     // response is delivered, is up to the client: a scanned QR code, or the Digital Credentials API.
     .post('/requests', json(zReceive), async (c) =>

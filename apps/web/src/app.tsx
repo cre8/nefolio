@@ -1,9 +1,10 @@
 import { useMutation } from '@tanstack/react-query'
 import { issuerOffer, unwrap } from '@wallet/client'
 import type { DcApiRequest, RequestView } from '@wallet/core'
-import { History, ScanLine, Settings as SettingsIcon, WalletCards } from 'lucide-react'
+import { History, Plus, ScanLine, Settings as SettingsIcon, WalletCards } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, auth } from './api.ts'
+import { CatalogSheet } from './catalog.tsx'
 import { Credentials } from './credentials.tsx'
 import { DeferredCredentials } from './deferred.tsx'
 import { finishExtensionRequest, onExtensionRequest } from './extension.ts'
@@ -14,7 +15,7 @@ import { PasteLink, Scanner } from './receive-request.tsx'
 import { AuthorizationResponse, RequestSheet } from './request-sheet.tsx'
 import { Settings } from './settings.tsx'
 import { SignIn } from './sign-in.tsx'
-import { ErrorMessage } from './ui.tsx'
+import { ErrorMessage, IconButton } from './ui.tsx'
 
 /** Set when an issuer returns the user after they signed in there. */
 let authorizationResponse = window.location.pathname === '/callback' ? window.location.href : undefined
@@ -37,7 +38,7 @@ function Wallet() {
 }
 
 function Home({ name }: { name: string }) {
-  const [sheet, setSheet] = useState<'scan' | 'paste'>()
+  const [sheet, setSheet] = useState<'scan' | 'paste' | 'catalog'>()
   const [tab, setTab] = useState<(typeof TABS)[number]['id']>('overview')
   const [request, setRequest] = useState<RequestView>()
   const [response, setResponse] = useState(authorizationResponse)
@@ -70,9 +71,16 @@ function Home({ name }: { name: string }) {
     <div className="mx-auto flex min-h-dvh max-w-lg flex-col">
       <header className="px-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-5">
         {tab === 'overview' && <p className="text-muted text-sm">Nefolio</p>}
-        <h1 className="truncate font-semibold text-2xl leading-tight">
-          {tab === 'overview' ? name : TABS.find(({ id }) => id === tab)?.label}
-        </h1>
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="truncate font-semibold text-2xl leading-tight">
+            {tab === 'overview' ? name : TABS.find(({ id }) => id === tab)?.label}
+          </h1>
+          {tab === 'overview' && (
+            <IconButton label="Add a credential" onClick={() => open('catalog')} disabled={receive.isPending}>
+              <Plus size={20} />
+            </IconButton>
+          )}
+        </div>
       </header>
 
       <main className={`flex-1 px-5 ${tab === 'overview' ? 'pb-24' : 'pb-6'}`}>
@@ -140,6 +148,14 @@ function Home({ name }: { name: string }) {
         <PasteLink
           onClose={close}
           onInput={(input) => receive.mutate(input)}
+          pending={receive.isPending}
+          error={receive.error}
+        />
+      )}
+      {sheet === 'catalog' && (
+        <CatalogSheet
+          onClose={close}
+          onPick={(offer) => receive.mutate(offer)}
           pending={receive.isPending}
           error={receive.error}
         />

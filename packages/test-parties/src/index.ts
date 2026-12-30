@@ -711,6 +711,16 @@ export async function createTestParties(options: TestPartiesOptions) {
     .get('/issuer/status-list', async (c) =>
       c.body(await trust.credentialStatusList(), 200, { 'Content-Type': 'application/statuslist+jwt' })
     )
+    // For the wallet to pick from
+    .get('/catalog.json', (c) =>
+      c.json({
+        name: 'Test issuer',
+        credentials: ['pid', 'pid-mdoc', 'pid-unbound'].map((configurationId) => ({
+          issuer: issuerUrl,
+          configurationId,
+        })),
+      })
+    )
     .get('/issuer/logo.png', (c) => c.body(LOGO, 200, { 'Content-Type': 'image/png' }))
     .get('/.well-known/oauth-authorization-server/issuer', (c) =>
       c.json({

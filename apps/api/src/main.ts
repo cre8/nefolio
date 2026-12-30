@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { createAndroidApp } from './android.ts'
 import { createApp } from './app.ts'
 import { createAuth } from './auth.ts'
+import { parseCatalogs } from './catalog.ts'
 import { openDatabase } from './db.ts'
 import { checkHasNoKeys, createRemoteSigners } from './remote-signer.ts'
 import { createSafeFetch } from './safe-fetch.ts'
@@ -22,6 +23,7 @@ const env = z
     SIGNER_URL: z.url().optional(),
     SIGNER_TOKEN: z.string().min(32, 'Set SIGNER_TOKEN to the one of the signer').optional(),
     TRUST_LISTS: z.string().optional(),
+    CATALOGS: z.string().optional(),
     REQUIRE_TRUSTED_VERIFIERS: z.stringbool().default(false),
     CLIENT_ID: z.string().optional(),
     ANDROID_CERT_SHA256: z.string().optional(),
@@ -69,6 +71,7 @@ const app = createApp({
   reportError: Sentry.captureException,
   requireTrustedVerifiers: env.REQUIRE_TRUSTED_VERIFIERS,
   trustLists: parseTrustLists(env.TRUST_LISTS),
+  catalogs: parseCatalogs(env.CATALOGS),
   auth: createAuth({
     db,
     secret: env.AUTH_SECRET,

@@ -10,7 +10,8 @@ A cloud wallet to test EUDI issuers and verifiers with. It is built on the packa
 
 ## What it does
 
-- **Receive** SD-JWT VCs and ISO mdocs with OpenID4VCI 1.0, with a code or by signing in at the issuer, and renew them
+- **Receive** SD-JWT VCs and ISO mdocs with OpenID4VCI 1.0, with a code, by signing in at the issuer or from a
+  catalog, and renew them
 - **Present** them with OpenID4VP 1.0, after you saw the exact claims and confirmed with your passkey
 - **Check** issuers, verifiers and credentials against trust lists, registration certificates and status lists
 - **Look up** what you received, shared, declined and deleted

@@ -5,23 +5,24 @@ a message, unless noted otherwise.
 
 ## Receiving credentials (OpenID4VCI 1.0)
 
-|     | Feature                                     | Notes                                                                                                                                                |
-| --- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ✅  | SD-JWT VC, ISO mdoc                         | `dc+sd-jwt`, also under its former name `vc+sd-jwt`, and `mso_mdoc`                                                                                  |
-| ✅  | Pre-authorized code                         | With or without a transaction code                                                                                                                   |
-| ✅  | Authorization code                          | PKCE, pushed authorization requests, `scope` or `authorization_details`, see [Signing in at an issuer](protocols.md#signing-in-at-an-issuer)         |
-| ✅  | Presentation in place of signing in         | Such as a PID for a driving licence                                                                                                                  |
-| ✅  | DPoP                                        | With a new key for each issuance                                                                                                                     |
-| ✅  | Proof types `jwt` and `attestation`         |                                                                                                                                                      |
-| ✅  | Wallet and key attestations                 | They claim what the issuer asks for, see [Attestations](protocols.md#attestations)                                                                   |
-| ✅  | Batches                                     | Up to 5 copies                                                                                                                                       |
-| ✅  | Notifications                               | `credential_accepted`, `credential_failure` and `credential_deleted`, see [Notifications](protocols.md#notifications)                                |
-| ✅  | Refresh tokens                              | Get new copies of a credential, see [Renewing credentials](protocols.md#renewing-credentials)                                                        |
-| ✅  | Deferred issuance                           | While the wallet is open, see [Credentials that take longer](protocols.md#credentials-that-take-longer)                                              |
-| ✅  | Encrypted credential requests and responses | `ECDH-ES`, whenever the issuer supports it, see [Encryption](protocols.md#encryption)                                                                |
-| ⚠️  | Used-up copies                              | Renewed when the issuer allows it. Otherwise the copy that was used least is used again, so verifiers could recognize it                             |
-| ✅  | Starting at the wallet                      | Enter the address of an issuer and pick a credential, see [Starting at the wallet](protocols.md#starting-at-the-wallet). There is no list of issuers |
-| ✅  | Credentials without a key of the wallet     | SD-JWT VC only, with a warning, see [Credentials without a key](protocols.md#credentials-without-a-key)                                              |
+|     | Feature                                     | Notes                                                                                                                                        |
+| --- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| ✅  | SD-JWT VC, ISO mdoc                         | `dc+sd-jwt`, also under its former name `vc+sd-jwt`, and `mso_mdoc`                                                                          |
+| ✅  | Pre-authorized code                         | With or without a transaction code                                                                                                           |
+| ✅  | Authorization code                          | PKCE, pushed authorization requests, `scope` or `authorization_details`, see [Signing in at an issuer](protocols.md#signing-in-at-an-issuer) |
+| ✅  | Presentation in place of signing in         | Such as a PID for a driving licence                                                                                                          |
+| ✅  | DPoP                                        | With a new key for each issuance                                                                                                             |
+| ✅  | Proof types `jwt` and `attestation`         |                                                                                                                                              |
+| ✅  | Wallet and key attestations                 | They claim what the issuer asks for, see [Attestations](protocols.md#attestations)                                                           |
+| ✅  | Batches                                     | Up to 5 copies                                                                                                                               |
+| ✅  | Notifications                               | `credential_accepted`, `credential_failure` and `credential_deleted`, see [Notifications](protocols.md#notifications)                        |
+| ✅  | Refresh tokens                              | Get new copies of a credential, see [Renewing credentials](protocols.md#renewing-credentials)                                                |
+| ✅  | Deferred issuance                           | While the wallet is open, see [Credentials that take longer](protocols.md#credentials-that-take-longer)                                      |
+| ✅  | Encrypted credential requests and responses | `ECDH-ES`, whenever the issuer supports it, see [Encryption](protocols.md#encryption)                                                        |
+| ⚠️  | Used-up copies                              | Renewed when the issuer allows it. Otherwise the copy that was used least is used again, so verifiers could recognize it                     |
+| ✅  | Starting at the wallet                      | Enter the address of an issuer and pick a credential, see [Starting at the wallet](protocols.md#starting-at-the-wallet)                      |
+| ✅  | Catalog                                     | Pick a credential from a list that the server has, see [Catalogs](protocols.md#catalogs)                                                     |
+| ✅  | Credentials without a key of the wallet     | SD-JWT VC only, with a warning, see [Credentials without a key](protocols.md#credentials-without-a-key)                                      |
 
 ## Presenting credentials (OpenID4VP 1.0)
 

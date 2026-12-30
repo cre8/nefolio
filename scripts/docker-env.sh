@@ -21,6 +21,7 @@ SIGNER_KEY_ENCRYPTION_SECRET=$(secret)
 
 # See apps/api/.env.example for these
 # TRUST_LISTS=
+# CATALOGS=
 # REQUIRE_TRUSTED_VERIFIERS=true
 END
 echo "Created .env. Keep a copy of it in a safe place"
