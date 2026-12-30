@@ -1,5 +1,5 @@
 import { lookup } from 'node:dns'
-import { BlockList, isIP } from 'node:net'
+import { BlockList, isIP, type LookupFunction } from 'node:net'
 import type { WalletOptions } from '@wallet/core'
 import { Agent, buildConnector, fetch as undiciFetch } from 'undici'
 
@@ -43,6 +43,17 @@ export function isPublicAddress(address: string): boolean {
   return version === 6 && publicIpv6.check(address, 'ipv6') && !blocked.check(address, 'ipv6')
 }
 
+/** Like `lookup`, but only finds public addresses. */
+const lookupPublic: LookupFunction = (hostname, options, callback) => {
+  lookup(hostname, { ...options, all: true }, (error, addresses) => {
+    if (error) return callback(error, [])
+    const allowed = addresses.filter(({ address }) => isPublicAddress(address))
+    if (!allowed[0]) return callback(new Error('The host has no public address'), [])
+    if (options.all) return callback(null, allowed)
+    callback(null, allowed[0].address, allowed[0].family)
+  })
+}
+
 /**
  * A fetch that can't reach internal addresses. The wallet requests URLs from links the user pastes, so without this
  * anyone could make the server request its own network or the metadata service of its cloud.
@@ -50,24 +61,22 @@ export function isPublicAddress(address: string): boolean {
  * The address is checked when connecting, which also covers redirects and names that resolve differently later on.
  */
 export function createSafeFetch(): WalletOptions['fetch'] {
-  const connect = buildConnector({
-    lookup: (hostname, options, callback) => {
-      lookup(hostname, { ...options, all: true }, (error, addresses) => {
-        if (error) return callback(error, [])
-        const allowed = addresses.filter(({ address }) => isPublicAddress(address))
-        if (!allowed[0]) return callback(new Error('The host has no public address'), [])
-        if (options.all) return callback(null, allowed)
-        callback(null, allowed[0].address, allowed[0].family)
-      })
-    },
-  })
+  const connect = buildConnector({ lookup: lookupPublic })
   const dispatcher = new Agent({
     connect: (options, callback) => {
       if (options.protocol !== 'https:') return callback(new Error('Only https is allowed'), null)
       // An IP address in the URL is not looked up
       const host = options.hostname.replace(/^\[|\]$/g, '')
-      if (isIP(host) && !isPublicAddress(host)) return callback(new Error('The address is not public'), null)
-      connect(options, callback)
+      if (isIP(host)) {
+        if (!isPublicAddress(host)) return callback(new Error('The address is not public'), null)
+        return connect(options, callback)
+      }
+      // `connect` looks it up again and checks what it gets. But it first prepares TLS, and with NODE_USE_SYSTEM_CA the first
+      // time takes seconds, in which the server does nothing else. A name that is refused must not cause that
+      lookupPublic(host, { all: true }, (error) => {
+        if (error) return callback(error, null)
+        connect(options, callback)
+      })
     },
   })
 

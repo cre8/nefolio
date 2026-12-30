@@ -1,7 +1,15 @@
+import { lookup } from 'node:dns'
 import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { expect, test } from 'vitest'
+import net, { type AddressInfo } from 'node:net'
+import tls from 'node:tls'
+import { expect, test, vi } from 'vitest'
 import { createSafeFetch, isPublicAddress } from './safe-fetch.ts'
+
+// The module as it is, until a test changes it
+vi.mock('node:dns', async (original) => {
+  const dns = await original<typeof import('node:dns')>()
+  return { ...dns, lookup: vi.fn(dns.lookup) }
+})
 
 test.each([
   '127.0.0.1',
@@ -34,6 +42,8 @@ test('does not connect to a local server', async () => {
   await new Promise<void>((resolve) => server.listen(0, resolve))
   const { port } = server.address() as AddressInfo
   const fetch = createSafeFetch()
+  // The first TLS connection can take seconds to prepare, so a blocked address must not get that far
+  const connect = vi.spyOn(tls, 'connect')
 
   for (const host of ['127.0.0.1', 'localhost', '[::1]', '2130706433']) {
     for (const protocol of ['http', 'https']) {
@@ -41,5 +51,21 @@ test('does not connect to a local server', async () => {
     }
   }
   expect(requests).toBe(0)
+  expect(connect).not.toHaveBeenCalled()
+  connect.mockRestore()
   await new Promise((resolve) => server.close(resolve))
+})
+
+test('checks the address again when it connects, as the name can have another one by then', async () => {
+  const answers = ['1.1.1.1', '127.0.0.1']
+  vi.mocked(lookup).mockImplementation(((_name: string, _options: object, callback: (...result: unknown[]) => void) =>
+    callback(null, [{ address: answers.shift(), family: 4 }])) as never)
+  // Without TLS, which this doesn't need and which can take seconds to prepare
+  const connect = vi
+    .spyOn(tls, 'connect')
+    .mockImplementation(((options: object) => net.connect(options as never)) as never)
+  const failure = await createSafeFetch()('https://rebinding.example/', {}, { type: 'jwks' }).catch((error) => error)
+  expect(failure.cause.message).toBe('The host has no public address')
+  expect(answers).toEqual([])
+  connect.mockRestore()
 })
