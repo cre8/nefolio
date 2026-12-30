@@ -36,6 +36,8 @@ jobs:
           distribution: temurin
           java-version: 17
           cache: gradle
+          # The Android project only exists after the prebuild
+          cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - name: Create the Android project
         run: pnpm --filter @wallet/mobile prebuild
