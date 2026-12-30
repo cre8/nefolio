@@ -50,8 +50,9 @@ Deployments keep it. For a Node.js server, set it in `apps/api/.env`.
   can't be replaced or removed later on. If it is missing or wrong, the server refuses to use or create keys and tokens and
   says why. Wallets with such tokens then don't open. It works again once the right one is set.
 - Don't use the value of `AUTH_SECRET`, as that one can be replaced.
-- Keys from before are encrypted when they are next used, and tokens when their wallet is next opened. Until then, and in
-  older backups of the database such as Time Travel of D1, they are still in the clear.
+- Keys from before are encrypted when they are next used, and tokens when their wallet is next opened. Those of offers
+  that still wait for the user are not, but go with the offer. Until then, and in older backups of the database such as
+  Time Travel of D1, they are still in the clear.
 - Once tokens are encrypted, don't go back to a version of the server that can't read them.
 - It protects them when someone gets a copy of the database. The server itself can still use them, and so can whoever runs
   it. The rest of the database is not encrypted, such as the claims in the credentials and the sessions of the users.

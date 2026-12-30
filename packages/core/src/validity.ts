@@ -47,7 +47,7 @@ export function createStatusReader({ fetch, crypto, cache, fresh = false }: Stat
   const verifyJwsCallback = createVerifyJws(crypto)
   const lists = new Map<string, ReturnType<typeof load>>()
 
-  /** Also for a list from the cache, as its signature and dates are what makes it one of the issuer. */
+  /** Also for a list from the cache, so that none is used that would be refused when it is loaded. */
   async function verify(uri: string, jwt: string) {
     const { statusList, payload } = await verifyStatusListJwt({ jwt, uri, verifyJwsCallback })
     return { statusList, lifetime: payload }
@@ -82,14 +82,17 @@ export function createStatusReader({ fetch, crypto, cache, fresh = false }: Stat
     }
 
     const state: TrustListState = { url: key, checkedAt: Date.now() }
+    // Without it the list is only loaded again, so a failure doesn't matter to the user
+    const keep = (state: TrustListState) =>
+      cache.put(state).catch((error) => console.warn(`Could not keep the status list ${uri}: ${messageOf(error)}`))
     try {
       const { jwt, statusList } = await download(uri)
-      if (jwt.length <= MAX_KEPT_LENGTH) {
-        await cache.put({ ...state, statusList: { jwt, loadedAt: state.checkedAt } })
-      }
+      if (jwt.length <= MAX_KEPT_LENGTH) await keep({ ...state, statusList: { jwt, loadedAt: state.checkedAt } })
+      // The previous one must not be used any more
+      else if (cached) await keep(state)
       return statusList
     } catch (error) {
-      await cache.put({ ...state, error: messageOf(error), statusList: kept && cached?.statusList })
+      await keep({ ...state, error: messageOf(error), statusList: kept && cached?.statusList })
       // Who asks for a fresh list has to know that this one isn't
       if (!kept || fresh) throw error
       console.warn(`Could not load the status list ${uri} again: ${messageOf(error)}`)

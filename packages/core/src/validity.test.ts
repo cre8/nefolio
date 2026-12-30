@@ -148,6 +148,23 @@ test('uses a huge list, but does not keep it', async () => {
   expect(await cache.get(`status:${uri}`)).toBeUndefined()
 })
 
+test('does not go back to the previous list after one that is too large to keep', async () => {
+  await read()
+  issuer = { status: 1, ttl: 3600, padding: 'x'.repeat(600 * 1024) }
+  expect(await read({ fresh: true })).toBe('revoked')
+  expect(await read()).toBe('revoked')
+  issuer.fault = 'offline'
+  expect(await read()).toBe('unknown')
+})
+
+test('uses a list also when it can not be saved', async () => {
+  issuer.status = 1
+  const put = async () => {
+    throw new Error('Too many queries')
+  }
+  expect(await read({ cache: { ...cache, put } })).toBe('revoked')
+})
+
 test('gives up on a list that takes too long, without the others', async () => {
   const timeout = AbortSignal.timeout
   vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => timeout(50))
