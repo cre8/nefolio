@@ -14,8 +14,8 @@ It doesn't update by itself. Replace the folder with the one of the latest build
 
 The popup says when a newer build is available. For this, it asks the API of GitHub for the latest release each time you open
 it, so GitHub sees your IP address. When that fails, it says nothing. The extension and the Android app share a build number,
-so a newer build can also be one where only the app changed. The extension from `apps/extension` has no build number, and
-doesn't check.
+so a newer build can also be one where only the app changed. Both are [released by hand](android.md#release-it). The extension
+from `apps/extension` has no build number, and doesn't check.
 
 To work on it, select `apps/extension` instead. It has no build step.
 

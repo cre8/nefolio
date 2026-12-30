@@ -18,6 +18,9 @@ A client sends a request to `POST /api/requests`, shows what comes back, and the
 client uses the same API. For the Digital Credentials API, send the request to `POST /api/requests/dc-api` with the origin that
 the operating system reports, and return the `response` that `approve` gives.
 
+The Android app and the extension are [released by hand](android.md#release-it), apart from the server, and people update them
+late. So a change to the API has to keep working with the latest release of both.
+
 Several clients can use a wallet at once. So the storage changes a credential with `updateCredential`, which notices when
 someone else changed it in between, and a refresh token is reserved with `acquireLease` while it is used. Don't read a
 credential, change it and save it.
