@@ -262,16 +262,20 @@ async function test(scenario: Scenario, workspace: string): Promise<{ verdict: s
     if ((await wallet.listCredentials()).length === 0) throw new Error(`The prerequisite ${prerequisite} failed`)
   }
   const run = await drive({ wallet, workspace, scenarioId, log })
-  const problems = [
+  const wrong = [
     ...run.steps.flatMap(({ assertions }) =>
       assertions.filter(({ status }) => status === 'failed').map(({ id, actual }) => `${id}: ${JSON.stringify(actual)}`)
     ),
     ...run.checklist
-      .filter(({ answer, expect }) => answer !== expect)
-      .map(({ ask, answer }) => `${ask} ${answer ?? 'not answered'}`),
+      .filter(({ answer, expect }) => answer !== null && answer !== expect)
+      .map(({ ask, answer }) => `${ask} ${answer}`),
   ]
-  const lines = [...log, ...problems.map((problem) => `! ${problem}`)].map((line) => `\n           ${line}`).join('')
-  const known = run.verdict === 'failed' ? knownReason(KNOWN_FAILURES, scenarioId, lines) : undefined
+  // Those that are left when a test ends early, so they are no problem of their own
+  const unanswered = run.checklist.filter(({ answer }) => answer === null).map(({ ask }) => `${ask} not answered`)
+  const lines = [...log, ...[...wrong, ...unanswered].map((problem) => `! ${problem}`)]
+    .map((line) => `\n           ${line}`)
+    .join('')
+  const known = run.verdict === 'failed' ? knownReason(KNOWN_FAILURES, scenarioId, wrong, log.join('\n')) : undefined
   const verdict = known ? 'known' : (run.verdict ?? 'unfinished')
   return {
     verdict,

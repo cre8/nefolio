@@ -110,7 +110,7 @@ const report = (id: string, action: () => Promise<string>) =>
       console.log(`passed  ${id}: ${text}`)
     },
     ({ message }: Error) => {
-      const known = knownReason(KNOWN_FAILURES, id, message)
+      const known = knownReason(KNOWN_FAILURES, id, [message])
       verdicts.push(known ? 'known' : 'failed')
       console.log(known ? `known   ${id}: ${known} (${message})` : `failed  ${id}: ${message}`)
     }
@@ -134,6 +134,7 @@ async function receive(wallet: Wallet, credential: (typeof CREDENTIALS)[number])
   }
   if (result.type !== 'offer') throw new Error('The wallet received nothing')
   const { status } = await api<{ status: string }>(`/session/${sessionId}`)
+  if (status === 'failed') throw new Error('The wallet has the credential, but the session of the issuer failed')
   return `${result.credentials.map(({ name }) => name)} ${how}, session ${status}`
 }
 
