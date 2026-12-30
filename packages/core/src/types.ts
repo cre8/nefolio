@@ -314,7 +314,18 @@ export interface PresentationOption {
   claimLabels?: ClaimLabel[]
 }
 
-export type RequestView = OfferView | PresentationView
+/** An issuer that the user named, to pick a credential from. The client then sends an offer for that credential. */
+export interface IssuerView {
+  type: 'issuer'
+  /** Only tells views apart. Nothing is stored for it, so it can't be approved or declined. */
+  id: string
+  issuer: PartyView
+  credentials: Pick<OfferView['credentials'][number], 'configurationId' | 'name' | 'format' | 'display'>[]
+  /** Those that this wallet would refuse, and why. */
+  unsupported: { configurationId: string; name: string; reason: string }[]
+}
+
+export type RequestView = OfferView | PresentationView | IssuerView
 
 export interface CredentialView {
   id: string

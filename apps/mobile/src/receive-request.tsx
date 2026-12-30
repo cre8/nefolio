@@ -16,10 +16,10 @@ export function PasteLink(props: {
   return (
     <Sheet title="Paste a link" onClose={onClose} busy={pending}>
       <Field
-        label="Link from an issuer or verifier"
+        label="Link from an issuer or verifier, or the address of an issuer"
         value={input}
         onChangeText={setInput}
-        placeholder="openid4vp://… or openid-credential-offer://…"
+        placeholder="openid4vp://…, openid-credential-offer://… or https://…"
         autoCapitalize="none"
         autoCorrect={false}
         multiline

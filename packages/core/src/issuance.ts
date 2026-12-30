@@ -26,8 +26,10 @@ import type {
   CredentialCopy,
   CredentialFormatId,
   DeferredCredential,
+  IssuerView,
   KeyRef,
   KeyStore,
+  PartyView,
   PendingRequest,
   RefreshGrant,
   StoredCredential,
@@ -55,13 +57,24 @@ export interface ReceivedCredentials {
   deferred: DeferredCredential[]
 }
 export type DeferredResult =
-  { status: 'pending' } | { status: 'issued'; credential: StoredCredential } | { status: 'failed'; reason: string }
+  | { status: 'pending' }
+  | { status: 'issued'; credential: StoredCredential }
+  | { status: 'failed'; reason: string }
+  /** By the user, while it was checked. */
+  | { status: 'cancelled' }
 
 /** How many copies of a credential are requested when the issuer supports batches. */
 const BATCH_SIZE = 5
 
 /** Much longer than a renewal takes. It only matters when the server stops in the middle of one. */
 const LEASE_MS = 2 * 60 * 1000
+
+const leaseOf = {
+  refresh: ({ keyId }: KeyRef) => `refresh:${keyId}`,
+  check: (deferredId: string) => `check:${deferredId}`,
+}
+
+const DELETED_BY_USER = 'The user no longer wants the credential'
 
 /** When to try again after the issuer could not be reached. */
 const RETRY_MS = 60 * 1000
@@ -105,15 +118,18 @@ export class IssuanceFlow {
   }
 
   async receive(input: string, base: { id: string; createdAt: number }): Promise<OfferRequest> {
-    const { client, trust } = this.options
+    const { client } = this.options
     const { offer, issuerMetadata } = await withErrorCode(
       'invalid_request',
       'The credential offer is not valid',
       async () => {
         const offer = await client.resolveCredentialOffer(input)
+        const issuerMetadata = await client.resolveIssuerMetadata(offer.credential_issuer)
         // Without grants the wallet can use any that the issuer supports, which `Openid4vciClient` doesn't know
-        if (Object.keys(offer.grants ?? {}).length === 0) offer.grants = { [authorizationCodeGrantIdentifier]: {} }
-        return { offer, issuerMetadata: await client.resolveIssuerMetadata(offer.credential_issuer) }
+        if (Object.keys(offer.grants ?? {}).length === 0) {
+          offer.grants = { [authorizationCodeGrantIdentifier]: chooseAuthorizationServer(issuerMetadata) }
+        }
+        return { offer, issuerMetadata }
       }
     )
 
@@ -124,21 +140,106 @@ export class IssuanceFlow {
 
     const configurations = offer.credential_configuration_ids.map((configurationId) => ({
       configurationId,
-      configuration: supportedConfiguration(issuerMetadata, configurationId),
+      configuration: this.acceptedConfiguration(issuerMetadata, configurationId),
     }))
-    for (const { configurationId, configuration } of configurations) {
-      // Without these the issuer says that it does not bind the credential to a key, and anyone with a copy could use it
-      if (!configuration.cryptographic_binding_methods_supported && !configuration.proof_types_supported) {
+    return {
+      ...base,
+      type: 'offer',
+      offer,
+      issuerMetadata,
+      view: {
+        type: 'offer',
+        id: base.id,
+        issuer: await this.identifyIssuer(issuerMetadata, configurations),
+        credentials: configurations.map(({ configurationId, configuration }) => ({
+          configurationId,
+          name: configurationName(configurationId, configuration),
+          format: FORMATS[String(configuration.format)] as CredentialFormatId,
+          display: readDisplay(configurationId, configuration),
+          claims: readClaimLabels(configuration),
+        })),
+        attestations: {
+          wallet: this.usesWalletAttestation(authorizationServer),
+          keys: configurations.some(({ configuration }) => keyProof(configuration).attestation !== undefined),
+        },
+        signIn,
+        txCode: grant?.tx_code && {
+          inputMode: grant.tx_code.input_mode ?? 'numeric',
+          length: grant.tx_code.length,
+          description: grant.tx_code.description,
+        },
+      },
+    }
+  }
+
+  /** The credentials that the user can get by signing in at an issuer. `url` is its credential issuer identifier. */
+  async describeIssuer(url: string, id: string): Promise<IssuerView> {
+    const { client, redirectUri } = this.options
+    // Browsers add a slash to the address of a host, and the identifier has to match exactly
+    const variant = url.endsWith('/') ? url.slice(0, -1) : `${url}/`
+    const issuerMetadata = await withErrorCode('invalid_request', 'No issuer was found at this address', () =>
+      client.resolveIssuerMetadata(url).catch((error) =>
+        client.resolveIssuerMetadata(variant).catch(() => {
+          throw error
+        })
+      )
+    )
+    if (!issuerMetadata.authorizationServers.some(supportsSignIn)) {
+      throw new WalletError(
+        'unsupported',
+        'You can not sign in at this issuer to get a credential. It has to give you an offer, as a link or a QR code'
+      )
+    }
+    if (!redirectUri) throw new WalletError('unsupported', 'This wallet has no redirect URI')
+
+    const supported: { configurationId: string; configuration: CredentialConfigurationSupported }[] = []
+    const unsupported: IssuerView['unsupported'] = []
+    const configurations = issuerMetadata.credentialIssuer.credential_configurations_supported
+    for (const [configurationId, configuration] of Object.entries(configurations)) {
+      try {
+        this.acceptedConfiguration(issuerMetadata, configurationId)
+        supported.push({ configurationId, configuration })
+      } catch (error) {
+        if (!(error instanceof WalletError)) throw error
         const name = configurationName(configurationId, configuration)
-        throw new WalletError('unsupported', `'${name}' is not bound to a key of the wallet, so it is not accepted`)
+        unsupported.push({ configurationId, name, reason: error.message })
       }
     }
-    if (!this.options.provider && configurations.some(({ configuration }) => keyProof(configuration).attestation)) {
+    return {
+      type: 'issuer',
+      id,
+      issuer: await this.identifyIssuer(issuerMetadata, supported),
+      credentials: supported.map(({ configurationId }) => {
+        const { claims: _, ...credential } = this.describe({ issuerMetadata, configurationId })
+        return credential
+      }),
+      unsupported,
+    }
+  }
+
+  /** The configuration of a credential, unless the wallet can't or doesn't want to receive it. */
+  private acceptedConfiguration(
+    issuerMetadata: IssuerMetadataResult,
+    configurationId: string
+  ): CredentialConfigurationSupported {
+    const configuration = supportedConfiguration(issuerMetadata, configurationId)
+    // Without these the issuer says that it does not bind the credential to a key, and anyone with a copy could use it
+    if (!configuration.cryptographic_binding_methods_supported && !configuration.proof_types_supported) {
+      const name = configurationName(configurationId, configuration)
+      throw new WalletError('unsupported', `'${name}' is not bound to a key of the wallet, so it is not accepted`)
+    }
+    if (keyProof(configuration).attestation && !this.options.provider) {
       throw new WalletError('unsupported', 'The issuer requires a key attestation, and this wallet has no provider')
     }
+    return configuration
+  }
 
-    const identifier = offer.credential_issuer
-    const { credentialIssuer, signedCredentialIssuer } = issuerMetadata
+  /** Who the issuer is, and whether it may issue these credentials. */
+  private async identifyIssuer(
+    { credentialIssuer, signedCredentialIssuer }: IssuerMetadataResult,
+    configurations: { configurationId: string; configuration: CredentialConfigurationSupported }[]
+  ): Promise<PartyView> {
+    const { trust } = this.options
     const signer = signedCredentialIssuer?.signer
     const x5c = signer?.method === 'x5c' ? signer.x5c : undefined
     const trustResult = await trust.evaluate({ role: 'access', x5c })
@@ -160,38 +261,11 @@ export class IssuanceFlow {
       fetch: this.options.callbacks.fetch as WalletFetch,
     })
     return {
-      ...base,
-      type: 'offer',
-      offer,
-      issuerMetadata,
-      view: {
-        type: 'offer',
-        id: base.id,
-        issuer: {
-          identifier,
-          name: registeredName(registration) ?? trustResult.name ?? displayName(credentialIssuer.display),
-          signed: signer !== undefined,
-          trust: trustResult,
-          registration,
-        },
-        credentials: configurations.map(({ configurationId, configuration }) => ({
-          configurationId,
-          name: configurationName(configurationId, configuration),
-          format: FORMATS[String(configuration.format)] as CredentialFormatId,
-          display: readDisplay(configurationId, configuration),
-          claims: readClaimLabels(configuration),
-        })),
-        attestations: {
-          wallet: this.usesWalletAttestation(authorizationServer),
-          keys: configurations.some(({ configuration }) => keyProof(configuration).attestation !== undefined),
-        },
-        signIn,
-        txCode: grant?.tx_code && {
-          inputMode: grant.tx_code.input_mode ?? 'numeric',
-          length: grant.tx_code.length,
-          description: grant.tx_code.description,
-        },
-      },
+      identifier: credentialIssuer.credential_issuer,
+      name: registeredName(registration) ?? trustResult.name ?? displayName(credentialIssuer.display),
+      signed: signer !== undefined,
+      trust: trustResult,
+      registration,
     }
   }
 
@@ -396,6 +470,31 @@ export class IssuanceFlow {
   }
 
   /**
+   * Deletes the keys of a credential that was deleted. While it is still being renewed the issuer has to be told about
+   * that with its instance key, which `withGrant` then deletes.
+   */
+  async releaseCredentialKeys({ copies, refresh }: StoredCredential): Promise<void> {
+    await this.releaseKeys(copies)
+    if (refresh) await this.releaseUnlessLeased(leaseOf.refresh(refresh.instanceKey), [refresh.instanceKey])
+  }
+
+  /** The same for a deferred credential, and `checkDeferred`. */
+  releaseDeferredKeys({ id, keys, instanceKey }: DeferredCredential): Promise<void> {
+    return this.releaseUnlessLeased(leaseOf.check(id), [...keys, instanceKey])
+  }
+
+  private async releaseUnlessLeased(name: string, keys: KeyRef[]): Promise<void> {
+    const { storage } = this.options
+    const expiresAt = Date.now() + LEASE_MS
+    if (!(await storage.acquireLease(name, expiresAt))) return
+    try {
+      await this.releaseKeys(keys)
+    } finally {
+      await storage.releaseLease(name, expiresAt)
+    }
+  }
+
+  /**
    * Replaces the copies of a credential with new ones, and its data with what the issuer has now. When the issuer needs
    * more time for that, the credential stays as it is until then.
    */
@@ -414,9 +513,9 @@ export class IssuanceFlow {
    * Runs one action at a time with the refresh token that is bound to `instanceKey`. An issuer can take a token that is
    * used twice for a stolen one, and then end the access of the wallet.
    */
-  private async withGrant<T>({ keyId }: KeyRef, action: () => Promise<T>): Promise<T> {
+  private async withGrant<T>(instanceKey: KeyRef, action: () => Promise<T>): Promise<T> {
     const { storage } = this.options
-    const name = `refresh:${keyId}`
+    const name = leaseOf.refresh(instanceKey)
     const expiresAt = Date.now() + LEASE_MS
     if (!(await storage.acquireLease(name, expiresAt))) {
       throw new WalletError('issuer_error', 'The credential is already being renewed. Try it again in a moment')
@@ -425,6 +524,8 @@ export class IssuanceFlow {
       return await action()
     } finally {
       await storage.releaseLease(name, expiresAt)
+      // The credential can have been deleted in the meantime
+      await this.releaseKeys([instanceKey])
     }
   }
 
@@ -486,25 +587,31 @@ export class IssuanceFlow {
         await storage.saveDeferred(deferred)
         return deferred
       }
-      return await this.replace(id, issuerMetadata, response, {
+      const renewed = await this.replace(id, issuerMetadata, response, {
         ...issued,
         refresh: { ...refresh, credentialIdentifier, token: refreshToken },
       })
+      if (!renewed) throw new WalletError('request_not_found', 'The credential was deleted')
+      return renewed
     } finally {
       await this.releaseKeys(createdKeys)
     }
   }
 
-  /** Saves a credential in place of another one, or of none, and tells the issuer. */
+  /**
+   * Saves a credential in place of another one, or of none, and tells the issuer. Returns `undefined` when the user
+   * deleted the other one in the meantime.
+   */
   private async replace(
     id: string | undefined,
     issuerMetadata: IssuerMetadataResult,
     response: Received,
     issued: StoredCredential
-  ): Promise<StoredCredential> {
+  ): Promise<StoredCredential | undefined> {
     const { storage } = this.options
     const saved = new Set<StoredCredential>()
     let previous: StoredCredential | undefined
+    let deleted = false
     try {
       let credential: StoredCredential | undefined = issued
       if (id) {
@@ -512,20 +619,37 @@ export class IssuanceFlow {
           previous = current
           return { ...issued, id, createdAt: current.createdAt, renewedAt: Date.now() }
         })
-        // By the user, in the meantime
-        if (!credential) throw new WalletError('request_not_found', 'The credential was deleted')
+        if (!credential) {
+          deleted = true
+          return undefined
+        }
       } else await storage.saveCredential(issued)
       response.credential = credential
       saved.add(credential)
       return credential
     } finally {
-      await this.notify(issuerMetadata, [response], saved, 'The credential could not be saved')
+      if (deleted) await this.notify(issuerMetadata, [response], saved, DELETED_BY_USER, 'credential_deleted')
+      else await this.notify(issuerMetadata, [response], saved, 'The credential could not be saved')
       if (previous && saved.size > 0) await this.releaseKeys(previous.copies)
     }
   }
 
   /** Asks the issuer again for a credential that it needed more time for. */
   async checkDeferred(deferred: DeferredCredential): Promise<DeferredResult> {
+    const { storage } = this.options
+    const name = leaseOf.check(deferred.id)
+    const expiresAt = Date.now() + LEASE_MS
+    if (!(await storage.acquireLease(name, expiresAt))) return { status: 'pending' }
+    try {
+      return await this.checkWithLease(deferred)
+    } finally {
+      await storage.releaseLease(name, expiresAt)
+      // The user can have cancelled it in the meantime
+      await this.releaseKeys([...deferred.keys, deferred.instanceKey])
+    }
+  }
+
+  private async checkWithLease(deferred: DeferredCredential): Promise<DeferredResult> {
     const { client, storage } = this.options
     const { id, configurationId, instanceKey, keys, renews, authorizationServer } = deferred
     const postpone = async (nextCheckAt: number): Promise<DeferredResult> => {
@@ -569,10 +693,12 @@ export class IssuanceFlow {
       credentialIdentifier,
       instanceKey,
     })
-    return {
-      status: 'issued',
-      credential: await this.replace(renews, issuerMetadata, received, { ...issued, refresh }),
+    if (!(await storage.listDeferred()).some((other) => other.id === id)) {
+      await this.notify(issuerMetadata, [received], new Set(), DELETED_BY_USER, 'credential_deleted')
+      return { status: 'cancelled' }
     }
+    const credential = await this.replace(renews, issuerMetadata, received, { ...issued, refresh })
+    return credential ? { status: 'issued', credential } : { status: 'cancelled' }
   }
 
   private async retrieveDeferred(deferred: DeferredCredential, issuerMetadata: IssuerMetadataResult) {
@@ -676,7 +802,9 @@ export class IssuanceFlow {
     issuerMetadata: IssuerMetadataResult,
     received: Received[],
     saved: Set<StoredCredential>,
-    reason?: string
+    reason?: string,
+    /** `credential_deleted` is only for an issuance that the user ended, not for deleting the credential later. */
+    failure: 'credential_failure' | 'credential_deleted' = 'credential_failure'
   ): Promise<void> {
     if (!issuerMetadata.credentialIssuer.notification_endpoint) return
     await Promise.allSettled(
@@ -688,7 +816,7 @@ export class IssuanceFlow {
           ...access,
           notification: {
             notificationId,
-            event: accepted ? 'credential_accepted' : 'credential_failure',
+            event: accepted ? 'credential_accepted' : failure,
             // The only characters that are allowed
             eventDescription: accepted ? undefined : reason?.replace(/[^\x20\x21\x23-\x5b\x5d-\x7e]/g, '?'),
           },
@@ -986,6 +1114,16 @@ function authorizationServerFor({
   const grant = offer.grants?.[preAuthorizedCodeGrantIdentifier] ?? offer.grants?.[authorizationCodeGrantIdentifier]
   const issuer = grant?.authorization_server
   return issuer ? authorizationServers.find((server) => server.issuer === issuer) : authorizationServers[0]
+}
+
+/** Whether the user can get a credential there without an offer. */
+const supportsSignIn = ({ authorization_endpoint, grant_types_supported: grants }: AuthorizationServerMetadata) =>
+  authorization_endpoint !== undefined && (grants?.includes(authorizationCodeGrantIdentifier) ?? true)
+
+/** An offer without grants doesn't say which one to use when the issuer has several. */
+function chooseAuthorizationServer({ authorizationServers }: IssuerMetadataResult): { authorization_server?: string } {
+  if (authorizationServers.length < 2) return {}
+  return { authorization_server: (authorizationServers.find(supportsSignIn) ?? authorizationServers[0])?.issuer }
 }
 
 /** What to ask authorization for: by scope, or when a credential has none by its configuration. */

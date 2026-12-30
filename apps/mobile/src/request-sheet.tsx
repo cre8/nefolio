@@ -4,6 +4,7 @@ import {
   claimLabel,
   type DcApiResponse,
   deferredMessage,
+  type IssuerView,
   type OfferResult,
   type OfferView,
   type PresentationView,
@@ -45,7 +46,7 @@ export interface Selection {
 }
 
 export function RequestSheet(props: {
-  request: RequestView
+  request: Exclude<RequestView, IssuerView>
   /** What the user already picked, in the picker of the phone. */
   picked?: Selection
   /** Another request has to be answered first. */
@@ -325,7 +326,7 @@ export function AuthorizationResponse({ url, onClose }: { url: string; onClose: 
       {error ? (
         <>
           <ErrorMessage error={error} />
-          <Text color="muted">To try again, open the offer of the issuer once more.</Text>
+          <Text color="muted">Start again with the offer or the address of the issuer.</Text>
         </>
       ) : (
         <Text size="lg" center>
