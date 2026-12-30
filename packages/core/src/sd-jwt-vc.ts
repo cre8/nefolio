@@ -111,7 +111,12 @@ export class SdJwtVcFormat implements CredentialFormat {
     const frame = presentationFrame(await this.claims(compact), queries) as Parameters<typeof instance.present>[1]
     return instance.present(compact, frame, {
       kb: binding && {
-        payload: { iat: Math.floor(Date.now() / 1000), aud: binding.clientId, nonce: binding.nonce },
+        payload: {
+          ...binding.claims,
+          iat: Math.floor(Date.now() / 1000),
+          aud: binding.clientId,
+          nonce: binding.nonce,
+        },
       },
     })
   }

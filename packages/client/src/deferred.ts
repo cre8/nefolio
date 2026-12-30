@@ -29,9 +29,11 @@ export const deferredMessage = (deferred: DeferredView[]) =>
 /** What to tell the user after they approved a request. */
 export function resultMessage(
   result: Exclude<ApproveResult, { type: 'authorization' | 'presentation_required' }>,
-  verifier = 'The verifier'
+  verifier = 'The verifier',
+  /** Whether the user confirmed a transaction with it. */
+  confirmed = false
 ): string {
-  if (result.type === 'presentation') return `${verifier} received your data.`
+  if (result.type === 'presentation') return `${verifier} received your ${confirmed ? 'confirmation' : 'data'}.`
   return result.credentials.length > 0
     ? `${names(result.credentials)} is now in your wallet.`
     : deferredMessage(result.deferred)

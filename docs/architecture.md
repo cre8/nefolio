@@ -31,3 +31,13 @@ pnpm --filter @wallet/api db:generate   # after a change to apps/api/src/schema.
 
 The versions of the identity packages are pinned in `pnpm-workspace.yaml`. Most are below 1.0 and break in minor
 releases, so update them together and run the tests.
+
+## Updates of dependencies
+
+Dependabot opens pull requests every Monday for the npm packages and the GitHub Actions, see `.github/dependabot.yml`. CI
+checks them, but nothing is merged by itself, as **a merge to `main` deploys**. New versions wait five days, except for
+security updates.
+
+- The identity libraries come in one pull request, and so does Better Auth, as their packages have to match.
+- React, React Native and new versions of Expo are left out, because the Expo SDK decides which versions work together.
+  Update them with `npx expo install --fix` in `apps/mobile`.

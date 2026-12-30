@@ -61,9 +61,11 @@ export interface PresentationRequestOptions {
   extraParams?: Record<string, unknown>
   /** Send a signed request object by reference, from a verifier identified by its certificate (`x509_san_dns`). */
   signed?: boolean
+  /** What the user has to confirm. */
+  transactionData?: object[]
 }
 
-export interface DcApiRequestOptions extends Pick<PresentationRequestOptions, 'dcqlQuery' | 'extraParams' | 'signed'> {
+export interface DcApiRequestOptions extends Omit<PresentationRequestOptions, 'responseMode'> {
   /** The website that asks, by default that of the verifier. */
   origin?: string
   responseMode?: 'dc_api' | 'dc_api.jwt'
@@ -73,7 +75,25 @@ export type PresentationOutcome =
   | { status: 'pending' }
   | { status: 'declined'; error: string }
   | { status: 'invalid'; error: string }
-  | { status: 'verified'; claims: Record<string, unknown>; encrypted: boolean; holderKey: string }
+  | {
+      status: 'verified'
+      claims: Record<string, unknown>
+      encrypted: boolean
+      holderKey: string
+      keyBinding?: JWTPayload
+    }
+
+export const PAYMENT = {
+  type: 'urn:eudi:sca:payment:1',
+  credential_ids: ['pid'],
+  transaction_data_hashes_alg: ['sha-256'],
+  payload: {
+    transaction_id: 'order-4711',
+    payee: { name: 'Example Shop', id: 'DE02100100109307118603', website: 'https://shop.example' },
+    currency: 'EUR',
+    amount: 49.99,
+  },
+}
 
 export const DEFAULT_DCQL_QUERY = {
   credentials: [
@@ -113,6 +133,9 @@ interface Session {
   /** Set for the Digital Credentials API. */
   origin?: string
   encrypted: boolean
+  responseMode: string
+  /** As sent. */
+  transactionData?: string[]
   outcome: PresentationOutcome
   /** The authorization request that the presentation is for. */
   authorization?: string
@@ -349,7 +372,7 @@ export async function createTestParties(options: TestPartiesOptions) {
       const [, name, value] = JSON.parse(new TextDecoder().decode(base64url.decode(disclosure)))
       claims[name] = value
     }
-    return { claims, holderKey: await calculateJwkThumbprint(jwk) }
+    return { claims, holderKey: await calculateJwkThumbprint(jwk), keyBinding: keyBinding.payload }
   }
 
   /** A request object, from a verifier with an access and a registration certificate. */
@@ -363,6 +386,28 @@ export async function createTestParties(options: TestPartiesOptions) {
       .setIssuedAt()
       .setExpirationTime('5m')
       .sign(faults.invalidRequestSignature ? wrongKey : verifierKey.privateKey)
+  }
+
+  /** Each transaction has to be confirmed once, by a credential it refers to (OpenID4VP 1.0 Appendix B.3.3, TS12 3.6). */
+  async function verifyTransactions(
+    { transactionData = [], responseMode }: Session,
+    presentations: { id: string; keyBinding: JWTPayload }[]
+  ) {
+    const signed = presentations.flatMap(({ id, keyBinding }) => {
+      const { transaction_data_hashes: hashes, transaction_data_hashes_alg: alg, jti, amr, response_mode } = keyBinding
+      if (hashes === undefined) return []
+      if (alg !== 'sha-256' || !jti || response_mode !== responseMode) throw new Error('Wrong key binding claims')
+      if (new Set((amr as object[]).flatMap(Object.keys)).size < 2) throw new Error('Two factors are required')
+      return (hashes as string[]).map((hash) => ({ id, hash }))
+    })
+    for (const encoded of transactionData) {
+      const { credential_ids } = JSON.parse(new TextDecoder().decode(base64url.decode(encoded)))
+      const hash = await sha256(encoded)
+      const index = signed.findIndex((entry) => entry.hash === hash && credential_ids.includes(entry.id))
+      if (index < 0) throw new Error('The transaction is not confirmed')
+      signed.splice(index, 1)
+    }
+    if (signed.length > 0) throw new Error('Something else was confirmed')
   }
 
   async function verifyResponse(
@@ -380,8 +425,11 @@ export async function createTestParties(options: TestPartiesOptions) {
     if (response.state !== state) throw new Error('Wrong state')
 
     const vpToken = typeof response.vp_token === 'string' ? JSON.parse(response.vp_token) : response.vp_token
+    const presentations = Object.entries(vpToken as Record<string, string[]>).flatMap(([id, presentations]) =>
+      presentations.map((presentation) => ({ id, presentation }))
+    )
     const results = await Promise.all(
-      (Object.values(vpToken) as string[][]).flat().map((presentation) =>
+      presentations.map(({ presentation }) =>
         // An SD-JWT always has a tilde, and base64url never has
         presentation.includes('~')
           ? verifyPresentation(presentation, session)
@@ -395,6 +443,13 @@ export async function createTestParties(options: TestPartiesOptions) {
     )
     const [first] = results
     if (!first) throw new Error('No presentation')
+    await verifyTransactions(
+      session,
+      results.map((result, index) => ({
+        id: presentations[index]?.id ?? '',
+        keyBinding: 'keyBinding' in result ? (result.keyBinding as JWTPayload) : {},
+      }))
+    )
     return { status: 'verified', encrypted, ...first }
   }
 
@@ -860,6 +915,7 @@ export async function createTestParties(options: TestPartiesOptions) {
 
   function createPresentationRequest(options: PresentationRequestOptions = {}): { id: string; url: string } {
     const { dcqlQuery = DEFAULT_DCQL_QUERY, responseMode = 'direct_post.jwt', extraParams = {}, signed } = options
+    const transactionData = options.transactionData?.map((entry) => encode(entry))
     const id = randomId()
     const nonce = randomId()
     const responseUri = `${baseUrl}/verifier/response/${id}`
@@ -869,6 +925,8 @@ export async function createTestParties(options: TestPartiesOptions) {
       clientId,
       responseUri,
       encrypted: responseMode === 'direct_post.jwt',
+      responseMode,
+      transactionData,
       outcome: { status: 'pending' },
     })
 
@@ -881,6 +939,7 @@ export async function createTestParties(options: TestPartiesOptions) {
       state: id,
       dcql_query: dcqlQuery,
       client_metadata: clientMetadata,
+      ...(transactionData && { transaction_data: transactionData }),
       ...extraParams,
     }
     if (signed) {
@@ -897,6 +956,7 @@ export async function createTestParties(options: TestPartiesOptions) {
   /** What a website passes to the Digital Credentials API. The response goes to `completeDcApi`. */
   async function createDcApiRequest(options: DcApiRequestOptions = {}) {
     const { dcqlQuery = DEFAULT_DCQL_QUERY, responseMode = 'dc_api.jwt', extraParams = {}, signed } = options
+    const transactionData = options.transactionData?.map((entry) => encode(entry))
     const { origin = new URL(baseUrl).origin } = options
     const id = randomId()
     const nonce = randomId()
@@ -906,6 +966,8 @@ export async function createTestParties(options: TestPartiesOptions) {
       responseUri: '',
       origin,
       encrypted: responseMode === 'dc_api.jwt',
+      responseMode,
+      transactionData,
       outcome: { status: 'pending' },
     })
     const params = {
@@ -914,6 +976,7 @@ export async function createTestParties(options: TestPartiesOptions) {
       nonce,
       dcql_query: dcqlQuery,
       client_metadata: clientMetadata,
+      ...(transactionData && { transaction_data: transactionData }),
       ...extraParams,
     }
     if (!signed) return { id, request: { protocol: 'openid4vp-v1-unsigned', data: params } }

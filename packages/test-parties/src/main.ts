@@ -1,6 +1,6 @@
 import { serve } from '@hono/node-server'
 import { html } from 'hono/html'
-import { type ConfigurationId, createTestParties, MDOC_DCQL_QUERY, OVERASKING_DCQL_QUERY } from './index.ts'
+import { type ConfigurationId, createTestParties, MDOC_DCQL_QUERY, OVERASKING_DCQL_QUERY, PAYMENT } from './index.ts'
 
 const port = Number(process.env.TEST_PARTIES_PORT ?? 3100)
 // The wallet that runs next to it, as set up by `pnpm dev`
@@ -41,6 +41,7 @@ parties.app
           : c.req.query('overask') !== undefined
             ? OVERASKING_DCQL_QUERY
             : undefined,
+        transactionData: c.req.query('payment') !== undefined ? [PAYMENT] : undefined,
       }).url
     )
   )
@@ -67,7 +68,8 @@ parties.app
         <h2>With a link</h2>
         <p>
           <a href="${parties.createOffer()}">Get a PID</a> ·
-          <a href="${parties.createPresentationRequest({ signed: true }).url}">Show a PID</a>
+          <a href="${parties.createPresentationRequest({ signed: true }).url}">Show a PID</a> ·
+          <a href="${parties.createPresentationRequest({ signed: true, transactionData: [PAYMENT] }).url}">Confirm a payment</a>
         </p>
         <h2>With the Digital Credentials API</h2>
         <p>
@@ -101,7 +103,7 @@ serve({ fetch: parties.app.fetch, port }, () => {
     `Credential offer:      curl http://localhost:${port}/offer   (?tx_code=1234 for a code, ?signin to sign in at the issuer, ?attested to require a key attestation, ?deferred=60 to issue it a minute later)`
   )
   console.log(
-    `Presentation request:  curl http://localhost:${port}/request   (?signed for a signed request, ?signed&overask to ask for more than registered)`
+    `Presentation request:  curl http://localhost:${port}/request   (?signed for a signed request, ?signed&overask to ask for more than registered, ?signed&payment to confirm a payment)`
   )
   console.log(`Website that asks for them:  http://localhost:${port}/`)
   console.log('Add format=mdoc to either for an mdoc instead of an SD-JWT VC')

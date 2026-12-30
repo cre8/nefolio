@@ -31,6 +31,8 @@ export interface PresentationBinding {
   origin?: string
   /** The key the response is encrypted to, or `undefined` when it is not encrypted. */
   encryptionJwk?: Jwk
+  /** More to sign with the key of an SD-JWT VC, to confirm a transaction. */
+  claims?: Record<string, unknown>
 }
 
 /** What a wallet does with credentials of one format. */

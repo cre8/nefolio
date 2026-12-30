@@ -8,6 +8,7 @@ import {
   type OfferView,
   type PresentationView,
   partyName,
+  presentationWords,
   type RequestView,
   resultMessage,
   unwrap,
@@ -22,6 +23,7 @@ import { api, confirmPresentation } from './api.ts'
 import { CredentialCard, StoredCredentialCard } from './credential-card.tsx'
 import { useCredentialNames, useProblems } from './credentials.tsx'
 import { useColors } from './theme.ts'
+import { Transactions } from './transactions.tsx'
 import {
   Button,
   ClaimNames,
@@ -59,6 +61,8 @@ export function RequestSheet(props: {
   const [choices, setChoices] = useState(picked?.choices ?? [])
   const param = { id: request.id }
   const isOffer = request.type === 'offer'
+  const words = presentationWords(isOffer ? {} : request)
+  const confirmed = !isOffer && request.transactions !== undefined
 
   const approve = useMutation({
     mutationFn: async () => {
@@ -85,13 +89,13 @@ export function RequestSheet(props: {
 
   if (approve.data && approve.data.type !== 'authorization' && approve.data.type !== 'presentation_required') {
     const verifier = request.type === 'presentation' ? partyName(request.verifier) : undefined
-    return <Result verifier={verifier} result={approve.data} onClose={onClose} />
+    return <Result verifier={verifier} confirmed={confirmed} result={approve.data} onClose={onClose} />
   }
 
-  const approveLabel = isOffer ? (request.signIn ? 'Continue' : 'Add') : 'Share'
+  const approveLabel = isOffer ? (request.signIn ? 'Continue' : 'Add') : words.approve
   return (
     <Sheet
-      title={isOffer ? 'Add to your wallet?' : 'Share your data?'}
+      title={isOffer ? 'Add to your wallet?' : words.title}
       onClose={() => onClose()}
       busy={pending}
       footer={
@@ -241,6 +245,7 @@ function Presentation(props: {
         </Panel>
       )}
       <Party label="Requested by" party={request.verifier} website={request.website} />
+      <Transactions transactions={request.transactions} />
       {!request.satisfiable && (
         <Panel>
           <Text weight="600">You don't have a matching credential</Text>
@@ -333,10 +338,12 @@ export function AuthorizationResponse({ url, onClose }: { url: string; onClose: 
 function Result(props: {
   /** The name of the verifier, for a presentation. */
   verifier?: string
+  /** Whether the user confirmed a transaction with it. */
+  confirmed?: boolean
   result: Exclude<ApproveResult, { type: 'authorization' | 'presentation_required' }>
   onClose: (shared?: boolean) => void
 }) {
-  const { verifier, result, onClose } = props
+  const { verifier, confirmed = false, result, onClose } = props
   const colors = useColors()
   const redirectUri = result.type === 'presentation' ? result.redirectUri : undefined
   const deferred = result.type === 'offer' ? result.deferred : []
@@ -344,7 +351,7 @@ function Result(props: {
 
   return (
     <Sheet
-      title={waiting ? 'Requested' : result.type === 'offer' ? 'Added' : 'Shared'}
+      title={waiting ? 'Requested' : result.type === 'offer' ? 'Added' : confirmed ? 'Confirmed' : 'Shared'}
       onClose={() => onClose()}
       footer={
         <Row>
@@ -373,7 +380,7 @@ function Result(props: {
           )}
         </View>
         <Text size="lg" center>
-          {resultMessage(result, verifier)}
+          {resultMessage(result, verifier, confirmed)}
         </Text>
         {!waiting && deferred.length > 0 && (
           <Text color="muted" center>

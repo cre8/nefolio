@@ -1,4 +1,5 @@
 import type { HistoryEntry } from '@wallet/core'
+import { describeTransaction } from './transaction.ts'
 
 const TITLES = {
   issuance: {
@@ -32,8 +33,21 @@ const RENEWAL_TITLES = {
   failed: 'Could not be renewed',
 }
 
-export const titleOf = ({ type, status, renewed }: HistoryEntry) =>
-  renewed ? RENEWAL_TITLES[status] : TITLES[type][status]
+export function titleOf({ type, status, renewed, transactions }: HistoryEntry): string {
+  if (transactions?.length && status === 'completed') return 'Confirmed'
+  return renewed ? RENEWAL_TITLES[status] : TITLES[type][status]
+}
+
+/** What an entry was about, such as a payment or the names of the credentials. */
+export const subjectOf = ({ transactions = [] }: HistoryEntry, names: string[]) =>
+  (transactions.length > 0
+    ? transactions.map((transaction) => {
+        const { headline, detail } = describeTransaction(transaction)
+        return [headline, detail].filter(Boolean).join(' ')
+      })
+    : names
+  ).join(', ')
+
 export const timeOf = ({ createdAt }: HistoryEntry) =>
   new Date(createdAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
 

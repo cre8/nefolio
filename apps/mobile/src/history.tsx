@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { claimsTitle, type HistoryEntry, partyName, timeOf, titleOf, unwrap } from '@wallet/client'
+import { claimsTitle, type HistoryEntry, partyName, subjectOf, timeOf, titleOf, unwrap } from '@wallet/client'
 import ArrowDownLeft from 'lucide-react-native/icons/arrow-down-left'
 import ArrowUpRight from 'lucide-react-native/icons/arrow-up-right'
 import ChevronRight from 'lucide-react-native/icons/chevron-right'
@@ -9,6 +9,7 @@ import { Pressable, StyleSheet, View } from 'react-native'
 import { api } from './api.ts'
 import { useCredentialNames } from './credentials.tsx'
 import { useColors } from './theme.ts'
+import { Transactions } from './transactions.tsx'
 import { Button, ClaimNames, ErrorMessage, Panel, Party, Row, Sheet, Text } from './ui.tsx'
 
 const ICONS = { issuance: ArrowDownLeft, presentation: ArrowUpRight, deletion: Trash2 }
@@ -52,7 +53,7 @@ export function Activity() {
                 {partyName(entry.party)}
               </Text>
               <Text size="sm" numberOfLines={1}>
-                {[titleOf(entry), names.join(', ')].join(' · ')}
+                {[titleOf(entry), subjectOf(entry, names)].join(' · ')}
               </Text>
               <Text size="sm" color="muted">
                 {timeOf(entry)}
@@ -117,6 +118,7 @@ function Entry({ entry, onClose }: { entry: HistoryEntry; onClose: () => void })
       ) : (
         <Party label={entry.type === 'issuance' ? 'Offered by' : 'Requested by'} party={entry.party} />
       )}
+      <Transactions transactions={entry.transactions} />
       {entry.credentials.map(({ credentialId, name, format, claims }, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: an entry doesn't change
         <Panel key={index}>

@@ -35,8 +35,8 @@ noted otherwise.
 | ✅  | Signed requests                                 | `x509_san_dns` and `x509_hash`. Other client identifier prefixes were not tested                                                                                         |
 | ✅  | Confirmation with the passkey                   | Bound to the request and to what you selected                                                                                                                            |
 | ⚠️  | Digital Credentials API                         | Presentations with OpenID4VP, with the [browser extension](browser-extension.md) or the [Android app](android.md). Not `org-iso-mdoc`, and not for receiving credentials |
+| ⚠️  | Transaction data                                | The four types of TS12, confirmed with an SD-JWT VC, see [Confirming a transaction](protocols.md#confirming-a-transaction)                                               |
 | ❌  | Several credentials for one query               | `multiple` is ignored: one credential is shared                                                                                                                          |
-| ❌  | Transaction data                                |                                                                                                                                                                          |
 | ❌  | Presentation Exchange                           | The predecessor of DCQL                                                                                                                                                  |
 | ❌  | Proximity (ISO 18013-5)                         |                                                                                                                                                                          |
 

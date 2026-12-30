@@ -2,6 +2,9 @@ import type { CallbackContext } from '@openid4vc/oauth2'
 import type { CredentialOfferObject, IssuerMetadataResult } from '@openid4vc/openid4vci'
 import type { Openid4vpAuthorizationRequest, Openid4vpAuthorizationRequestDcApi } from '@openid4vc/openid4vp'
 import type { Jwk } from '@owf/jose'
+import type { Transaction } from './transaction.ts'
+
+export type { Transaction }
 
 /** A holder key. The private part never leaves the key store. */
 export interface KeyRef {
@@ -284,6 +287,8 @@ export interface PresentationView {
   queries: { queryId: string; options: PresentationOption[] }[]
   /** The alternatives for each part of the request, as ids of queries. The first is what the verifier prefers. */
   choices: string[][][]
+  /** What the user confirms by approving this, such as a payment. */
+  transactions?: Transaction[]
   /** Set when an issuer asks for this before it issues a credential. Approving it then also receives the credential. */
   forIssuance?: boolean
 }
@@ -358,6 +363,8 @@ export interface HistoryEntry {
   /** The issuer or the verifier. */
   party: Omit<PartyView, 'signed'>
   credentials: HistoryCredential[]
+  /** What the user was asked to confirm with a presentation. */
+  transactions?: Transaction[]
 }
 
 export interface HistoryCredential {

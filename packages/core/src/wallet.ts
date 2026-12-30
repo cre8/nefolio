@@ -161,18 +161,26 @@ export class Wallet {
       }
       const { selection, choices, confirmation } = options
       await this.confirmPresentation?.(request, { selection, choices }, confirmation)
-      const party = request.view.verifier
+      const { verifier: party, transactions } = request.view
       const credentials = presented(selectedOptions(request.view, { selection, choices }).map(({ option }) => option))
       try {
         submission = await this.presentation.approve(request, { selection, choices })
       } catch (error) {
         // Any other error is from before something was sent
         if (error instanceof WalletError && error.code === 'verifier_error') {
-          await this.log({ id, type: 'presentation', status: 'failed', reason: error.message, party, credentials })
+          await this.log({
+            id,
+            type: 'presentation',
+            status: 'failed',
+            reason: error.message,
+            party,
+            credentials,
+            transactions,
+          })
         }
         throw error
       }
-      await this.log({ id, type: 'presentation', status: 'completed', party, credentials })
+      await this.log({ id, type: 'presentation', status: 'completed', party, credentials, transactions })
     } catch (error) {
       await this.storage.saveRequest(request)
       throw error
@@ -287,8 +295,9 @@ export class Wallet {
       return this.log({ id, type: 'issuance', status: 'declined', party: view.issuer, credentials: offered(view) })
     }
 
+    const { verifier, transactions } = request.view
     const credentials = presented(selectedOptions(request.view).map(({ option }) => option))
-    await this.log({ id, type: 'presentation', status: 'declined', party: request.view.verifier, credentials })
+    await this.log({ id, type: 'presentation', status: 'declined', party: verifier, credentials, transactions })
     // The offer that the presentation is for is over as well
     if (request.authorizationId) await this.abandon(request.authorizationId)
     await this.presentation.decline(request)

@@ -52,6 +52,34 @@ overview is open**, as the server does nothing by itself.
 
 To try it, use `curl "http://localhost:3100/offer?deferred=30"` for a credential that is ready after 30 seconds.
 
+## Confirming a transaction
+
+A verifier can ask the user to confirm something together with a presentation, such as a payment (`transaction_data`). The
+wallet shows all of it, and the key of the credential signs a hash of it once the user confirmed with their passkey. It
+supports the four types that the EU's [TS12](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/main/docs/technical-specifications/ts12-electronic-payments-SCA-implementation-with-wallet.md)
+requires of every wallet:
+
+| Type                                    | What the user confirms       |
+| --------------------------------------- | ---------------------------- |
+| `urn:eudi:sca:payment:1`                | A payment, once or recurring |
+| `urn:eudi:sca:login_risk_transaction:1` | A login or another action    |
+| `urn:eudi:sca:account_access:1`         | Access to an account         |
+| `urn:eudi:sca:emandate:1`               | A mandate                    |
+
+- **Everything else is refused**, also an unknown parameter in a known type, as OpenID4VP requires.
+- Only an SD-JWT VC can confirm a transaction. It is not defined yet how an mdoc does that.
+- When a transaction refers to several credentials, one of them confirms it.
+- The activity keeps what was confirmed, with the amount and the payee.
+
+**Two things differ from TS12**, to make testing easier:
+
+- Any SD-JWT VC can confirm a transaction, such as a PID. TS12 only allows credentials whose type metadata says so. The
+  wallet doesn't read that metadata, so it also uses its own labels in place of those of the issuer.
+- `amr` always claims possession and inherence, both as `other`. A passkey doesn't tell whether the user was verified with a
+  fingerprint, a face or a PIN.
+
+To try it, use `curl "http://localhost:3100/request?signed&payment"`.
+
 ## Encryption
 
 When an issuer supports encrypted credential responses, the wallet asks for them, also when the issuer doesn't require it.

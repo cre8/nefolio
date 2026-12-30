@@ -1,6 +1,6 @@
 import { startAuthentication } from '@simplewebauthn/browser'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { claimLabel, deferredMessage, partyName, resultMessage, unwrap } from '@wallet/client'
+import { claimLabel, deferredMessage, partyName, presentationWords, resultMessage, unwrap } from '@wallet/client'
 import type { ApproveResult, OfferResult, OfferView, PresentationView, RequestView } from '@wallet/core'
 import { BadgeCheck, Check, Clock, ExternalLink, Fingerprint, KeyRound } from 'lucide-react'
 import { type FormEvent, Fragment, useEffect, useId, useState } from 'react'
@@ -8,6 +8,7 @@ import { api } from './api.ts'
 import { CredentialCard, StoredCredentialCard } from './credential-card.tsx'
 import { useCredentialNames, useProblems } from './credentials.tsx'
 import { finishExtensionRequest } from './extension.ts'
+import { Transactions } from './transactions.tsx'
 import {
   Button,
   ClaimNames,
@@ -36,6 +37,8 @@ export function RequestSheet(props: {
   const [choices, setChoices] = useState<number[]>([])
   const param = { id: request.id }
   const isOffer = request.type === 'offer'
+  const words = presentationWords(isOffer ? {} : request)
+  const confirmed = !isOffer && request.transactions !== undefined
 
   const approve = useMutation({
     mutationFn: async () => {
@@ -62,7 +65,7 @@ export function RequestSheet(props: {
 
   if (approve.data && approve.data.type !== 'authorization' && approve.data.type !== 'presentation_required') {
     const verifier = request.type === 'presentation' ? partyName(request.verifier) : undefined
-    return <Result verifier={verifier} result={approve.data} onClose={onClose} />
+    return <Result verifier={verifier} confirmed={confirmed} result={approve.data} onClose={onClose} />
   }
 
   const submit = (event: FormEvent) => {
@@ -72,7 +75,7 @@ export function RequestSheet(props: {
 
   return (
     <Sheet
-      title={isOffer ? 'Add to your wallet?' : 'Share your data?'}
+      title={isOffer ? 'Add to your wallet?' : words.title}
       onClose={onClose}
       busy={pending}
       footer={
@@ -91,7 +94,7 @@ export function RequestSheet(props: {
                     ? request.signIn
                       ? 'Continue'
                       : 'Add'
-                    : 'Share'}
+                    : words.approve}
               </Button>
             )}
           </div>
@@ -225,6 +228,7 @@ function Presentation(props: {
   return (
     <>
       <Party label="Requested by" party={request.verifier} website={request.website} />
+      <Transactions transactions={request.transactions} />
       {!request.satisfiable && (
         <Panel>
           <p className="font-semibold">You don't have a matching credential</p>
@@ -325,17 +329,19 @@ export function AuthorizationResponse({ url, onClose }: { url: string; onClose: 
 function Result(props: {
   /** The name of the verifier, for a presentation. */
   verifier?: string
+  /** Whether the user confirmed a transaction with it. */
+  confirmed?: boolean
   result: Exclude<ApproveResult, { type: 'authorization' | 'presentation_required' }>
   onClose: () => void
 }) {
-  const { verifier, result, onClose } = props
+  const { verifier, confirmed = false, result, onClose } = props
   const redirectUri = result.type === 'presentation' ? result.redirectUri : undefined
   const deferred = result.type === 'offer' ? result.deferred : []
   const waiting = result.type === 'offer' && result.credentials.length === 0
 
   return (
     <Sheet
-      title={waiting ? 'Requested' : result.type === 'offer' ? 'Added' : 'Shared'}
+      title={waiting ? 'Requested' : result.type === 'offer' ? 'Added' : confirmed ? 'Confirmed' : 'Shared'}
       onClose={onClose}
       footer={
         <div className="flex gap-3">
@@ -356,7 +362,7 @@ function Result(props: {
         <span className="grid size-20 animate-pop place-items-center rounded-full bg-good text-on-good">
           {waiting ? <Clock size={40} strokeWidth={2.5} /> : <Check size={40} strokeWidth={2.5} />}
         </span>
-        <p className="text-balance text-lg">{resultMessage(result, verifier)}</p>
+        <p className="text-balance text-lg">{resultMessage(result, verifier, confirmed)}</p>
         {!waiting && deferred.length > 0 && <p className="text-balance text-muted">{deferredMessage(deferred)}</p>}
       </div>
       {result.type === 'offer' &&

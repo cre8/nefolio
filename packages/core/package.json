@@ -28,7 +28,8 @@
     "@owf/x509": "catalog:",
     "@sd-jwt/sd-jwt-vc": "catalog:",
     "dcql": "catalog:",
-    "jose": "catalog:"
+    "jose": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@wallet/test-parties": "workspace:*"

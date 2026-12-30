@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { claimsTitle, partyName, timeOf, titleOf, unwrap } from '@wallet/client'
+import { claimsTitle, partyName, subjectOf, timeOf, titleOf, unwrap } from '@wallet/client'
 import type { HistoryEntry } from '@wallet/core'
 import { ArrowDownLeft, ArrowUpRight, ChevronRight, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { api } from './api.ts'
 import { useCredentialNames } from './credentials.tsx'
+import { Transactions } from './transactions.tsx'
 import { Button, ClaimNames, ErrorMessage, Panel, Party, Sheet } from './ui.tsx'
 
 const ICONS = { issuance: ArrowDownLeft, presentation: ArrowUpRight, deletion: Trash2 }
@@ -44,7 +45,9 @@ export function Activity() {
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-semibold">{partyName(entry.party)}</span>
-                  <span className="block truncate text-sm">{[titleOf(entry), names.join(', ')].join(' · ')}</span>
+                  <span className="block truncate text-sm">
+                    {[titleOf(entry), subjectOf(entry, names)].join(' · ')}
+                  </span>
                   <span className="block text-muted text-sm">{timeOf(entry)}</span>
                 </span>
                 <ChevronRight size={20} className="shrink-0 text-muted" />
@@ -104,6 +107,7 @@ function Entry({ entry, onClose }: { entry: HistoryEntry; onClose: () => void })
       ) : (
         <Party label={entry.type === 'issuance' ? 'Offered by' : 'Requested by'} party={entry.party} />
       )}
+      <Transactions transactions={entry.transactions} />
       {entry.credentials.map(({ credentialId, name, format, claims }, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: an entry doesn't change
         <Panel key={index}>

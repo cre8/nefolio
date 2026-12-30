@@ -14,6 +14,7 @@ import type { ClaimQuery } from './disclosure.ts'
 import { WalletError, withErrorCode } from './error.ts'
 import type { CredentialFormats, CredentialInfo } from './format.ts'
 import { checkRegistration, registeredName } from './registration.ts'
+import { choicesFor, readTransactions, transactionClaims } from './transaction.ts'
 import type {
   DcApiProtocol,
   DcApiRequest,
@@ -235,8 +236,6 @@ export class PresentationFlow {
       throw new WalletError('unsupported', `The response mode '${request.response_mode}' is not supported`)
     }
     if (!resolved.dcql) throw new WalletError('unsupported', 'Only presentation requests with DCQL are supported')
-    // It has to be shown to the user and be signed, so it can't be ignored (OpenID4VP 1.0 Section 8.4)
-    if (resolved.transactionData) throw new WalletError('unsupported', 'Transaction data is not supported')
 
     return {
       ...base,
@@ -280,6 +279,7 @@ export class PresentationFlow {
     const matches = await withErrorCode('invalid_request', 'The DCQL query is not valid', async () =>
       this.match(dcql?.query)
     )
+    const transactions = transactionsOf(resolved.authorizationRequestPayload)
     const { trust, crypto, fetch } = this.options
     const x5c = 'x5c' in client ? client.x5c : undefined
     const trustResult = await trust.evaluate({ role: 'access', x5c })
@@ -316,7 +316,8 @@ export class PresentationFlow {
           options: await Promise.all(options.map((option) => this.createOption(option))),
         }))
       ),
-      choices: matches?.choices ?? [],
+      choices: matches ? choicesFor(transactions, matches.choices) : [],
+      transactions: transactions.length > 0 ? transactions.map(({ transaction }) => transaction) : undefined,
     }
   }
 
@@ -343,8 +344,14 @@ export class PresentationFlow {
     const matches = await this.match(pending.request.dcql_query)
     if (!matches) throw new WalletError('no_matching_credential', 'No credential matches the request')
 
+    const selected = selectedOptions(pending.view, { selection, choices })
+    const claimsToSign = await transactionClaims(
+      transactionsOf(pending.request),
+      selected.map(({ queryId }) => queryId),
+      { crypto: this.options.crypto, responseMode: pending.request.response_mode ?? 'fragment' }
+    )
     const vpToken: Record<string, [string]> = {}
-    for (const { queryId, option: shown } of selectedOptions(pending.view, { selection, choices })) {
+    for (const { queryId, option: shown } of selected) {
       const options = matches.queries.find((query) => query.queryId === queryId)?.options ?? []
       const option = options.find(({ credential }) => credential.id === shown.credentialId)
       if (!option) throw cannotUse(queryId)
@@ -359,6 +366,7 @@ export class PresentationFlow {
           responseUri: isOpenid4vpAuthorizationRequestDcApi(pending.request) ? undefined : pending.request.response_uri,
           origin: pending.dcApi?.origin,
           encryptionJwk: encryptionJwk(pending.request),
+          claims: claimsToSign.get(queryId),
         }),
       ]
       // Before it is sent: the verifier can have received the copy even when the response fails
@@ -433,6 +441,9 @@ export class PresentationFlow {
     })
   }
 }
+
+const transactionsOf = ({ transaction_data, dcql_query }: { transaction_data?: string[]; dcql_query?: unknown }) =>
+  readTransactions(transaction_data, (dcql_query as DcqlQuery.Input | undefined)?.credentials ?? [])
 
 const isEncrypted = ({ response_mode: mode }: PresentationRequest['request']) =>
   mode === 'direct_post.jwt' || mode === 'dc_api.jwt'

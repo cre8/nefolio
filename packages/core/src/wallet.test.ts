@@ -1,4 +1,10 @@
-import { type ConfigurationId, createTestParties, DEFAULT_DCQL_QUERY, MDOC_DCQL_QUERY } from '@wallet/test-parties'
+import {
+  type ConfigurationId,
+  createTestParties,
+  DEFAULT_DCQL_QUERY,
+  MDOC_DCQL_QUERY,
+  PAYMENT,
+} from '@wallet/test-parties'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { createMemoryStores } from './memory.ts'
 import { createWalletProviderIdentity, TestWalletProvider } from './provider.ts'
@@ -455,7 +461,9 @@ describe('presentation', () => {
       verifier: { name: 'Test Verifier', signed: false, trust: { trusted: false } },
     })
     expect(request.type === 'presentation' && request.queries[0]?.options[0]?.disclosedClaims).toEqual(disclosed)
-    expect(parties.outcome(id)).toEqual({ status: 'pending' })
+    expect(parties.outcome(id)).toEqual({
+      status: 'pending',
+    })
 
     expect(await wallet.approve(request.id)).toEqual({
       type: 'presentation',
@@ -466,6 +474,7 @@ describe('presentation', () => {
       claims: disclosed,
       encrypted: mode === 'direct_post.jwt',
       holderKey: expect.any(String),
+      keyBinding: expect.anything(),
     })
   })
 
@@ -532,16 +541,94 @@ describe('presentation', () => {
     const request = await wallet.receiveRequest(url)
     expect(request.type === 'presentation' && request.queries.map(({ queryId }) => queryId)).toEqual(['pid'])
   })
+})
 
-  test('rejects transaction data, which it can not show or sign', async () => {
-    const { url } = parties.createPresentationRequest({
-      extraParams: {
-        transaction_data: [
-          Buffer.from(JSON.stringify({ type: 'payment', credential_ids: ['pid'] })).toString('base64url'),
-        ],
-      },
+describe('transaction data', () => {
+  const pid = DEFAULT_DCQL_QUERY.credentials[0]
+  const payload = (changes: object) => ({ ...PAYMENT, payload: { ...PAYMENT.payload, ...changes } })
+  const receive = (transactionData: object[], dcqlQuery?: unknown) => {
+    const { id, url } = parties.createPresentationRequest({ transactionData, dcqlQuery, signed: true })
+    return wallet.receiveRequest(url).then((request) => {
+      if (request.type !== 'presentation') throw new Error('Not a presentation request')
+      return { id, request }
     })
-    await expect(wallet.receiveRequest(url)).rejects.toMatchObject({ code: 'unsupported' })
+  }
+
+  test('confirms a payment', async () => {
+    await receivePid()
+    const { id, request } = await receive([PAYMENT])
+    const { type, payload } = PAYMENT
+    expect(request.transactions).toEqual([{ type, payload }])
+    await wallet.approve(request.id)
+    const outcome = parties.outcome(id)
+    expect(outcome).toMatchObject({ status: 'verified', keyBinding: { response_mode: 'direct_post.jwt' } })
+    expect(await wallet.listHistory()).toMatchObject([{ status: 'completed', transactions: [{ payload }] }, {}])
+  })
+
+  test('confirms over the Digital Credentials API', async () => {
+    await receivePid()
+    const { id, request } = await parties.createDcApiRequest({ transactionData: [PAYMENT], signed: true })
+    const { id: requestId } = await wallet.receiveDcApiRequest({ ...request, origin: 'https://parties.example' })
+    const result = await wallet.approve(requestId)
+    if (result.type !== 'presentation' || !result.response) throw new Error('No response')
+    expect(await parties.completeDcApi(id, result.response.data)).toMatchObject({ status: 'verified' })
+  })
+
+  test('adds nothing to a presentation without a transaction', async () => {
+    await receivePid()
+    const { id, url } = parties.createPresentationRequest()
+    await wallet.approve((await wallet.receiveRequest(url)).id)
+    const outcome = parties.outcome(id)
+    expect(outcome.status === 'verified' && Object.keys(outcome.keyBinding ?? {}).sort()).toEqual(
+      ['aud', 'iat', 'nonce', 'sd_hash'].sort()
+    )
+  })
+
+  test('confirms each transaction once, with one of the credentials', async () => {
+    await receivePid()
+    const dcqlQuery = { credentials: [pid, { ...pid, id: 'other' }] }
+    const { id, request } = await receive(
+      [PAYMENT, PAYMENT, { ...PAYMENT, credential_ids: ['other', 'pid'] }],
+      dcqlQuery
+    )
+    await wallet.approve(request.id)
+    expect(parties.outcome(id)).toMatchObject({ status: 'verified' })
+  })
+
+  test('only offers alternatives that can confirm it', async () => {
+    await receivePid()
+    const dcqlQuery = {
+      credentials: [{ ...pid, id: 'other' }, pid],
+      credential_sets: [{ options: [['other'], ['pid']] }],
+    }
+    const { id, request } = await receive([PAYMENT], dcqlQuery)
+    expect(request.choices).toEqual([[['pid']]])
+    await wallet.approve(request.id)
+    expect(parties.outcome(id)).toMatchObject({ status: 'verified' })
+  })
+
+  test.each([
+    ['unknown type', { ...PAYMENT, type: 'payment' }, 'unsupported'],
+    ['unknown parameter', payload({ tip: 5 }), 'invalid_request'],
+    ['unknown parameter outside of the payload', { ...PAYMENT, note: 'x' }, 'invalid_request'],
+    ['missing parameter', payload({ payee: undefined }), 'invalid_request'],
+    ['wrong value', payload({ currency: 'euro' }), 'invalid_request'],
+    ['amount as text', payload({ amount: '49.99' }), 'invalid_request'],
+    ['two dates', payload({ execution_date: '2027-01-01', recurrence: { frequency: 'MNTH' } }), 'invalid_request'],
+    ['credential that is not asked for', { ...PAYMENT, credential_ids: ['pid', 'x'] }, 'invalid_request'],
+    ['other hash algorithm', { ...PAYMENT, transaction_data_hashes_alg: ['sha-512'] }, 'unsupported'],
+    ['valid one next to it', [PAYMENT, { ...PAYMENT, type: 'x' }], 'unsupported'],
+  ])('refuses a transaction with an %s', async (_, entries, code) => {
+    await receivePid()
+    await expect(receive([entries].flat())).rejects.toMatchObject({ code })
+  })
+
+  test('refuses to confirm with an mdoc', async () => {
+    await receivePid('pid-mdoc')
+    const credential_ids = MDOC_DCQL_QUERY.credentials.map(({ id }) => id)
+    await expect(receive([{ ...PAYMENT, credential_ids }], MDOC_DCQL_QUERY)).rejects.toMatchObject({
+      code: 'unsupported',
+    })
   })
 })
 
