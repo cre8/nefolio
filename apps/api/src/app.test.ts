@@ -311,7 +311,7 @@ test('accepts the passkey in the Android app, and in no other app', async () => 
   const links = await call(undefined, 'GET', '/.well-known/assetlinks.json')
   expect(links.body).toMatchObject([
     {
-      target: { package_name: 'dev.eudiwallet.testwallet', sha256_cert_fingerprints: [Array(32).fill('FB').join(':')] },
+      target: { package_name: 'dev.eudiwallet.nefolio', sha256_cert_fingerprints: [Array(32).fill('FB').join(':')] },
     },
   ])
 

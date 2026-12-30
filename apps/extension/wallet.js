@@ -3,8 +3,8 @@
  * have that website as their source.
  */
 window.addEventListener('message', async ({ source, data: message }) => {
-  if (source !== window || message?.to !== 'eudi-test-wallet-extension') return
+  if (source !== window || message?.to !== 'nefolio-extension') return
   const { type, response, redirectUri } = message
   const answer = await chrome.runtime.sendMessage({ type, response, redirectUri })
-  if (type === 'ready') window.postMessage({ to: 'eudi-test-wallet', ...answer }, window.location.origin)
+  if (type === 'ready') window.postMessage({ to: 'nefolio', ...answer }, window.location.origin)
 })

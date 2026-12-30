@@ -11,7 +11,7 @@ supports them. It asks for credentials by `scope`, or with `authorization_detail
 
 Many issuers only accept clients they know. Register these there:
 
-- **Client ID**: `eudi-test-wallet`, or what you set as `CLIENT_ID`
+- **Client ID**: `nefolio`, or what you set as `CLIENT_ID`
 - **Redirect URI**: the origin of the wallet with `/callback`, such as `https://wallet.example/callback`
 
 ## Trust

@@ -17,7 +17,7 @@ export const auth = createAuthClient({
   baseURL: WALLET_URL,
   fetchOptions: { headers: origin },
   // Keeps the session in the secure storage of the phone, where the screen for the Digital Credentials API finds it too
-  plugins: [expoClient({ scheme: 'eudi-test-wallet', storagePrefix: 'wallet', storage: SecureStore })],
+  plugins: [expoClient({ scheme: 'nefolio', storagePrefix: 'wallet', storage: SecureStore })],
 })
 
 /** The session, for requests that don't go through `auth`. */

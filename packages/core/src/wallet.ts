@@ -77,7 +77,7 @@ export class Wallet {
 
   constructor(options: WalletOptions) {
     const { storage, keys, crypto, fetch, provider, redirectUri } = options
-    const { trust = noTrustAnchors, clientId = 'eudi-test-wallet' } = options
+    const { trust = noTrustAnchors, clientId = 'nefolio' } = options
     const callbacks = createCallbacks({ keys, crypto, fetch, clientId })
     const formats: CredentialFormats = {
       'dc+sd-jwt': new SdJwtVcFormat({ keys, crypto, fetch }),

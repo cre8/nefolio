@@ -12,11 +12,11 @@ const hasNative = 'DigitalCredential' in window
 const calls = new Map()
 
 window.addEventListener('message', ({ source, data }) => {
-  if (source === window && data?.to === 'eudi-test-wallet-page') calls.get(data.callId)?.(data)
+  if (source === window && data?.to === 'nefolio-page') calls.get(data.callId)?.(data)
 })
 
 const send = (/** @type {object} */ message) =>
-  window.postMessage({ to: 'eudi-test-wallet-extension', ...message }, window.location.origin)
+  window.postMessage({ to: 'nefolio-extension', ...message }, window.location.origin)
 
 /** Before the page has seen the API: some websites only offer it when it is there. */
 if (CredentialsContainer && !hasNative) {

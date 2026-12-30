@@ -9,18 +9,18 @@ const font = (name: string, weight: number) => ({
 
 const config: ExpoConfig = {
   name: 'Nefolio',
-  slug: 'eudi-test-wallet',
+  slug: 'nefolio',
   version: '0.1.0',
   // The web version is only there to look at the screens without a phone. `apps/web` is the real one
   platforms: ['android', 'web'],
   // The first is only for the app itself. The others are what the buttons of issuers and verifiers open
-  scheme: ['eudi-test-wallet', 'openid4vp', 'openid-credential-offer', 'haip', 'haip-vp', 'haip-vci', 'eudi-openid4vp'],
+  scheme: ['nefolio', 'openid4vp', 'openid-credential-offer', 'haip', 'haip-vp', 'haip-vci', 'eudi-openid4vp'],
   orientation: 'portrait',
   userInterfaceStyle: 'automatic',
   icon: './assets/icon.png',
   android: {
     // Also in `apps/api/src/android.ts`
-    package: 'dev.eudiwallet.testwallet',
+    package: 'dev.eudiwallet.nefolio',
     adaptiveIcon: {
       foregroundImage: './assets/icon-foreground.png',
       monochromeImage: './assets/icon-monochrome.png',

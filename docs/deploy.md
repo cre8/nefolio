@@ -16,7 +16,7 @@ Change the ids of the account and the database in `ci.yml` and the `domains` in
 
    ```bash
    pnpm cf auth login
-   pnpm cf d1 create --name eudi-test-wallet
+   pnpm cf d1 create --name nefolio
    ```
 
 2. Put the `uuid` it prints in `cloudflare.config.ts`, in place of the id there, and create the tables:
@@ -53,7 +53,7 @@ that file: a new secret signs everyone out.
 With the test issuer and verifier, in `apps/web`:
 
 ```bash
-pnpm cf d1 migrations apply 5d736502-47aa-4556-97a4-1102ccb047e3 --local --dir ../api/drizzle
+pnpm cf d1 migrations apply f7fe5efc-a954-4adc-b8cc-dcab45ce993f --local --dir ../api/drizzle
 pnpm --filter @wallet/test-parties dev &
 TRUST_LISTS="$(printf 'http://localhost:3100/trust/%s.jwt ' pid access registration)" \
   AUTH_SECRET=$(openssl rand -base64 32) ALLOW_LOCAL_PARTIES=true pnpm cf:dev

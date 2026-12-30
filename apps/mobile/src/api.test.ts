@@ -13,8 +13,8 @@ vi.mock('react-native', () => ({
   AppState: { addEventListener: () => ({ remove() {} }) },
 }))
 vi.mock('react-native-passkey', () => ({ Passkey: native.passkey }))
-vi.mock('expo-constants', () => ({ default: { expoConfig: { scheme: 'eudi-test-wallet' } } }))
-vi.mock('expo-linking', () => ({ createURL: (path: string) => `eudi-test-wallet://${path}` }))
+vi.mock('expo-constants', () => ({ default: { expoConfig: { scheme: 'nefolio' } } }))
+vi.mock('expo-linking', () => ({ createURL: (path: string) => `nefolio://${path}` }))
 vi.mock('expo-network', () => ({ addNetworkStateListener: () => ({ remove() {} }) }))
 vi.mock('expo-secure-store', () => ({
   getItem: (key: string) => native.storage.get(key) ?? null,

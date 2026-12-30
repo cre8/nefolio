@@ -81,4 +81,4 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: 09576c2d13f948b2133de3dba7630e8f
-          DATABASE_ID: 5d736502-47aa-4556-97a4-1102ccb047e3
+          DATABASE_ID: f7fe5efc-a954-4adc-b8cc-dcab45ce993f

@@ -1,5 +1,5 @@
 /** The application id of `apps/mobile`. */
-const PACKAGE_NAME = 'dev.eudiwallet.testwallet'
+const PACKAGE_NAME = 'dev.eudiwallet.nefolio'
 
 /** The Android app, by the certificate it is signed with. Android only lets this app use the passkeys of the wallet. */
 export interface AndroidApp {

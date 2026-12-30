@@ -103,7 +103,7 @@ describe('attestations', () => {
 
     expect(parties.attestations.wallet).toEqual([
       expect.objectContaining({
-        sub: 'eudi-test-wallet',
+        sub: 'nefolio',
         wallet_name: 'Nefolio',
         wallet_version: expect.any(String),
         client_status: {

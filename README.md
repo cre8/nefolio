@@ -84,6 +84,3 @@ Passkeys and the camera need https, except on localhost.
 The name reflects the core idea of a cloud-based digital credential wallet that makes credentials accessible across multiple
 devices and platforms. It also continues the Greek-inspired naming tradition of EUDIPLO while establishing its own independent
 identity.
-
-Technical names are still `eudi-test-wallet`: the client ID that issuers know, the Worker and its database, and the scheme and
-package of the Android app. A change to them would break registrations and installed apps.

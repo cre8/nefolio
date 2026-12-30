@@ -6,8 +6,7 @@ import type { DcApiRequest, DcApiResponse } from '@wallet/core'
  */
 type ExtensionRequest = { type: 'link'; url: string } | ({ type: 'dc-api' } & DcApiRequest)
 
-const send = (message: object) =>
-  window.postMessage({ to: 'eudi-test-wallet-extension', ...message }, window.location.origin)
+const send = (message: object) => window.postMessage({ to: 'nefolio-extension', ...message }, window.location.origin)
 
 /** Whether this window was opened by the extension. */
 let attached = false
@@ -19,7 +18,7 @@ export function onExtensionRequest(callback: (request: string | DcApiRequest) =>
   if (started) return
   started = true
   window.addEventListener('message', ({ source, data }) => {
-    if (source !== window || data?.to !== 'eudi-test-wallet') return
+    if (source !== window || data?.to !== 'nefolio') return
     attached = data.attached === true
     const request = data.request as ExtensionRequest | undefined
     if (!request) return

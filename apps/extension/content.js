@@ -28,13 +28,13 @@ window.addEventListener('click', (event) => {
 })
 
 const reply = (/** @type {string} */ callId, /** @type {object} */ message = {}) =>
-  window.postMessage({ to: 'eudi-test-wallet-page', callId, ...message }, window.location.origin)
+  window.postMessage({ to: 'nefolio-page', callId, ...message }, window.location.origin)
 
 /** The call that waits for the user to choose, and how to take the question away again. */
 let choosing = { callId: '', close: () => {} }
 
 window.addEventListener('message', async ({ source, data: message }) => {
-  if (source !== window || message?.to !== 'eudi-test-wallet-extension') return
+  if (source !== window || message?.to !== 'nefolio-extension') return
   const { type, callId } = message
   if (type === 'abort') {
     if (choosing.callId === callId) choosing.close()

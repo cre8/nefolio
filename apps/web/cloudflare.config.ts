@@ -2,7 +2,7 @@ import { bindings, defineConfig } from 'cf/config'
 
 export default defineConfig({
   worker: {
-    name: 'eudi-test-wallet',
+    name: 'nefolio',
     entrypoint: '../api/src/worker.ts',
     compatibilityDate: '2026-12-18',
     compatibilityFlags: [
@@ -17,13 +17,13 @@ export default defineConfig({
     observability: { enabled: true, traces: { enabled: true } },
     env: {
       // To deploy to another account, replace the id with that of your database, see docs/deploy.md
-      DB: bindings.d1({ id: '5d736502-47aa-4556-97a4-1102ccb047e3', name: 'eudi-test-wallet' }),
+      DB: bindings.d1({ id: 'f7fe5efc-a954-4adc-b8cc-dcab45ce993f', name: 'nefolio' }),
       AUTH_SECRET: bindings.secret(),
       // URLs with spaces between them, or `none`. When empty, the test lists of the European Commission
       TRUST_LISTS: bindings.text(process.env.TRUST_LISTS ?? ''),
       // Refuse verifiers that are not on a trust list, instead of leaving it to the user
       REQUIRE_TRUSTED_VERIFIERS: bindings.text(process.env.REQUIRE_TRUSTED_VERIFIERS ?? 'false'),
-      // For issuers that only accept registered clients. When empty, `eudi-test-wallet`
+      // For issuers that only accept registered clients. When empty, `nefolio`
       CLIENT_ID: bindings.text(process.env.CLIENT_ID ?? ''),
       // Of the certificate that the Android app is signed with. When empty, passkeys don't work in the app
       ANDROID_CERT_SHA256: bindings.text(process.env.ANDROID_CERT_SHA256 ?? ''),

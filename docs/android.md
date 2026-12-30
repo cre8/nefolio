@@ -18,12 +18,12 @@ own, once:
    of the app has to be signed with the same key.
 
    ```bash
-   keytool -genkeypair -keystore eudi-test-wallet.keystore -alias wallet \
-     -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=EUDI Test Wallet"
+   keytool -genkeypair -keystore nefolio.keystore -alias wallet \
+     -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=Nefolio"
    ```
 
 2. Add two secrets to the repository on GitHub, under **Settings → Secrets and variables → Actions**:
-   `ANDROID_KEYSTORE_BASE64`, with the output of `base64 < eudi-test-wallet.keystore`, and `ANDROID_KEYSTORE_PASSWORD`.
+   `ANDROID_KEYSTORE_BASE64`, with the output of `base64 < nefolio.keystore`, and `ANDROID_KEYSTORE_PASSWORD`.
 3. Run the workflow **CI** on `main`. It deploys the server with the fingerprint of the key, which is then in
    `https://<your wallet>/.well-known/assetlinks.json`.
 4. Run the workflow **Android app** on `main`. Download `nefolio` from its page, unzip it, and open the APK on the
