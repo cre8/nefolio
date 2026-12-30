@@ -103,7 +103,17 @@ test('warns when the issuer does not allow the credential to confirm it, or says
   expect(issuerOf(0)).toMatchObject({ title: 'Card payment', hint: undefined })
   expect(issuerOf(0)?.warning).toBeUndefined()
   expect(issuerOf(1)?.warning).toContain("doesn't allow it to confirm this (payment)")
-  expect(issuerOf(2)?.warning).toContain("doesn't say what it can confirm")
+  expect(issuerOf(2)?.warning).toContain("doesn't know whether the issuer")
+})
+
+test('keeps the warning readable, whatever the credential is called', () => {
+  const view = viewOf({ card: [] })
+  Object.assign(view.queries[0]?.options[0] ?? {}, {
+    name: `\u202eCard${'\u0301'.repeat(40)}${'\n'.repeat(40)}${'x'.repeat(500)}`,
+  })
+  const warning = transactionIssuers(view, {})[0]?.warning ?? ''
+  expect(warning).toMatch(/^The issuer of “Card\u0301{3} x+…” doesn't allow it/)
+  expect(warning.length).toBeLessThan(200)
 })
 
 test('looks at the credential that is selected', () => {

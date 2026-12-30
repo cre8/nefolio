@@ -446,9 +446,10 @@ export class Wallet {
   }
 
   private async loadImage(displays: CredentialDisplay[] = [], url: string): Promise<Response | undefined> {
-    const display = displays.find(({ logo, backgroundImage }) => url === logo || url === backgroundImage)
-    if (!display) return undefined
-    const integrity = display.integrity?.[url]
+    const shown = displays.filter(({ logo, backgroundImage }) => url === logo || url === backgroundImage)
+    if (shown.length === 0) return undefined
+    // The same image can be there for several languages, and only one of them with a hash
+    const integrity = shown.find(({ integrity }) => integrity?.[url] !== undefined)?.integrity?.[url]
     if (integrity !== undefined) return fetchCheckedImage(this.fetch, url, integrity, this.crypto)
     return fetchImage(this.fetch, url)
   }

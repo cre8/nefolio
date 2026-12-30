@@ -1,6 +1,6 @@
 import { getGlobalConfig } from '@openid4vc/oauth2'
 import type { WalletFetch } from './callbacks.ts'
-import { readClaimEntries, readDisplayEntries } from './display.ts'
+import { plainText, readClaimEntries, readDisplayEntries } from './display.ts'
 import { WalletError } from './error.ts'
 import { checkIntegrity } from './integrity.ts'
 import { limitedFetch } from './limited-fetch.ts'
@@ -25,8 +25,13 @@ interface Options {
   fetch: WalletFetch
   crypto: WalletCrypto
 }
+interface LoadOptions extends Options {
+  signal: AbortSignal
+}
 
 const MAX_BYTES = 1024 * 1024
+/** For all documents together, as the user waits for them, and so does the refresh token of a renewal. */
+const TIMEOUT_MS = 20_000
 /** Of a type and those that it extends. */
 const MAX_DOCUMENTS = 5
 
@@ -47,8 +52,9 @@ function isLoadable(url: unknown): url is string {
  * credential works without it. But the credential is refused when a document is not the one that the issuer signed the
  * hash of, or extends itself, as the draft requires.
  */
-export async function loadTypeMetadata(claims: Json, options: Options): Promise<TypeMetadata | undefined> {
+export async function loadTypeMetadata(claims: Json, { fetch, crypto }: Options): Promise<TypeMetadata | undefined> {
   if (!isLoadable(claims.vct)) return undefined
+  const options = { fetch, crypto, signal: AbortSignal.timeout(TIMEOUT_MS) }
   try {
     const chain = await loadChain(claims.vct, claims['vct#integrity'], options)
     // A type replaces the `display` of the one that it extends as a whole, but only adds to its claims
@@ -66,7 +72,7 @@ export async function loadTypeMetadata(claims: Json, options: Options): Promise<
 }
 
 /** The metadata of the type, followed by that of the types it extends. All of them are needed (Section 5.4). */
-async function loadChain(vct: string, integrity: unknown, options: Options): Promise<Json[]> {
+async function loadChain(vct: string, integrity: unknown, options: LoadOptions): Promise<Json[]> {
   const chain: Json[] = []
   let next: { vct: unknown; integrity: unknown } | undefined = { vct, integrity }
   while (next) {
@@ -85,11 +91,15 @@ async function loadChain(vct: string, integrity: unknown, options: Options): Pro
 }
 
 /** `integrities` are the hashes that it must have. Those that are `undefined` don't exist. */
-async function loadJson(url: unknown, integrities: unknown[], { fetch, crypto }: Options): Promise<unknown> {
+async function loadJson(
+  url: unknown,
+  integrities: unknown[],
+  { fetch, crypto, signal }: LoadOptions
+): Promise<unknown> {
   if (!isLoadable(url)) throw new Error(`${url} is not an https URL`)
   let bytes: Uint8Array
   try {
-    const response = await limitedFetch(fetch, url, { headers: { Accept: 'application/json' } }, MAX_BYTES)
+    const response = await limitedFetch(fetch, url, { headers: { Accept: 'application/json' }, signal }, MAX_BYTES)
     if (!response.ok) throw new Error(`status ${response.status}`)
     bytes = new Uint8Array(await response.arrayBuffer())
   } catch (error) {
@@ -117,7 +127,7 @@ function mergeClaims(chain: Json[]): Json[] {
 }
 
 /** Only of the types that the wallet knows, as it refuses all others. */
-async function readTransactionTypes(chain: Json[], claims: Json, options: Options): Promise<TransactionType[]> {
+async function readTransactionTypes(chain: Json[], claims: Json, options: LoadOptions): Promise<TransactionType[]> {
   const types = chain.find((metadata) => isObject(metadata.transaction_data_types))?.transaction_data_types as
     | Record<string, unknown>
     | undefined
@@ -160,21 +170,12 @@ async function readTransactionTypes(chain: Json[], claims: Json, options: Option
   return found
 }
 
-/**
- * Texts that are shown next to what the user confirms. So they are short, and without characters that move or hide the text
- * around them, such as a right-to-left override.
- */
+/** Texts that are shown next to what the user confirms. */
 function readTexts(value: unknown, member: 'value' | 'label', maxLength: number): LocalizedText[] {
   return (Array.isArray(value) ? value.filter(isObject) : []).flatMap((entry) => {
     const raw = entry[member]
     if (typeof raw !== 'string') return []
-    const characters = [
-      ...raw
-        .replaceAll(/\p{Cf}/gu, '')
-        .replaceAll(/[\p{C}\s]+/gu, ' ')
-        .trim(),
-    ]
-    const name = characters.length > maxLength ? `${characters.slice(0, maxLength - 1).join('')}…` : characters.join('')
+    const name = plainText(raw, maxLength)
     const locale = entry.lang ?? entry.locale
     return name ? [{ locale: typeof locale === 'string' ? locale : undefined, name }] : []
   })

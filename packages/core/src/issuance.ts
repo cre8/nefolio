@@ -1120,7 +1120,13 @@ export class IssuanceFlow {
 function withTypeMetadata(renewed: StoredCredential, previous: StoredCredential): StoredCredential {
   const { name, display, claimLabels, transactionTypes } = previous
   if (renewed.transactionTypes || !transactionTypes || renewed.type !== previous.type) return renewed
-  return { ...renewed, name, display, claimLabels, transactionTypes }
+  return {
+    ...renewed,
+    // Unless the issuer has a look in its own metadata by now. Without one there is only a name
+    ...(renewed.display?.some((entry) => Object.keys(entry).length > 1) ? {} : { name, display }),
+    claimLabels: completeClaimLabels(renewed.claimLabels ?? [], claimLabels ?? []),
+    transactionTypes,
+  }
 }
 
 const notRenewable = () => new WalletError('unsupported', 'The issuer does not let the wallet renew this credential')

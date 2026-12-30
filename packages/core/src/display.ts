@@ -84,6 +84,21 @@ export function completeClaimLabels(labels: ClaimLabel[], others: ClaimLabel[]):
   return [...completed, ...missing.values()]
 }
 
+/**
+ * A text of someone else, to show it next to what the user confirms. So it is short, and without characters that move, hide
+ * or cover the text around them, such as a right-to-left override or a pile of accents.
+ */
+export function plainText(text: string, maxLength: number): string {
+  const characters = [
+    ...text
+      .replaceAll(/\p{Cf}/gu, '')
+      .replaceAll(/[\p{C}\s]+/gu, ' ')
+      .replaceAll(/(\p{M}{3})\p{M}+/gu, '$1')
+      .trim(),
+  ]
+  return characters.length > maxLength ? `${characters.slice(0, maxLength - 1).join('')}…` : characters.join('')
+}
+
 /** The entry in one of the wanted languages, or else in English, or else the first. */
 export function inLanguage<T extends { locale?: string }>(entries: T[], languages: readonly string[]): T | undefined {
   const base = (locale = '') => locale.toLowerCase().split('-')[0]

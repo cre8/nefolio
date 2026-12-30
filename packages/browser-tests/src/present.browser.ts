@@ -124,7 +124,7 @@ for (const { title, credential, options, warning } of [
     options: 'login&card',
     warning: "doesn't allow it to confirm this (action)",
   },
-  { title: 'says nothing about it', credential: '', options: 'payment', warning: "doesn't say what it can confirm" },
+  { title: 'says nothing about it', credential: '', options: 'payment', warning: "doesn't know whether the issuer of" },
 ]) {
   test(`warns before a transaction is confirmed with a credential that ${title}`, async ({ page }) => {
     await receive(page, credential)

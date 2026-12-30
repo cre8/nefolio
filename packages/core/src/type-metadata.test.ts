@@ -2,6 +2,7 @@ import { createTestParties, LOGIN, PAYMENT, withCard } from '@wallet/test-partie
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createMemoryStores } from './memory.ts'
 import type { LogPart } from './protocol-log.ts'
+import { loadTypeMetadata } from './type-metadata.ts'
 import type { PresentationView, StoredCredential } from './types.ts'
 import { Wallet } from './wallet.ts'
 import { webCrypto } from './webcrypto.ts'
@@ -174,6 +175,43 @@ test('keeps what it knew when the metadata can not be loaded for a renewal', asy
   expect(renewed?.transactionTypes).toMatchObject([{ type: PAYMENT_TYPE }])
 })
 
+test('takes the look that the issuer has by now, also when the metadata can not be loaded for a renewal', async () => {
+  parties.settings.refreshTokens = true
+  parties.settings.identifyIssuer = false
+  parties.card.signedClaims = () => ({ vct: parties.card.vct }) as never
+  const { id } = await receive()
+  const issuerUrl = 'https://parties.example/.well-known/openid-credential-issuer/issuer'
+  const metadata = await (await parties.app.fetch(new Request(issuerUrl))).json()
+  metadata.credential_configurations_supported.card.credential_metadata = { display: [{ name: 'New name' }] }
+  answer = (url) => {
+    if (url === issuerUrl) return Response.json(metadata)
+    return url.startsWith(TYPES) ? new Response('', { status: 503 }) : undefined
+  }
+  expect(await wallet.renewCredential(id)).toMatchObject({
+    name: 'New name',
+    display: [{ name: 'New name' }],
+    claimLabels: [{ path: ['holder'] }, { path: ['account_ending'] }],
+  })
+  const [renewed] = await stores.storage.listCredentials()
+  expect(renewed?.transactionTypes).toMatchObject([{ type: PAYMENT_TYPE }])
+})
+
+test('has one time limit for all documents, and accepts the credential without them', async () => {
+  const limit = new AbortController()
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal)
+  const signals: unknown[] = []
+  const load = vi.fn((url: string, init?: { signal?: AbortSignal }) => {
+    signals.push(init?.signal)
+    if (url.endsWith('/account')) limit.abort()
+    init?.signal?.throwIfAborted()
+    return parties.app.fetch(new Request(url))
+  })
+  const options = { fetch: load as never, crypto: webCrypto }
+  expect(await loadTypeMetadata({ vct: parties.card.vct }, options)).toBeUndefined()
+  expect(signals).toEqual([limit.signal, limit.signal])
+  expect(timeout).toHaveBeenCalledOnce()
+})
+
 test('tells with a transaction what the issuer allows and says', async () => {
   await receive()
   const { view } = await ask(PAYMENT)
@@ -259,6 +297,12 @@ test('shows an image only when it has the hash of the metadata', async () => {
   logo(`sha256-${'A'.repeat(43)}=`)
   const wrong = await receive()
   expect(await wallet.fetchImage(wrong.id, url)).toBeUndefined()
+
+  // Also when another language has the same image without a hash
+  const display = card().display as object[]
+  display.unshift({ locale: 'de', name: 'Karte', rendering: { simple: { logo: { uri: url } } } })
+  const both = await receive()
+  expect(await wallet.fetchImage(both.id, url)).toBeUndefined()
 })
 
 test('has it in the protocol log', async () => {

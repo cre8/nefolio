@@ -259,7 +259,7 @@ credential. An offer therefore doesn't show it yet.
 
 - A document that is not what `vct#integrity`, `extends#integrity` or the hash of another document that it refers to says: the
   credential is refused. So is a type that extends itself. An image with a wrong hash is left out.
-- It can't be loaded, is larger than 1 MB, is for another `vct`, or extends more than four others: the credential is accepted
+- It can't be loaded within 20 seconds, is larger than 1 MB, is for another `vct`, or extends more than four others: the credential is accepted
   without any of it. That is also the case when a type that it extends can't be loaded, such as one with a URN.
 
 The wallet doesn't check the claims against the metadata (`mandatory` and `sd`), and doesn't load the schemas of transactions,

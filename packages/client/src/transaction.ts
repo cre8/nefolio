@@ -6,6 +6,7 @@ import type {
   Transaction,
   TransactionType,
 } from '@wallet/core'
+import { plainText } from '@wallet/core/display'
 import { claimLabel, claimText, issuerLabel, issuerText } from './format.ts'
 import { selectedFor } from './selection.ts'
 
@@ -173,10 +174,15 @@ export interface TransactionIssuer {
   warning?: string
 }
 
-function issuerOf(transaction: Transaction, { name, transactionTypes }: PresentationOption): TransactionIssuer {
+function issuerOf(transaction: Transaction, option: PresentationOption): TransactionIssuer {
+  const { transactionTypes } = option
+  // The issuer chose the name, and must not be able to change what the warning says with it
+  const name = plainText(option.name, 60)
   const kind = describeTransaction(transaction).title.toLowerCase()
   if (!transactionTypes) {
-    return { warning: `The issuer of “${name}” doesn't say what it can confirm. The verifier may not accept it.` }
+    return {
+      warning: `The wallet doesn't know whether the issuer of “${name}” allows it to confirm this. The verifier may not accept it.`,
+    }
   }
   const type = transactionTypes.find((other) => other.type === transaction.type)
   if (!type) {
