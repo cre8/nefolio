@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./src/app.ts",
+    "./security-headers": "./src/security-headers.ts",
     "./worker": "./src/worker.ts"
   },
   "scripts": {

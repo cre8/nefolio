@@ -17,6 +17,10 @@ A client sends a request to `POST /api/requests`, shows what comes back, and the
 client uses the same API. For the Digital Credentials API, send the request to `POST /api/requests/dc-api` with the origin that
 the operating system reports, and return the `response` that `approve` gives.
 
+Several clients can use a wallet at once. So the storage changes a credential with `updateCredential`, which notices when
+someone else changed it in between, and a refresh token is reserved with `acquireLease` while it is used. Don't read a
+credential, change it and save it.
+
 ## Development
 
 Node.js runs the TypeScript directly, so there is no build step for the server. Use only syntax that can be stripped, and

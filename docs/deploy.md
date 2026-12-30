@@ -40,7 +40,7 @@ that file: a new secret signs everyone out.
 - **Anyone with the URL can create a wallet.** To keep others out, put
   [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) in front of it.
   Leave `/api/wallet-provider` open, as issuers may fetch the status list from it.
-- It is served at `wallet.eudi-wallet.dev` and on `workers.dev`. Passkeys are bound to the host name, so a wallet made on
+- It is served at `nefolio.eudi-wallet.dev` and on `workers.dev`. Passkeys are bound to the host name, so a wallet made on
   one can't be opened on the other.
 - The issuer and verifier must be reachable over public https. The ones in `packages/test-parties` keep their state in
   memory and only run locally.

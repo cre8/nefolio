@@ -32,6 +32,8 @@ The new copies replace the old ones, and can have other data in them.
   once. When it fails, the credential stays as it is.
 - **By hand**, with **Renew** in the details of the credential, which also shows why it failed.
 
+Only one client at a time renews a credential, as an issuer can take a refresh token that is used twice for a stolen one.
+
 The token is bound to the key that the credential was received with (DPoP and wallet attestation), so the wallet keeps that
 key. It is stored unprotected, like the other keys. An issuer can learn from a renewal that the copies were used, but not
 where. Credentials from before the wallet kept refresh tokens have to be received again once.

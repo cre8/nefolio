@@ -9,7 +9,7 @@ import { Platform } from 'react-native'
 import { createPasskey, getPasskey } from './passkey'
 
 const isWeb = Platform.OS === 'web'
-export const WALLET_URL = process.env.EXPO_PUBLIC_WALLET_URL ?? 'https://wallet.eudi-wallet.dev'
+export const WALLET_URL = process.env.EXPO_PUBLIC_WALLET_URL ?? 'https://nefolio.eudi-wallet.dev'
 /** The API expects what a browser would send. */
 const origin: Record<string, string> = isWeb ? {} : { origin: WALLET_URL }
 

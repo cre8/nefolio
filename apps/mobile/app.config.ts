@@ -1,6 +1,6 @@
 import type { ExpoConfig } from 'expo/config'
 
-const walletUrl = process.env.EXPO_PUBLIC_WALLET_URL ?? 'https://wallet.eudi-wallet.dev'
+const walletUrl = process.env.EXPO_PUBLIC_WALLET_URL ?? 'https://nefolio.eudi-wallet.dev'
 const { host } = new URL(walletUrl)
 const font = (name: string, weight: number) => ({
   path: `node_modules/@expo-google-fonts/instrument-sans/${name}/InstrumentSans_${name}.ttf`,

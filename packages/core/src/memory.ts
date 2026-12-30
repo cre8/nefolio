@@ -22,6 +22,7 @@ export function createMemoryTrustListCache(): TrustListCache {
 export function createMemoryStores(): { storage: WalletStorage; keys: KeyStore; keyCount: () => number } {
   const credentials = new Map<string, StoredCredential>()
   const deferred = new Map<string, DeferredCredential>()
+  const leases = new Map<string, number>()
   const requests = new Map<string, PendingRequest>()
   const history = new Map<string, HistoryEntry>()
   const privateJwks = new Map<string, Jwk>()
@@ -47,6 +48,13 @@ export function createMemoryStores(): { storage: WalletStorage; keys: KeyStore; 
     storage: {
       listCredentials: async () => structuredClone([...credentials.values()]),
       saveCredential: async (credential) => void credentials.set(credential.id, structuredClone(credential)),
+      async updateCredential(id, change) {
+        const current = credentials.get(id)
+        if (!current) return undefined
+        const changed = change(structuredClone(current))
+        credentials.set(id, structuredClone(changed))
+        return changed
+      },
       deleteCredential: async (id) => void credentials.delete(id),
       listDeferred: async () => structuredClone([...deferred.values()]),
       saveDeferred: async (credential) => void deferred.set(credential.id, structuredClone(credential)),
@@ -57,6 +65,14 @@ export function createMemoryStores(): { storage: WalletStorage; keys: KeyStore; 
         return structuredClone(credential)
       },
       deleteDeferred: async (id) => void deferred.delete(id),
+      async acquireLease(name, expiresAt) {
+        if ((leases.get(name) ?? 0) > Date.now()) return false
+        leases.set(name, expiresAt)
+        return true
+      },
+      async releaseLease(name, expiresAt) {
+        if (leases.get(name) === expiresAt) leases.delete(name)
+      },
       saveRequest: async (request) => void requests.set(request.id, structuredClone(request)),
       async takeRequest(id) {
         const request = requests.get(id)

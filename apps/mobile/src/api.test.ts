@@ -23,7 +23,7 @@ vi.mock('expo-secure-store', () => ({
   setItemAsync: async (key: string, value: string) => void native.storage.set(key, value),
 }))
 
-const URL_ = 'https://wallet.eudi-wallet.dev'
+const URL_ = 'https://nefolio.eudi-wallet.dev'
 const android = createAndroidApp('AB'.repeat(32))
 let parties: Awaited<ReturnType<typeof createTestParties>>
 

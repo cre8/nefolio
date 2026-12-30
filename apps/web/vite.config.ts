@@ -1,13 +1,26 @@
 import { cloudflare } from '@cloudflare/vite-plugin'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { SECURITY_HEADERS } from '@wallet/api/security-headers'
+import { defineConfig, type Plugin } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
+
+/** Cloudflare serves the files of the web app itself, with the headers in the file `_headers`. */
+const securityHeaders: Plugin = {
+  name: 'security-headers',
+  apply: 'build',
+  applyToEnvironment: ({ name }) => name === 'client',
+  generateBundle() {
+    const lines = Object.entries(SECURITY_HEADERS).map(([name, value]) => `  ${name}: ${value}`)
+    this.emitFile({ type: 'asset', fileName: '_headers', source: ['/*', ...lines, ''].join('\n') })
+  },
+}
 
 export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     tailwindcss(),
+    securityHeaders,
     // Runs the API in the Workers runtime. Without it the API is a Node.js server, see `apps/api/src/main.ts`
     mode === 'cloudflare' && cloudflare(),
     VitePWA({

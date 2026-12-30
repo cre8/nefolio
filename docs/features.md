@@ -58,5 +58,6 @@ noted otherwise.
 | ✅  | Design of the issuer                   | Logo, background image, colors, and labels in the language of the browser        |
 | ✅  | History                                | What was received, shared, declined, deleted and what failed, without the values |
 | ⚠️  | Sign in with a passkey                 | One for each wallet: there is no backup passkey or other way to recover it       |
+| ✅  | Several clients at once                | Each presentation uses another copy, and only one client renews a credential     |
 | ❌  | Protected keys                         | They are software keys, unprotected in the database                              |
 | ❌  | iPhone app                             |                                                                                  |

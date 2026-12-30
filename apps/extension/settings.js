@@ -1,4 +1,4 @@
-const DEFAULTS = { enabled: true, walletUrl: 'https://wallet.eudi-wallet.dev' }
+const DEFAULTS = { enabled: true, walletUrl: 'https://nefolio.eudi-wallet.dev' }
 
 /**
  * `walletUrl` is an origin, without a slash at the end.

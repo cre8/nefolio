@@ -174,6 +174,22 @@ describe('renewal', () => {
     await verify()
   })
 
+  test('does not bring back a credential that was deleted while it was renewed', async () => {
+    parties.settings.refreshTokens = true
+    await receivePid()
+    const [credential] = await wallet.listCredentials()
+    const { updateCredential } = stores.storage
+    let updates = 0
+    stores.storage.updateCredential = async (id, change) => {
+      // The first is for the new refresh token
+      if (++updates === 2) await wallet.deleteCredential(id)
+      return updateCredential(id, change)
+    }
+    await expect(wallet.renewCredential(credential?.id ?? '')).rejects.toThrow('was deleted')
+    expect(await wallet.listCredentials()).toEqual([])
+    expect(stores.keyCount()).toBe(0)
+  })
+
   test('needs a refresh token', async () => {
     await receivePid()
     const [credential] = await wallet.listCredentials()

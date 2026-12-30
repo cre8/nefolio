@@ -1,9 +1,19 @@
 import type { KeyStore, WalletStorage } from '@wallet/core'
 import { generateEs256KeyPair, signEs256 } from '@wallet/core/webcrypto'
-import { and, asc, desc, eq, inArray, lt, lte } from 'drizzle-orm'
-import { credential, type Database, deferredCredential, historyEntry, holderKey, pendingRequest } from './schema.ts'
+import { and, asc, desc, eq, inArray, lt, lte, sql } from 'drizzle-orm'
+import {
+  credential,
+  type Database,
+  deferredCredential,
+  historyEntry,
+  holderKey,
+  lease,
+  pendingRequest,
+} from './schema.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
+/** Each time another client changed the credential first, so even a few in a row are unlikely. */
+const UPDATE_ATTEMPTS = 10
 
 /** The stores of one user. Every query has the user id in it, so one user can't reach the data of another. */
 export function createStores(db: Database, userId: string): { storage: WalletStorage; keys: KeyStore } {
@@ -44,7 +54,24 @@ export function createStores(db: Database, userId: string): { storage: WalletSto
         await db
           .insert(credential)
           .values({ id: data.id, userId, data, createdAt: data.createdAt })
-          .onConflictDoUpdate({ target: [credential.userId, credential.id], set: { data } })
+          .onConflictDoUpdate({
+            target: [credential.userId, credential.id],
+            set: { data, revision: sql`${credential.revision} + 1` },
+          })
+      },
+      async updateCredential(id, change) {
+        for (let attempt = 0; attempt < UPDATE_ATTEMPTS; attempt++) {
+          const [row] = await db.select().from(credential).where(ownCredential(id))
+          if (!row) return undefined
+          const data = change(row.data)
+          const saved = await db
+            .update(credential)
+            .set({ data, revision: row.revision + 1 })
+            .where(and(ownCredential(id), eq(credential.revision, row.revision)))
+            .returning({ id: credential.id })
+          if (saved.length > 0) return data
+        }
+        throw new Error('The credential is changed by too many clients at once')
       },
       async deleteCredential(id) {
         await db.delete(credential).where(ownCredential(id))
@@ -76,6 +103,23 @@ export function createStores(db: Database, userId: string): { storage: WalletSto
       },
       async deleteDeferred(id) {
         await db.delete(deferredCredential).where(ownDeferred(id))
+      },
+      async acquireLease(name, expiresAt) {
+        const acquired = await db
+          .insert(lease)
+          .values({ name, userId, expiresAt })
+          .onConflictDoUpdate({
+            target: [lease.userId, lease.name],
+            set: { expiresAt },
+            setWhere: lte(lease.expiresAt, Date.now()),
+          })
+          .returning({ name: lease.name })
+        return acquired.length > 0
+      },
+      async releaseLease(name, expiresAt) {
+        await db
+          .delete(lease)
+          .where(and(eq(lease.userId, userId), eq(lease.name, name), eq(lease.expiresAt, expiresAt)))
       },
       async saveRequest(data) {
         // Requests that were never answered, of all users

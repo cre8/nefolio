@@ -22,7 +22,7 @@ It opens the wallet in a small window, where you see and confirm the request as 
 
 ## Settings and limits
 
-Click its icon to turn it off, or to use another wallet than `https://wallet.eudi-wallet.dev`, such as
+Click its icon to turn it off, or to use another wallet than `https://nefolio.eudi-wallet.dev`, such as
 `http://localhost:5173`. While it is on, it runs on every website. The website of a request comes from Chrome, so a page can't
 claim to be another one, and a presentation is bound to it. An unsigned request has no certificate, so a wallet with
 `REQUIRE_TRUSTED_VERIFIERS=true` refuses it.

@@ -17,6 +17,8 @@ export function createAuth(options: { db: Database; secret: string; webUrl: stri
     trustedOrigins: [webUrl],
     database: drizzleAdapter(db, { provider: 'sqlite', schema }),
     telemetry: { enabled: false },
+    // It is the only one of a wallet: with a stolen session, someone could lock the user out for good
+    disabledPaths: ['/passkey/delete-passkey'],
     plugins: [
       passkey({
         rpID: new URL(webUrl).hostname,
