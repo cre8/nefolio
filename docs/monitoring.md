@@ -17,11 +17,11 @@ set, so your own deployment never reports to anyone else. The browser extension 
    | `SENTRY_ORG`     | The short name of the organization                  |
    | `SENTRY_PROJECT` | The short name of the project                       |
 
-4. Add the **secret** `SENTRY_AUTH_TOKEN`, an organization token. With it, the workflows upload the source maps, so that Sentry
-   shows the lines of the code. Without it errors are still reported, but are hard to read.
+4. Add the **secret** `SENTRY_AUTH_TOKEN`, an organization token. With it, the workflow of the app uploads the source maps, so that
+   Sentry shows the lines of the code. Without it errors are still reported, but are hard to read.
 
-The next deployment and the next build of the app use them. For a server without the workflow, set `SENTRY_DSN` when you run
-`pnpm build` and when you start it.
+The next build of the app uses them. For the server, set `SENTRY_DSN` when you run `pnpm build` and when you start it, or in
+`.env` for [Docker](docker.md). The image is built without source maps.
 
 ## What is reported
 

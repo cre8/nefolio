@@ -10,8 +10,7 @@ export default defineConfig({
       // Without it a request to another Worker of the same account or zone fails, such as an issuer hosted there
       'global_fetch_strictly_public',
     ],
-    domains: ['nefolio.eudi-wallet.dev'],
-    // With a domain it is off by default. Passkeys only work on the host name they were made on
+    // For a domain of your own, add `domains`. Passkeys only work on the host name they were made on
     workersDev: true,
     assets: { notFoundHandling: 'single-page-application', runWorkerFirst: ['/api/*', '/.well-known/*'] },
     observability: { enabled: true, traces: { enabled: true } },
@@ -30,7 +29,7 @@ export default defineConfig({
       CLIENT_ID: bindings.text(process.env.CLIENT_ID ?? ''),
       // Of the certificate that the Android app is signed with. When empty, passkeys don't work in the app
       ANDROID_CERT_SHA256: bindings.text(process.env.ANDROID_CERT_SHA256 ?? ''),
-      // Only the workflow sets it, see .github/workflows/ci.yml
+      // Set it for a deployment, see docs/deploy.md
       COMMIT: bindings.text(process.env.COMMIT ?? ''),
       // Where errors are reported to. When empty, nowhere. See docs/monitoring.md
       SENTRY_DSN: bindings.text(process.env.SENTRY_DSN ?? ''),

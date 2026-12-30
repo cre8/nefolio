@@ -60,7 +60,7 @@ prepares a new one.
 ## Documentation
 
 - [What the wallet supports](docs/features.md): what works and what is missing
-- [Deploy it to Cloudflare](docs/deploy.md): GitHub Actions, settings, another account
+- [Deploy it to Cloudflare](docs/deploy.md): database, settings, encrypting the keys
 - [Run it with Docker](docs/docker.md): the wallet and its signer, on your own server
 - [Monitoring](docs/monitoring.md): errors in Sentry, what is sent and what is not
 - [Android app](docs/android.md): signing key, installation
