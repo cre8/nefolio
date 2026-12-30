@@ -12,13 +12,13 @@ x-hardened: &hardened
 services:
   wallet:
     <<: *hardened
-    image: nefolio-wallet
+    # CI publishes the images of `main`. With `--build` they are built from this folder instead
+    image: ghcr.io/cre8/nefolio-wallet:${NEFOLIO_VERSION:-latest}
     build:
       context: .
       target: wallet
       args:
         COMMIT: ${COMMIT:-}
-        SENTRY_DSN: ${SENTRY_DSN:-}
     depends_on:
       signer: { condition: service_healthy }
     # Only on this computer. Others reach it through the proxy below, or your own
@@ -41,7 +41,7 @@ services:
 
   signer:
     <<: *hardened
-    image: nefolio-signer
+    image: ghcr.io/cre8/nefolio-signer:${NEFOLIO_VERSION:-latest}
     build:
       context: .
       target: signer

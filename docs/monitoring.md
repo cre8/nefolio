@@ -20,8 +20,10 @@ set, so your own deployment never reports to anyone else. The browser extension 
 4. Add the **secret** `SENTRY_AUTH_TOKEN`, an organization token. With it, the workflow of the app uploads the source maps, so that
    Sentry shows the lines of the code. Without it errors are still reported, but are hard to read.
 
-The next build of the app uses them. For the server, set `SENTRY_DSN` when you run `pnpm build` and when you start it, or in
-`.env` for [Docker](docker.md). The image is built without source maps.
+The next build of the app uses them. For the server, set `SENTRY_DSN` when you start it, or in `.env` for
+[Docker](docker.md). It passes it on to the web app, so the published images have none and never report to anyone else. The
+images are built without source maps. On Cloudflare the server doesn't serve the web app, so there `SENTRY_DSN` is also needed
+for the build.
 
 ## What is reported
 
