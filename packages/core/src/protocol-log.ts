@@ -85,8 +85,8 @@ export interface ProtocolLog {
 /** Larger ones are left out. The metadata of an issuer with many credentials can have some hundred KB. */
 const MAX_BODY_BYTES = 512 * 1024
 /** In characters of JSON. */
-const MAX_STEP = 40_000
-const MAX_PART = 200_000
+const MAX_STEP = 80_000
+const MAX_PART = 300_000
 const MAX_STEPS = 60
 const MAX_CAUSES = 6
 /** How long to wait for a body that the wallet itself had no use for. */

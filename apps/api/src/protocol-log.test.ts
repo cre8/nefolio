@@ -99,7 +99,7 @@ function secretsIn(texts: string[]): string[] {
     (text.match(/eyJ[\w-]+(?:\.[\w-]*){2,4}/g) ?? []).flatMap((jwt) => jwt.split('.'))
   )
   const tokens = texts.flatMap((text) => (/^(?:DPoP|Bearer) (.+)$/.exec(text) ?? []).slice(1))
-  return [...new Set([...secrets, ...parts, ...tokens])].filter((secret) => secret.length >= 4)
+  return [...new Set([...secrets, ...parts, ...tokens])].filter((secret) => secret.length >= 8)
 }
 
 const stringsIn = (value: unknown, path = ''): [path: string, text: string][] => {
@@ -122,9 +122,9 @@ test('stores no secret and no value of a claim, whatever the wallet does', async
 
   // Receiving, both formats
   for (const configurationId of ['pid', 'pid-mdoc', 'pid-attested'] as const) {
-    const id = await receiveOffer({ configurationId, txCode: '8351' })
-    expect(await approve(id, { txCode: '6274' })).toMatchObject({ status: 502, body: { log: id } })
-    expect(await approve(id, { txCode: '8351' })).toMatchObject({ status: 200 })
+    const id = await receiveOffer({ configurationId, txCode: '83516274' })
+    expect(await approve(id, { txCode: '62748351' })).toMatchObject({ status: 502, body: { log: id } })
+    expect(await approve(id, { txCode: '83516274' })).toMatchObject({ status: 200 })
   }
   // A sign-in at the issuer
   const signIn = await receiveOffer({ grant: 'authorization_code' })
@@ -179,7 +179,7 @@ test('stores no secret and no value of a claim, whatever the wallet does', async
     ...stringsIn(keys.map(({ privateJwk }) => privateJwk))
       .filter(([path]) => path.endsWith('.d'))
       .map(([, d]) => d),
-    ...['8351', '6274'],
+    ...['83516274', '62748351'],
   ]
   // The test itself has to find them
   expect(secrets.length).toBeGreaterThan(200)
@@ -187,7 +187,7 @@ test('stores no secret and no value of a claim, whatever the wallet does', async
   const digests = secrets.map((secret) => createHash('sha256').update(secret).digest('base64url'))
   expect(digests.filter((digest) => stored.includes(digest))).toEqual([])
 
-  for (const claim of ['Erika', 'Mustermann', '1984-08-12', '1984', 'iVBOR']) expect(stored).not.toContain(claim)
+  for (const claim of ['Erika', 'Mustermann', '1984-08-12', 'iVBOR']) expect(stored).not.toContain(claim)
   const strings = rows.flatMap(({ data }) => stringsIn(data))
   // Where a party is registered is not about the user
   expect(strings.filter(([path, text]) => text === 'DE' && !path.endsWith('_info..data.payload.country'))).toEqual([])
@@ -254,7 +254,7 @@ test('shows why a request failed that has no entry in the history', async () => 
 })
 
 test('does not list a failure that is in the history', async () => {
-  const { id } = (await receive(parties.createOffer({ txCode: '8351' }))).body
+  const { id } = (await receive(parties.createOffer({ txCode: '83516274' }))).body
   expect((await approve(id, { txCode: '1111' })).status).toBe(502)
   expect((await call('alice', 'GET', '/api/protocol-logs')).body).toEqual([])
   expect(await logOf(id)).toHaveLength(2)

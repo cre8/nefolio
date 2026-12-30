@@ -46,7 +46,7 @@ const ACTIONS: Record<LogAction, string> = {
   receive: 'Opened',
   approve: 'Approved',
   continue: 'Returned to the issuer',
-  complete: 'Signed in at the issuer',
+  complete: 'Back from the issuer',
   decline: 'Declined',
   renew: 'Renewed',
   check: 'Checked again',

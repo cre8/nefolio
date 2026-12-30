@@ -95,7 +95,12 @@ test('shows what the issuer answered when it refuses', async () => {
     { status: 400, request: { body: { tx_code: '[hidden]' } }, response: { body: { error: expect.any(String) } } },
     { type: 'error', code: 'issuer_error' },
   ])
-  expect(JSON.stringify([...logs])).not.toMatch(/9876|1234/)
+  // Without the keys, times and nonces, as those can have the same digits
+  const texts = JSON.stringify([...logs], (name, value) =>
+    typeof value === 'number' || ['x', 'y', 'c_nonce', 'nonce'].includes(name) ? undefined : value
+  )
+  expect(texts).toContain('tx_code')
+  expect(texts).not.toMatch(/9876|1234/)
 })
 
 test('does not mix requests that run at once', async () => {
