@@ -97,6 +97,25 @@ nobody. The settings of the wallet show what was loaded.
 For parties without a trust list, name the URL of a root certificate (PEM) and what it is for: `access=<url>`,
 `registration=<url>`, `pid=<url>` or `attestation=<url>`.
 
+The signature of a list is always verified, but by default not whose it is, so whoever serves the URL decides who is
+trusted. To only accept a list from who you expect, add the SHA-256 fingerprint of their certificate:
+
+```bash
+TRUST_LISTS="https://lists.example/pid.jwt#sha256=9f86d081…"
+```
+
+- The fingerprint is in hex, with or without colons, or in base64url. `openssl x509 -noout -fingerprint -sha256` prints it,
+  and the settings of the wallet show that of the actual signer when it is another one.
+- It can also be that of an authority in the certificate chain (`x5c`) of the list. Then anyone with a certificate from that
+  authority can sign the list, so only use an authority that is there for this purpose.
+- Before the signer changes, name both with a comma in between: `#sha256=<old>,<new>`.
+- For the URL of a root certificate, it is the fingerprint of that certificate.
+- When a verifier asks for credentials of the issuers on a list (`etsi_tl`), the list can be signed by anyone, unless you
+  configured the same URL with a fingerprint.
+
+The lists of the European Commission are used without a fingerprint: they are signed with certificates that change, which
+are not the same for all lists, and which come without their authority.
+
 - **Issuers and verifiers** are trusted when they identify themselves with an access certificate from an authority on a
   list of WRPAC providers. For a verifier that is the certificate of a signed request, for an issuer that of its signed
   metadata.
@@ -106,13 +125,25 @@ For parties without a trust list, name the URL of a root certificate (PEM) and w
   warning when the party asks for or offers more than it registered. The wallet calls the party what it is called there. They have to be from a registrar on a list of WRPRC
   providers, belong to the access certificate, and not be revoked.
 
+**Revoked certificates**: a party is not trusted when its certificate, or that of an authority between it and the trust
+list, is on the certificate revocation list (CRL) that the certificate names. The CRL has to be signed by who issued the
+certificate, and be up to date. It is loaded once the certificate leads to a trust list, and again after 5 minutes. For a
+CRL that is named with `http`, the wallet tries `https` first, and a wallet that only connects to public addresses uses
+nothing else. When the CRL can't be loaded or used, the party stays trusted, and the wallet says that it could not check
+it, except for a registrar.
+
 None of this blocks a request: the wallet shows the result, and the user decides. With `REQUIRE_TRUSTED_VERIFIERS=true`
 the wallet refuses verifiers that are not trusted. The lists are fetched every 6 hours,
 or after a minute when a certificate is not on them, and used until their `NextUpdate`.
 
-What is not checked: who signed a trust list, so whoever serves the configured URL decides who is trusted. Also not
-whether access certificates and credential signers are revoked, and whether access certificates follow their ETSI
-profile. An authority with certificates that rely on name constraints is not trusted.
+What is not checked:
+
+- Whether access certificates follow their ETSI profile. An authority with certificates that rely on name constraints is
+  not trusted.
+- Certificates that only offer OCSP and no CRL, CRLs that are larger than 512 KB or signed by someone else than the issuer
+  of the certificate, and whether the signer of a trust list was revoked. For the first, the wallet shows no hint.
+- Whether the signer of a credential was revoked after the wallet received it: a credential keeps the trust from when it
+  was issued or renewed.
 
 ## Attestations
 
