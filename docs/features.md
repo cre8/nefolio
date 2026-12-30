@@ -41,13 +41,13 @@ noted otherwise.
 
 ## Trust and status
 
-|     | Feature                                            | Notes                                                                                  |
-| --- | -------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| ✅  | Trust lists                                        | For issuers, verifiers and the signers of credentials, see [Trust](protocols.md#trust) |
-| ✅  | Registration certificates                          | With a warning when a party asks for or offers more than it registered                 |
-| ✅  | Status of credentials                              | Expired, revoked and suspended                                                         |
-| ❌  | Who signed a trust list                            | Not checked: whoever serves the URL decides who is trusted                             |
-| ❌  | Revoked access certificates and credential signers | Not checked                                                                            |
+|     | Feature                                            | Notes                                                                                                                                                  |
+| --- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| ✅  | Trust lists                                        | For issuers, verifiers and the signers of credentials, see [Trust](protocols.md#trust)                                                                 |
+| ✅  | Registration certificates                          | With a warning when a party asks for or offers more than it registered                                                                                 |
+| ✅  | Status of credentials                              | Expired, revoked and suspended                                                                                                                         |
+| ⚠️  | Who signed a trust list                            | Checked when `TRUST_LISTS` has the fingerprint of the signer. Otherwise whoever serves the URL decides who is trusted, see [Trust](protocols.md#trust) |
+| ⚠️  | Revoked access certificates and credential signers | With the CRL that a certificate names, not with OCSP. For credentials only when they are received or renewed, see [Trust](protocols.md#trust)          |
 
 ## The wallet itself
 

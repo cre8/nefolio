@@ -10,7 +10,8 @@ const EC_ACCEPTANCE_LISTS = ['pid', 'pub-eaa', 'wrpac', 'wrprc'].map(
 
 /**
  * Reads the setting `TRUST_LISTS`: URLs with spaces between them, or `none`. With a role in front, as in
- * `access=https://ca.example/root.pem`, it is the certificate of an authority instead of a list.
+ * `access=https://ca.example/root.pem`, it is the certificate of an authority instead of a list. With
+ * `#sha256=<fingerprint>` at the end, only a list that this certificate signed is used.
  */
 export function parseTrustLists(setting: string | undefined): string[] {
   const urls = setting?.split(/\s+/).filter(Boolean) ?? []
