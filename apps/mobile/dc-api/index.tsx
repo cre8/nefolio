@@ -1,3 +1,4 @@
+import '../src/monitoring.ts'
 import { registerDcApiScreen } from '@animo-id/expo-digital-credentials-api/request-handler'
 import { DcApiScreen } from '../src/dc-api-screen.tsx'
 

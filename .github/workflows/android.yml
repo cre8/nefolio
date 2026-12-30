@@ -10,6 +10,7 @@ on:
       - apps/extension/**
       - packages/client/**
       - packages/core/**
+      - packages/monitoring/**
       - pnpm-lock.yaml
       - .github/workflows/android.yml
   workflow_dispatch:
@@ -32,6 +33,10 @@ jobs:
       # Android only installs an update when this number is not lower. Both the prebuild and the build read it
       BUILD_NUMBER: ${{ github.run_number }}
       COMMIT: ${{ github.sha }}
+      # Where the app reports errors to, see docs/monitoring.md
+      SENTRY_DSN: ${{ vars.SENTRY_DSN }}
+      SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+      SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -49,10 +54,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Create the Android project
         run: pnpm --filter @wallet/mobile prebuild
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
       - name: Build
         working-directory: apps/mobile/android
         # Only for phones, which all have this kind of processor
         run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
       # The build is signed with the key of the template of React Native, which everybody has. The server must never trust
       # that one, so the app is signed again, and there is no app to download without a key
       - name: Sign

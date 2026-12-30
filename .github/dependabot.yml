@@ -19,9 +19,12 @@ updates:
       # The server and both clients have to use the same version
       better-auth:
         patterns: ["better-auth", "@better-auth/*"]
+      # They share a core, which has to be the same version. The one for React Native has its own
+      sentry:
+        patterns: ["@sentry/*"]
       minor-and-patch:
         update-types: [minor, patch]
-        exclude-patterns: ["@openid4vc/*", "@owf/*", "@sd-jwt/*", "dcql", "better-auth", "@better-auth/*"]
+        exclude-patterns: ["@openid4vc/*", "@owf/*", "@sd-jwt/*", "dcql", "better-auth", "@better-auth/*", "@sentry/*"]
     ignore:
       # The Expo SDK decides which versions work together: update them with `npx expo install --fix`.
       # Security updates still come

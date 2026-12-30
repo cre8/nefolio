@@ -15,6 +15,7 @@ import { registerCredentials } from './dc-api.ts'
 import { DeferredCredentials } from './deferred.tsx'
 import { Activity } from './history.tsx'
 import { type IncomingLink, useIncomingLink } from './links.ts'
+import { reportError } from './monitoring.ts'
 import { queryClient } from './query-client.ts'
 import { PasteLink, Scanner } from './receive-request.tsx'
 import { AuthorizationResponse, RequestSheet } from './request-sheet.tsx'
@@ -94,7 +95,10 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
   }, [link, onLinkOpened, mutate])
   useEffect(() => {
     if (credentials) {
-      registerCredentials(credentials).catch((error) => console.warn('The credentials could not be registered', error))
+      registerCredentials(credentials).catch((error) => {
+        console.warn('The credentials could not be registered', error)
+        reportError(error)
+      })
     }
   }, [credentials])
 

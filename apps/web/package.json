@@ -13,10 +13,12 @@
   "dependencies": {
     "@better-auth/passkey": "1.7.32",
     "@fontsource-variable/instrument-sans": "^6.0.0",
+    "@sentry/react": "11.29.0",
     "@simplewebauthn/browser": "13.3.0",
     "@tanstack/react-query": "5.109.0",
     "@wallet/client": "workspace:*",
     "@wallet/core": "workspace:*",
+    "@wallet/monitoring": "workspace:*",
     "better-auth": "1.7.32",
     "hono": "catalog:",
     "lucide-react": "^1.96.0",
@@ -26,6 +28,7 @@
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.2.3",
+    "@sentry/vite-plugin": "11.29.0",
     "@tailwindcss/vite": "4.3.5",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",

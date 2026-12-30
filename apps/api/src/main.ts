@@ -1,6 +1,8 @@
 import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
+import * as Sentry from '@sentry/node'
 import { setGlobalConfig } from '@wallet/core'
+import { MONITORING_OPTIONS } from '@wallet/monitoring'
 import { z } from 'zod'
 import { createAndroidApp } from './android.ts'
 import { createApp } from './app.ts'
@@ -20,9 +22,19 @@ const env = z
     CLIENT_ID: z.string().optional(),
     ANDROID_CERT_SHA256: z.string().optional(),
     COMMIT: z.string().optional(),
+    SENTRY_DSN: z.string().optional(),
     ALLOW_LOCAL_PARTIES: z.stringbool().default(false),
   })
   .parse(process.env)
+
+if (env.SENTRY_DSN) {
+  Sentry.init({
+    ...MONITORING_OPTIONS,
+    dsn: env.SENTRY_DSN,
+    release: env.COMMIT?.slice(0, 7),
+    initialScope: { tags: { part: 'api' } },
+  })
+}
 
 if (env.ALLOW_LOCAL_PARTIES) {
   console.warn(
@@ -39,9 +51,11 @@ const app = createApp({
   android,
   clientId: env.CLIENT_ID,
   commit: env.COMMIT,
+  sentryDsn: env.SENTRY_DSN,
+  reportError: Sentry.captureException,
   requireTrustedVerifiers: env.REQUIRE_TRUSTED_VERIFIERS,
   trustLists: parseTrustLists(env.TRUST_LISTS),
-  auth: createAuth({ db, secret: env.AUTH_SECRET, webUrl: env.WEB_URL, android }),
+  auth: createAuth({ db, secret: env.AUTH_SECRET, webUrl: env.WEB_URL, android, reportError: Sentry.captureException }),
   fetch: env.ALLOW_LOCAL_PARTIES ? (url, init) => fetch(url, init as RequestInit) : createSafeFetch(),
 })
 

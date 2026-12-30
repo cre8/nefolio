@@ -1,4 +1,5 @@
 import type { ExpoConfig } from 'expo/config'
+import { withSentryStart } from './sentry-plugin.ts'
 
 const walletUrl = process.env.EXPO_PUBLIC_WALLET_URL ?? 'https://nefolio.eudi-wallet.dev'
 const { host } = new URL(walletUrl)
@@ -7,12 +8,45 @@ const font = (name: string, weight: number) => ({
   weight,
 })
 
+// Where errors are reported to. Without it nothing is sent, see docs/monitoring.md
+const sentryDsn = process.env.SENTRY_DSN
+const sentry: NonNullable<ExpoConfig['plugins']> = [
+  [
+    '@sentry/react-native/expo',
+    {
+      organization: process.env.SENTRY_ORG,
+      project: process.env.SENTRY_PROJECT,
+      // The build would fail without it
+      disableAutoUpload: !process.env.SENTRY_AUTH_TOKEN,
+      // Release builds shorten the names of native classes. This uploads the file to read them with
+      experimental_android: {
+        enableAndroidGradlePlugin: true,
+        includeProguardMapping: true,
+        autoUploadProguardMapping: Boolean(process.env.SENTRY_AUTH_TOKEN),
+        uploadNativeSymbols: false,
+        autoUploadNativeSymbols: false,
+        includeNativeSources: false,
+        includeSourceContext: false,
+      },
+      // For the native part. That of JavaScript is in `src/monitoring.ts`
+      options: {
+        dsn: sentryDsn,
+        sendDefaultPii: false,
+        enableSystemEventBreadcrumbs: false,
+        enableUserInteractionBreadcrumbs: false,
+        enableNetworkEventBreadcrumbs: false,
+      },
+    },
+  ],
+  withSentryStart as unknown as string,
+]
+
 const config: ExpoConfig = {
   name: 'Nefolio',
   slug: 'nefolio',
   version: '0.1.0',
   // The settings show it. Only the workflow sets it, see .github/workflows/android.yml
-  extra: { commit: process.env.COMMIT?.slice(0, 7) },
+  extra: { commit: process.env.COMMIT?.slice(0, 7), sentryDsn },
   // The web version is only there to look at the screens without a phone. `apps/web` is the real one
   platforms: ['android', 'web'],
   // The first is only for the app itself. The others are what the buttons of issuers and verifiers open
@@ -69,6 +103,7 @@ const config: ExpoConfig = {
       },
     ],
     ['@animo-id/expo-digital-credentials-api', { entry: 'dc-api/index' }],
+    ...(sentryDsn ? sentry : []),
   ],
 }
 

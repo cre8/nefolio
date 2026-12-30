@@ -16,9 +16,12 @@
   "dependencies": {
     "@better-auth/passkey": "1.7.32",
     "@hono/node-server": "catalog:",
-    "@simplewebauthn/server": "13.3.3",
     "@libsql/client": "0.18.0",
+    "@sentry/cloudflare": "11.29.0",
+    "@sentry/node": "11.29.0",
+    "@simplewebauthn/server": "13.3.3",
     "@wallet/core": "workspace:*",
+    "@wallet/monitoring": "workspace:*",
     "better-auth": "1.7.32",
     "drizzle-orm": "0.45.4",
     "hono": "catalog:",

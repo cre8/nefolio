@@ -59,6 +59,7 @@ prepares a new one.
 
 - [What the wallet supports](docs/features.md): what works and what is missing
 - [Deploy it to Cloudflare](docs/deploy.md): GitHub Actions, settings, another account
+- [Monitoring](docs/monitoring.md): errors in Sentry, what is sent and what is not
 - [Android app](docs/android.md): signing key, installation
 - [Browser extension](docs/browser-extension.md): installation, what it opens, limits
 - [Protocols and trust](docs/protocols.md): signing in at an issuer, trust lists, attestations

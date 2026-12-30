@@ -25,10 +25,12 @@ const android = createAndroidApp(Array(32).fill('FB').join(':'))
 let db: Database
 let parties: Awaited<ReturnType<typeof createTestParties>>
 let app: ReturnType<typeof createApp>
+let reported: unknown[]
 let passkeys: Record<'alice' | 'bob', Awaited<ReturnType<typeof createSoftwarePasskey>>>
 
 beforeEach(async () => {
   db = await openDatabase(':memory:')
+  reported = []
   const now = new Date()
   await db
     .insert(user)
@@ -51,6 +53,8 @@ beforeEach(async () => {
     webUrl: 'https://wallet.example',
     android,
     commit: '0123456789abcdef0123456789abcdef01234567',
+    sentryDsn: 'https://key@o1.ingest.de.sentry.io/2',
+    reportError: (error) => reported.push(error),
     trustLists: parties.trustListUrls,
     // The passkey login needs a browser. Here a header names the user that is signed in
     auth: {
@@ -507,4 +511,18 @@ test('accepts the passkey in the Android app, and in no other app', async () => 
   })
   expect(createAndroidApp('')).toBeUndefined()
   expect(() => createAndroidApp('AB:CD')).toThrow('fingerprint')
+})
+
+test('reports errors that nobody expected, but not those of issuers, verifiers and requests', async () => {
+  expect((await call('alice', 'POST', '/api/requests', { input: 'nonsense' })).status).toBe(400)
+  expect(reported).toEqual([])
+
+  await db.run('DROP TABLE history_entry')
+  expect(await call('alice', 'GET', '/api/history')).toMatchObject({ status: 500, body: { error: 'server_error' } })
+  expect(reported).toHaveLength(1)
+})
+
+test('lets the web app send reports to Sentry, and to nobody else', async () => {
+  const policy = (await app.request('/api/health')).headers.get('content-security-policy')
+  expect(policy).toContain("connect-src 'self' https://o1.ingest.de.sentry.io;")
 })

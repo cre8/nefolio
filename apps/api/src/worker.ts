@@ -1,5 +1,7 @@
 import type { D1Database } from '@cloudflare/workers-types'
+import * as Sentry from '@sentry/cloudflare'
 import { setGlobalConfig } from '@wallet/core'
+import { MONITORING_OPTIONS } from '@wallet/monitoring'
 import { drizzle } from 'drizzle-orm/d1'
 import { createAndroidApp } from './android.ts'
 import { type AppOptions, createApp } from './app.ts'
@@ -17,6 +19,7 @@ export interface Env {
   CLIENT_ID: string
   ANDROID_CERT_SHA256: string
   COMMIT: string
+  SENTRY_DSN: string
 }
 
 const TIMEOUT_MS = 15_000
@@ -30,7 +33,7 @@ const publicFetch = (async (url: string | URL, init?: RequestInit) => {
 const localFetch = (async (url: string | URL, init?: RequestInit) => fetch(url, init)) as AppOptions['fetch']
 
 /** The API on Cloudflare Workers, with D1 as the database. The migrations are applied when deploying. */
-export default {
+const worker = {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (!env.AUTH_SECRET || env.AUTH_SECRET.length < 32) {
       throw new Error('Set the secret AUTH_SECRET to at least 32 random characters')
@@ -47,12 +50,25 @@ export default {
       android,
       clientId: env.CLIENT_ID,
       commit: env.COMMIT,
+      sentryDsn: env.SENTRY_DSN,
+      reportError: Sentry.captureException,
       requireTrustedVerifiers: env.REQUIRE_TRUSTED_VERIFIERS === 'true',
       trustLists: parseTrustLists(env.TRUST_LISTS),
       // A request only gets here through a host name of this Worker, so the origin can be trusted
-      auth: createAuth({ db, secret: env.AUTH_SECRET, webUrl, android }),
+      auth: createAuth({ db, secret: env.AUTH_SECRET, webUrl, android, reportError: Sentry.captureException }),
       fetch: allowLocal ? localFetch : publicFetch,
     })
     return app.fetch(request)
   },
 }
+
+export default Sentry.withSentry(
+  (env: Env) => ({
+    ...MONITORING_OPTIONS,
+    // Without it nothing is sent
+    dsn: env.SENTRY_DSN || undefined,
+    release: env.COMMIT ? env.COMMIT.slice(0, 7) : undefined,
+    initialScope: { tags: { part: 'api' } },
+  }),
+  worker
+)
