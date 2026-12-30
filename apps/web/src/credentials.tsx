@@ -59,8 +59,8 @@ export function Credentials() {
   const open = data?.find(({ id }) => id === openId)
 
   if (isPending) return <div className="aspect-[1.586] animate-pulse rounded-2xl bg-line" />
-  // Cards that were loaded before stay, as the next try can work
-  if (!data) return <ErrorMessage error={error} />
+  // Cards that were loaded before stay, as the next try can work. But not when this device was signed out
+  if (!data || error?.cause === 'unauthorized') return <ErrorMessage error={error} />
   if (data.length === 0) {
     return (
       <div className="flex aspect-[1.586] flex-col items-center justify-center gap-1 rounded-2xl border-2 border-line border-dashed p-6 text-center">
