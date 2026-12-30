@@ -128,6 +128,10 @@ export function createConfirmations(options: ConfirmationOptions) {
   }
 }
 
+/**
+ * The selection is hashed as the client sent it, as JSON. There one id, a list with it and a longer list all differ, so a
+ * confirmation is only for exactly these credentials.
+ */
 function presentationOf(request: PendingRequest, { selection, choices }: PresentationSelection): ConfirmedAction {
   const selected = Object.entries(selection ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))
   return { type: 'presentation', id: request.id, details: [request, selected, choices ?? []] }

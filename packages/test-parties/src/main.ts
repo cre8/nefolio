@@ -1,6 +1,14 @@
 import { serve } from '@hono/node-server'
 import { html } from 'hono/html'
-import { type ConfigurationId, createTestParties, MDOC_DCQL_QUERY, OVERASKING_DCQL_QUERY, PAYMENT } from './index.ts'
+import {
+  type ConfigurationId,
+  createTestParties,
+  DEFAULT_DCQL_QUERY,
+  MDOC_DCQL_QUERY,
+  OVERASKING_DCQL_QUERY,
+  PAYMENT,
+  withMultiple,
+} from './index.ts'
 
 const port = Number(process.env.TEST_PARTIES_PORT ?? 3100)
 // The wallet that runs next to it, as set up by `pnpm dev`
@@ -32,19 +40,20 @@ parties.app
       })
     )
   )
-  .get('/request', (c) =>
-    c.text(
+  .get('/request', (c) => {
+    const dcqlQuery = isMdoc(c.req.query('format'))
+      ? MDOC_DCQL_QUERY
+      : c.req.query('overask') !== undefined
+        ? OVERASKING_DCQL_QUERY
+        : DEFAULT_DCQL_QUERY
+    return c.text(
       parties.createPresentationRequest({
         signed: c.req.query('signed') !== undefined,
-        dcqlQuery: isMdoc(c.req.query('format'))
-          ? MDOC_DCQL_QUERY
-          : c.req.query('overask') !== undefined
-            ? OVERASKING_DCQL_QUERY
-            : undefined,
+        dcqlQuery: c.req.query('multiple') !== undefined ? withMultiple(dcqlQuery) : dcqlQuery,
         transactionData: c.req.query('payment') !== undefined ? [PAYMENT] : undefined,
       }).url
     )
-  )
+  })
 
 // A website that asks for credentials, to try the browser extension with. The links are created when they are used
 parties.app
@@ -69,6 +78,7 @@ parties.app
         <p>
           <a href="${parties.createOffer()}">Get a PID</a> ·
           <a href="${parties.createPresentationRequest({ signed: true }).url}">Show a PID</a> ·
+          <a href="${parties.createPresentationRequest({ signed: true, dcqlQuery: withMultiple(DEFAULT_DCQL_QUERY) }).url}">Show several PIDs</a> ·
           <a href="${parties.createPresentationRequest({ signed: true, transactionData: [PAYMENT] }).url}">Confirm a payment</a>
         </p>
         <h2>With the Digital Credentials API</h2>
@@ -103,7 +113,7 @@ serve({ fetch: parties.app.fetch, port }, () => {
     `Credential offer:      curl http://localhost:${port}/offer   (?tx_code=1234 for a code, ?signin to sign in at the issuer, ?attested to require a key attestation, ?deferred=60 to issue it a minute later)`
   )
   console.log(
-    `Presentation request:  curl http://localhost:${port}/request   (?signed for a signed request, ?signed&overask to ask for more than registered, ?signed&payment to confirm a payment)`
+    `Presentation request:  curl http://localhost:${port}/request   (?signed for a signed request, ?signed&overask to ask for more than registered, ?signed&payment to confirm a payment, ?multiple to allow several credentials)`
   )
   console.log(`Website that asks for them:  http://localhost:${port}/`)
   console.log('Add format=mdoc to either for an mdoc instead of an SD-JWT VC')

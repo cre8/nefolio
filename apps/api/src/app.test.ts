@@ -1,4 +1,5 @@
-import { createTestParties, DEFAULT_DCQL_QUERY, MDOC_DCQL_QUERY } from '@wallet/test-parties'
+import type { PresentationSelection } from '@wallet/core'
+import { createTestParties, DEFAULT_DCQL_QUERY, MDOC_DCQL_QUERY, withMultiple } from '@wallet/test-parties'
 import { eq } from 'drizzle-orm'
 import { decodeProtectedHeader } from 'jose'
 import { beforeEach, expect, test } from 'vitest'
@@ -77,7 +78,7 @@ const call = async (userId: string | undefined, method: string, path: string, bo
 }
 
 /** Approves a presentation like the web app: confirms it with the passkey of the user. */
-const share = async (userId: 'alice' | 'bob', requestId: string, selection: { choices?: number[] } = {}) => {
+const share = async (userId: 'alice' | 'bob', requestId: string, selection: PresentationSelection = {}) => {
   const options = await call(userId, 'POST', `/api/requests/${requestId}/confirmation`, selection)
   const confirmation = await passkeys[userId].confirm(options.body)
   return call(userId, 'POST', `/api/requests/${requestId}/approve`, { ...selection, confirmation })
@@ -319,6 +320,81 @@ test('only shares what the user confirmed with their passkey', async () => {
   expect(await approve(second, { confirmation })).toMatchObject(refused)
 
   expect(await call('bob', 'POST', `/api/requests/${second.requestId}/confirmation`, {})).toMatchObject({ status: 404 })
+})
+
+test.each([
+  ['pid', DEFAULT_DCQL_QUERY],
+  ['pid-mdoc', MDOC_DCQL_QUERY],
+] as const)('shares several credentials, but only those that were confirmed (%s)', async (configurationId, query) => {
+  for (let index = 0; index < 3; index++) {
+    const offer = await call('alice', 'POST', '/api/requests', { input: parties.createOffer({ configurationId }) })
+    await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})
+  }
+  const { id, url } = parties.createPresentationRequest({ dcqlQuery: withMultiple(query) })
+  const { body } = await call('alice', 'POST', '/api/requests', { input: url })
+  const [{ queryId, options }] = body.queries
+  const [a, b, c] = options.map(({ credentialId }: { credentialId: string }) => credentialId)
+  const post = (path: 'confirmation' | 'approve', selected: unknown, confirmation?: unknown) =>
+    call('alice', 'POST', `/api/requests/${body.id}/${path}`, { selection: { [queryId]: selected }, confirmation })
+  const confirm = async (selected: unknown) => passkeys.alice.confirm((await post('confirmation', selected)).body)
+
+  // Also not when it is the same text in the other form
+  for (const [confirmed, selected] of [
+    [a, [a, b]],
+    [[a], [a, b]],
+    [[a, b], [a]],
+    [[a, b], a],
+    [
+      [a, b],
+      [a, c],
+    ],
+    [
+      [a, b],
+      [a, b, c],
+    ],
+    [[a, b], `${a},${b}`],
+    [[a, b], JSON.stringify([a, b])],
+  ]) {
+    expect(await post('approve', selected, await confirm(confirmed))).toMatchObject({
+      status: 403,
+      body: { error: 'not_confirmed' },
+    })
+  }
+  for (const selected of [[], '', null, [1], [[a]], { a }, 'x'.repeat(101), Array(101).fill(a)]) {
+    for (const path of ['confirmation', 'approve'] as const) {
+      expect(await post(path, selected)).toMatchObject({ status: 400, body: { error: 'invalid_request' } })
+    }
+  }
+  expect(await post('approve', [a, a], await confirm([a, a]))).toMatchObject({ status: 400 })
+  expect(parties.outcome(id)).toEqual({ status: 'pending' })
+  const unused = async () =>
+    (await call('alice', 'GET', '/api/credentials')).body.map((entry: { unusedCopies: number }) => entry.unusedCopies)
+  expect(await unused()).toEqual([3, 3, 3])
+
+  expect(await post('approve', [a, b], await confirm([a, b]))).toMatchObject({ status: 200 })
+  expect(parties.outcome(id)).toMatchObject({ status: 'verified', presentations: [{ id: queryId }, { id: queryId }] })
+  expect((await unused()).sort()).toEqual([2, 2, 3])
+  const history = (await call('alice', 'GET', '/api/history')).body
+  const entry = history.find(({ type }: { type: string }) => type === 'presentation')
+  expect(entry.credentials).toMatchObject([{ credentialId: a }, { credentialId: b }])
+})
+
+test('still accepts one credential as text, as older clients send it', async () => {
+  for (let index = 0; index < 2; index++) {
+    const offer = await call('alice', 'POST', '/api/requests', { input: parties.createOffer() })
+    await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})
+  }
+  const { id, url } = parties.createPresentationRequest()
+  const { body } = await call('alice', 'POST', '/api/requests', { input: url })
+  const [{ credentialId: first }, { credentialId: second }] = body.queries[0].options
+  // Not several, as the verifier did not ask for that
+  expect(await share('alice', body.id, { selection: { pid: [first, second] } })).toMatchObject({ status: 400 })
+  expect(await share('alice', body.id, { selection: { pid: second }, choices: [0] })).toMatchObject({ status: 200 })
+  expect(parties.outcome(id)).toMatchObject({ status: 'verified', presentations: [{ id: 'pid' }] })
+  const history = (await call('alice', 'GET', '/api/history')).body
+  expect(history.find(({ type }: { type: string }) => type === 'presentation').credentials).toMatchObject([
+    { credentialId: second },
+  ])
 })
 
 test('does not add another passkey to a wallet', async () => {

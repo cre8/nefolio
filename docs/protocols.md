@@ -73,6 +73,18 @@ overview is open**, as the server does nothing by itself.
 
 To try it, use `curl "http://localhost:3100/offer?deferred=30"` for a credential that is ready after 30 seconds.
 
+## Several credentials for one query
+
+A verifier can accept more than one credential for a query (`multiple` in DCQL), such as all your diplomas. The wallet then
+lets you choose which ones to share. One is chosen at first, so that you don't share more than needed by accident. You see
+the data of all that you chose, and the confirmation with your passkey is only valid for these. When one of them can't be
+presented, nothing is sent.
+
+The verifier can tell that they are from the same wallet, as they come in one response. Each is a presentation of its own,
+with another copy and key.
+
+To try it, add two credentials and use `curl "http://localhost:3100/request?multiple"`.
+
 ## Confirming a transaction
 
 A verifier can ask the user to confirm something together with a presentation, such as a payment (`transaction_data`). The
@@ -89,7 +101,8 @@ requires of every wallet:
 
 - **Everything else is refused**, also an unknown parameter in a known type, as OpenID4VP requires.
 - Only an SD-JWT VC can confirm a transaction. It is not defined yet how an mdoc does that.
-- When a transaction refers to several credentials, one of them confirms it.
+- When a transaction refers to several credentials, one of them confirms it. For the same reason, only one can be shared for a
+  query that a transaction refers to, also when the verifier accepts several.
 - The activity keeps what was confirmed, with the amount and the payee.
 
 **Two things differ from TS12**, to make testing easier:

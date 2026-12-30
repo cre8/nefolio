@@ -28,6 +28,7 @@ noted otherwise.
 |     | Feature                                         | Notes                                                                                                                                                                    |
 | --- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | ✅  | DCQL                                            | With credential sets, claim sets, values and `trusted_authorities` (`aki`, `etsi_tl`)                                                                                    |
+| ✅  | Several credentials for one query               | `multiple`: you choose which ones, see [Several credentials for one query](protocols.md#several-credentials-for-one-query)                                               |
 | ✅  | Selective disclosure                            | You see the exact claims before they are shared                                                                                                                          |
 | ✅  | Response modes `direct_post`, `direct_post.jwt` | And `dc_api`, `dc_api.jwt`                                                                                                                                               |
 | ✅  | Unsigned requests                               | `redirect_uri`. Refused with `REQUIRE_TRUSTED_VERIFIERS=true`                                                                                                            |
@@ -35,7 +36,6 @@ noted otherwise.
 | ✅  | Confirmation with the passkey                   | Bound to the request and to what you selected                                                                                                                            |
 | ⚠️  | Digital Credentials API                         | Presentations with OpenID4VP, with the [browser extension](browser-extension.md) or the [Android app](android.md). Not `org-iso-mdoc`, and not for receiving credentials |
 | ⚠️  | Transaction data                                | The four types of TS12, confirmed with an SD-JWT VC, see [Confirming a transaction](protocols.md#confirming-a-transaction)                                               |
-| ❌  | Several credentials for one query               | `multiple` is ignored: one credential is shared                                                                                                                          |
 | ❌  | Presentation Exchange                           | The predecessor of DCQL                                                                                                                                                  |
 | ❌  | Proximity (ISO 18013-5)                         |                                                                                                                                                                          |
 

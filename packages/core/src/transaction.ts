@@ -168,7 +168,8 @@ export function choicesFor(transactions: TransactionData[], choices: string[][][
 
 /**
  * What the key binding JWT of each presentation has to contain. A transaction is confirmed with one credential, also when
- * it refers to several (OpenID4VP 1.0 Section 5.1).
+ * it refers to several (OpenID4VP 1.0 Section 5.1). So a query that is for a transaction is never answered with several
+ * credentials, also when it has `multiple`.
  */
 export async function transactionClaims(
   transactions: TransactionData[],
