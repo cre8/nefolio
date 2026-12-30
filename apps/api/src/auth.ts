@@ -1,14 +1,21 @@
 import { passkey } from '@better-auth/passkey'
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
-import { APIError } from 'better-auth/api'
+import { APIError, isAPIError } from 'better-auth/api'
 import type { AndroidApp } from './android.ts'
 import type { Database } from './schema.ts'
 import * as schema from './schema.ts'
 
 /** Sign-up and sign-in with a passkey, and nothing else. */
-export function createAuth(options: { db: Database; secret: string; webUrl: string; android?: AndroidApp }) {
-  const { db, secret, webUrl, android } = options
+export function createAuth(options: {
+  db: Database
+  secret: string
+  webUrl: string
+  android?: AndroidApp
+  /** Gets the errors that nobody expected. */
+  reportError?: (error: unknown) => void
+}) {
+  const { db, secret, webUrl, android, reportError } = options
 
   return betterAuth({
     secret,
@@ -18,6 +25,14 @@ export function createAuth(options: { db: Database; secret: string; webUrl: stri
     trustedOrigins: [webUrl],
     database: drizzleAdapter(db, { provider: 'sqlite', schema }),
     telemetry: { enabled: false },
+    onAPIError: {
+      // Better Auth answers these itself, so they don't get to `onError` in `app.ts`
+      onError: (error) => {
+        if (isAPIError(error) && error.statusCode < 500) return
+        console.error(error)
+        reportError?.(error)
+      },
+    },
     // They only ask for a session, and someone with a stolen one could lock the user out for good, or give a passkey the
     // name of another. `passkeys.ts` asks for a confirmation
     disabledPaths: ['/passkey/delete-passkey', '/passkey/update-passkey'],

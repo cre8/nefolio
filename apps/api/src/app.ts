@@ -12,7 +12,7 @@ import { createKeyVault, KeyVaultError } from './key-vault.ts'
 import { createPasskeys } from './passkeys.ts'
 import { createProvider } from './provider.ts'
 import type { Database } from './schema.ts'
-import { SECURITY_HEADERS } from './security-headers.ts'
+import { securityHeaders } from './security-headers.ts'
 import { createSessions } from './sessions.ts'
 import { createStores } from './stores.ts'
 import { createTrust } from './trust.ts'
@@ -131,6 +131,10 @@ export interface AppOptions {
   fetch: WalletOptions['fetch']
   /** The `client_id` at issuers where the user signs in, for those that only accept registered clients. */
   clientId?: string
+  /** Where the web app reports errors to, if anywhere. */
+  sentryDsn?: string
+  /** Gets the errors that nobody expected, which clients only see as `server_error`. */
+  reportError?: (error: unknown) => void
   /** The commit that the server was built from. Unknown when it wasn't deployed by the workflow. */
   commit?: string
 }
@@ -139,6 +143,7 @@ export function createApp(options: AppOptions) {
   const { db, auth, fetch, webUrl, android, clientId } = options
   const vault = createKeyVault(db, options.keyEncryptionSecret)
   const provider = createProvider(vault, webUrl)
+  const headers = Object.entries(securityHeaders(options.sentryDsn))
   const trust = createTrust({ db, urls: options.trustLists, fetch })
 
   type Variables = {
@@ -256,13 +261,14 @@ export function createApp(options: AppOptions) {
           return c.json({ error: error.code, message: error.message }, ERROR_STATUS[error.code])
         }
         console.error(error)
+        options.reportError?.(error)
         if (error instanceof KeyVaultError) return c.json({ error: 'server_error', message: error.message }, 500)
         return c.json({ error: 'server_error', message: 'Something went wrong' }, 500)
       })
       // Also for the web app, when `main.ts` serves it
       .use(async (c, next) => {
         await next()
-        for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+        for (const [name, value] of headers) {
           // Images have a stricter policy
           if (!c.res.headers.has(name)) c.header(name, value)
         }

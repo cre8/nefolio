@@ -66,6 +66,11 @@ jobs:
       - name: Build
         run: pnpm cf:build
         env:
+          # Where errors are reported to, see docs/monitoring.md
+          SENTRY_DSN: ${{ vars.SENTRY_DSN }}
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           # The settings of the deployed wallet, see docs/deploy.md
           REQUIRE_TRUSTED_VERIFIERS: "true"
           TRUST_LISTS: >-

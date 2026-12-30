@@ -9,6 +9,7 @@
 | `apps/web`              | React PWA                                                                                              |
 | `apps/mobile`           | Expo app for Android                                                                                   |
 | `packages/client`       | What the PWA and the app share: texts, dates, claims, the look of a card                               |
+| `packages/monitoring`   | Removes personal data from the errors that the server and the clients report to Sentry                 |
 | `apps/extension`        | Chrome extension that connects websites to the wallet. Plain JavaScript, checked with TypeScript       |
 
 ## API for clients

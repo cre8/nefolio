@@ -32,6 +32,8 @@ export default defineConfig({
       ANDROID_CERT_SHA256: bindings.text(process.env.ANDROID_CERT_SHA256 ?? ''),
       // Only the workflow sets it, see .github/workflows/ci.yml
       COMMIT: bindings.text(process.env.COMMIT ?? ''),
+      // Where errors are reported to. When empty, nowhere. See docs/monitoring.md
+      SENTRY_DSN: bindings.text(process.env.SENTRY_DSN ?? ''),
       ALLOW_LOCAL_PARTIES: bindings.text(process.env.ALLOW_LOCAL_PARTIES ?? 'false'),
     },
   },

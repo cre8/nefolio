@@ -1,17 +1,18 @@
 import { cloudflare } from '@cloudflare/vite-plugin'
+import { sentryVitePlugin } from '@sentry/vite-plugin'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
-import { SECURITY_HEADERS } from '@wallet/api/security-headers'
+import { securityHeaders } from '@wallet/api/security-headers'
 import { defineConfig, type Plugin } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 /** Cloudflare serves the files of the web app itself, with the headers in the file `_headers`. */
-const securityHeaders: Plugin = {
+const headersFile: Plugin = {
   name: 'security-headers',
   apply: 'build',
   applyToEnvironment: ({ name }) => name === 'client',
   generateBundle() {
-    const lines = Object.entries(SECURITY_HEADERS).map(([name, value]) => `  ${name}: ${value}`)
+    const lines = Object.entries(securityHeaders(process.env.SENTRY_DSN)).map(([name, value]) => `  ${name}: ${value}`)
     this.emitFile({ type: 'asset', fileName: '_headers', source: ['/*', ...lines, ''].join('\n') })
   },
 }
@@ -20,13 +21,21 @@ const securityHeaders: Plugin = {
 const port = Number(process.env.WEB_PORT ?? 5173)
 const apiUrl = process.env.API_URL ?? 'http://localhost:3000'
 
+// So that Sentry can show the lines of the code, for the web app and the Worker
+const uploadSourceMaps = Boolean(process.env.SENTRY_AUTH_TOKEN)
+
 export default defineConfig(({ mode }) => ({
   // The settings show it. Only the workflow sets it, see .github/workflows/ci.yml
-  define: { 'import.meta.env.VITE_COMMIT': JSON.stringify(process.env.COMMIT?.slice(0, 7) ?? '') },
+  define: {
+    'import.meta.env.VITE_COMMIT': JSON.stringify(process.env.COMMIT?.slice(0, 7) ?? ''),
+    'import.meta.env.VITE_SENTRY_DSN': JSON.stringify(process.env.SENTRY_DSN ?? ''),
+  },
+  // Only for Sentry, which gets them below. They are deleted before the files are published
+  build: { sourcemap: uploadSourceMaps && 'hidden' },
   plugins: [
     react(),
     tailwindcss(),
-    securityHeaders,
+    headersFile,
     // Runs the API in the Workers runtime. Without it the API is a Node.js server, see `apps/api/src/main.ts`
     mode === 'cloudflare' && cloudflare(),
     VitePWA({
@@ -48,6 +57,16 @@ export default defineConfig(({ mode }) => ({
       // Only the app itself is cached. Credentials stay on the server
       workbox: { navigateFallbackDenylist: [/^\/(api|\.well-known)\//] },
     }),
+    uploadSourceMaps &&
+      sentryVitePlugin({
+        org: process.env.SENTRY_ORG,
+        project: process.env.SENTRY_PROJECT,
+        authToken: process.env.SENTRY_AUTH_TOKEN,
+        url: process.env.SENTRY_URL,
+        release: { name: process.env.COMMIT?.slice(0, 7) },
+        sourcemaps: { deleteSourcemapsAfterUpload: true },
+        telemetry: false,
+      }),
   ],
   server: {
     port,
