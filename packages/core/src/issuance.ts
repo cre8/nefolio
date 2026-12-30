@@ -60,6 +60,9 @@ export type DeferredResult =
 /** How many copies of a credential are requested when the issuer supports batches. */
 const BATCH_SIZE = 5
 
+/** Much longer than a renewal takes. It only matters when the server stops in the middle of one. */
+const LEASE_MS = 2 * 60 * 1000
+
 /** When to try again after the issuer could not be reached. */
 const RETRY_MS = 60 * 1000
 /** What OpenID4VCI recommended before the issuer had to say it. */
@@ -397,9 +400,38 @@ export class IssuanceFlow {
    * more time for that, the credential stays as it is until then.
    */
   async renew(credential: StoredCredential): Promise<StoredCredential | DeferredCredential> {
+    const { id, refresh } = credential
+    if (!refresh) throw notRenewable()
+    return this.withGrant(refresh.instanceKey, async () => {
+      // Another client can have replaced the token or deleted the credential since it was read
+      const current = (await this.options.storage.listCredentials()).find((credential) => credential.id === id)
+      if (!current) throw new WalletError('request_not_found', 'The credential was deleted')
+      return this.renewWithGrant(current)
+    })
+  }
+
+  /**
+   * Runs one action at a time with the refresh token that is bound to `instanceKey`. An issuer can take a token that is
+   * used twice for a stolen one, and then end the access of the wallet.
+   */
+  private async withGrant<T>({ keyId }: KeyRef, action: () => Promise<T>): Promise<T> {
+    const { storage } = this.options
+    const name = `refresh:${keyId}`
+    const expiresAt = Date.now() + LEASE_MS
+    if (!(await storage.acquireLease(name, expiresAt))) {
+      throw new WalletError('issuer_error', 'The credential is already being renewed. Try it again in a moment')
+    }
+    try {
+      return await action()
+    } finally {
+      await storage.releaseLease(name, expiresAt)
+    }
+  }
+
+  private async renewWithGrant(credential: StoredCredential): Promise<StoredCredential | DeferredCredential> {
     const { client, crypto, keys, storage } = this.options
     const { refresh, id, issuerName, trust } = credential
-    if (!refresh) throw new WalletError('unsupported', 'The issuer does not let the wallet renew this credential')
+    if (!refresh) throw notRenewable()
     if ((await storage.listDeferred()).some(({ renews }) => renews === id)) {
       throw new WalletError('issuer_error', 'The issuer is still preparing the new credential')
     }
@@ -474,16 +506,16 @@ export class IssuanceFlow {
     const saved = new Set<StoredCredential>()
     let previous: StoredCredential | undefined
     try {
+      let credential: StoredCredential | undefined = issued
       if (id) {
-        previous = (await storage.listCredentials()).find((credential) => credential.id === id)
+        credential = await storage.updateCredential(id, (current) => {
+          previous = current
+          return { ...issued, id, createdAt: current.createdAt, renewedAt: Date.now() }
+        })
         // By the user, in the meantime
-        if (!previous) throw new WalletError('request_not_found', 'The credential was deleted')
-      }
-      const credential = previous
-        ? { ...issued, id: previous.id, createdAt: previous.createdAt, renewedAt: Date.now() }
-        : issued
+        if (!credential) throw new WalletError('request_not_found', 'The credential was deleted')
+      } else await storage.saveCredential(issued)
       response.credential = credential
-      await storage.saveCredential(credential)
       saved.add(credential)
       return credential
     } finally {
@@ -550,13 +582,18 @@ export class IssuanceFlow {
     let dpop: Access['dpop'] = deferred.dpop ? { signer: signerFor(instanceKey) } : undefined
 
     // The access token usually lives much shorter than the issuer needs
-    const refresh = async (token: string, authorizationServer: string) => {
-      const response = await this.refreshAccessToken({ token, authorizationServer, instanceKey }, issuerMetadata)
-      ;({ accessToken, dpop } = accessOf(response))
-      refreshToken = response.accessTokenResponse.refresh_token ?? token
-      const current = (await this.options.storage.listDeferred()).find(({ id }) => id === deferred.id)
-      if (current) await this.options.storage.saveDeferred({ ...current, ...tokensOf(response) })
-    }
+    const { storage } = this.options
+    const find = async () => (await storage.listDeferred()).find(({ id }) => id === deferred.id)
+    const refresh = (previous: string, authorizationServer: string) =>
+      this.withGrant(instanceKey, async () => {
+        // The renewal of another credential of the same offer can have replaced it
+        const token = (await find())?.refreshToken ?? previous
+        const response = await this.refreshAccessToken({ token, authorizationServer, instanceKey }, issuerMetadata)
+        ;({ accessToken, dpop } = accessOf(response))
+        refreshToken = response.accessTokenResponse.refresh_token ?? token
+        const current = await find()
+        if (current) await storage.saveDeferred({ ...current, ...tokensOf(response) })
+      })
     const request = async () => {
       const encryption = await responseEncryption(issuerMetadata, crypto)
       const client = new Openid4vciClient({ callbacks: { ...callbacks, ...pickDecrypt(encryption) } })
@@ -578,7 +615,8 @@ export class IssuanceFlow {
       await refresh(...refreshable)
       return request()
     })
-    return { response, access: { accessToken, dpop }, refreshToken }
+    // The renewal of another credential can have replaced it in the meantime
+    return { response, access: { accessToken, dpop }, refreshToken: (await find())?.refreshToken ?? refreshToken }
   }
 
   /** The issuer can replace the refresh token with a new one, which is then saved wherever the previous one was. */
@@ -593,7 +631,9 @@ export class IssuanceFlow {
     // At once, as the previous one can be invalid now, even if the rest fails
     for (const credential of await storage.listCredentials()) {
       if (credential.refresh?.instanceKey.keyId !== grant.instanceKey.keyId) continue
-      await storage.saveCredential({ ...credential, refresh: { ...credential.refresh, token } })
+      await storage.updateCredential(credential.id, (current) =>
+        current.refresh ? { ...current, refresh: { ...current.refresh, token } } : current
+      )
     }
     for (const deferred of await storage.listDeferred()) {
       if (deferred.instanceKey.keyId !== grant.instanceKey.keyId) continue
@@ -871,6 +911,8 @@ export class IssuanceFlow {
     }
   }
 }
+
+const notRenewable = () => new WalletError('unsupported', 'The issuer does not let the wallet renew this credential')
 
 const idOf = ({ keyId }: { keyId: string }) => keyId
 

@@ -223,6 +223,14 @@ export type PendingRequest = { id: string; createdAt: number } & (
 export interface WalletStorage {
   listCredentials(): Promise<StoredCredential[]>
   saveCredential(credential: StoredCredential): Promise<void>
+  /**
+   * Changes a credential in one step, so that clients that use the wallet at once don't undo what the other did. Returns
+   * the result, or `undefined` when there is no such credential. `change` can be called more than once.
+   */
+  updateCredential(
+    id: string,
+    change: (current: StoredCredential) => StoredCredential
+  ): Promise<StoredCredential | undefined>
   deleteCredential(id: string): Promise<void>
   listDeferred(): Promise<DeferredCredential[]>
   /** Replaces the one with the same id, if there is one. */
@@ -230,6 +238,10 @@ export interface WalletStorage {
   /** Returns it when it is due, and postpones the next check in one step, so that it isn't checked twice at once. */
   claimDeferred(id: string, nextCheckAt: number): Promise<DeferredCredential | undefined>
   deleteDeferred(id: string): Promise<void>
+  /** Reserves something until `expiresAt`. Returns `false` when it is reserved already. */
+  acquireLease(name: string, expiresAt: number): Promise<boolean>
+  /** Only ends the lease with this `expiresAt`, as it can have expired and be of someone else by now. */
+  releaseLease(name: string, expiresAt: number): Promise<void>
   saveRequest(request: PendingRequest): Promise<void>
   /** Returns and removes the request in one step, so that a request can't be approved twice at once. */
   takeRequest(id: string): Promise<PendingRequest | undefined>

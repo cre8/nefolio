@@ -16,6 +16,7 @@ import type { CredentialFormats, CredentialInfo } from './format.ts'
 import { checkRegistration, registeredName } from './registration.ts'
 import { choicesFor, readTransactions, transactionClaims } from './transaction.ts'
 import type {
+  CredentialCopy,
   DcApiProtocol,
   DcApiRequest,
   DcApiResponse,
@@ -340,7 +341,7 @@ export class PresentationFlow {
    * query. By default that is the first.
    */
   async approve(pending: PresentationRequest, { selection, choices }: PresentationSelection = {}): Promise<Submission> {
-    const { storage, formats } = this.options
+    const { formats } = this.options
     const matches = await this.match(pending.request.dcql_query)
     if (!matches) throw new WalletError('no_matching_credential', 'No credential matches the request')
 
@@ -357,7 +358,7 @@ export class PresentationFlow {
       if (!option) throw cannotUse(queryId)
 
       const { credential, claims } = option
-      const copy = credential.copies.reduce((least, copy) => (copy.uses < least.uses ? copy : least))
+      const copy = await this.takeCopy(credential)
       vpToken[queryId] = [
         await formats[credential.format].present(copy.encoded, claims, {
           keyId: copy.keyId,
@@ -369,16 +370,30 @@ export class PresentationFlow {
           claims: claimsToSign.get(queryId),
         }),
       ]
-      // Before it is sent: the verifier can have received the copy even when the response fails
-      // It can have been renewed since it was read
-      const current = (await storage.listCredentials()).find(({ id }) => id === credential.id)
-      const used = current?.copies.find(({ keyId }) => keyId === copy.keyId)
-      if (!current || !used) throw new WalletError('request_not_found', 'The credential just changed. Try it again')
-      used.uses++
-      await storage.saveCredential(current)
     }
 
     return this.submit(pending, { vp_token: vpToken })
+  }
+
+  /**
+   * The copy that was used least, which counts as used from now on. That is before it is sent, as the verifier can have
+   * received it even when the response fails, and so that another client doesn't take the same one.
+   */
+  private async takeCopy(credential: StoredCredential): Promise<CredentialCopy> {
+    let taken: CredentialCopy | undefined
+    await this.options.storage.updateCredential(credential.id, (current) => {
+      const copy = current.copies.reduce((least, copy) => (copy.uses < least.uses ? copy : least))
+      taken = copy
+      return {
+        ...current,
+        copies: current.copies.map((other) => (other === copy ? { ...copy, uses: copy.uses + 1 } : other)),
+      }
+    })
+    // It can have been deleted or renewed since it was read, and then have other data in it
+    if (!taken || !credential.copies.some(({ keyId }) => keyId === taken?.keyId)) {
+      throw new WalletError('request_not_found', 'The credential just changed. Try it again')
+    }
+    return taken
   }
 
   async decline(pending: PresentationRequest): Promise<void> {

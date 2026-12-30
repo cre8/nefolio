@@ -9,6 +9,7 @@ import type { Auth } from './auth.ts'
 import { createConfirmations } from './confirmation.ts'
 import { createProvider } from './provider.ts'
 import type { Database } from './schema.ts'
+import { SECURITY_HEADERS } from './security-headers.ts'
 import { createStores } from './stores.ts'
 import { createTrust } from './trust.ts'
 
@@ -191,6 +192,14 @@ export function createApp(options: AppOptions) {
         }
         console.error(error)
         return c.json({ error: 'server_error', message: 'Something went wrong' }, 500)
+      })
+      // Also for the web app, when `main.ts` serves it
+      .use(async (c, next) => {
+        await next()
+        for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+          // Images have a stricter policy
+          if (!c.res.headers.has(name)) c.header(name, value)
+        }
       })
       .get('/api/health', (c) => c.json({ status: 'ok' }))
       .get('/.well-known/assetlinks.json', (c) => c.json(android?.assetLinks ?? []))

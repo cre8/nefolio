@@ -1,12 +1,23 @@
 import { createTestParties, DEFAULT_DCQL_QUERY, MDOC_DCQL_QUERY } from '@wallet/test-parties'
+import { eq } from 'drizzle-orm'
 import { decodeProtectedHeader } from 'jose'
 import { beforeEach, expect, test } from 'vitest'
 import { createAndroidApp } from './android.ts'
 import { createApp } from './app.ts'
-import type { Auth } from './auth.ts'
+import { type Auth, createAuth } from './auth.ts'
 import { openDatabase } from './db.ts'
-import { type Database, deferredCredential, passkey, trustList, user, verification } from './schema.ts'
+import {
+  credential,
+  type Database,
+  deferredCredential,
+  lease,
+  passkey,
+  trustList,
+  user,
+  verification,
+} from './schema.ts'
 import { createSoftwarePasskey } from './software-passkey.ts'
+import { createStores } from './stores.ts'
 import { parseTrustLists } from './trust.ts'
 
 const android = createAndroidApp(Array(32).fill('FB').join(':'))
@@ -279,6 +290,105 @@ test('does not add another passkey to a wallet', async () => {
   }
 })
 
+test('does not delete the only passkey of a wallet', async () => {
+  const webUrl = 'https://wallet.example'
+  const auth = createAuth({ db, secret: 'x'.repeat(32), webUrl })
+  const real = createApp({ db, webUrl, trustLists: [], auth, fetch: async () => new Response() })
+  const key = await createSoftwarePasskey('carol')
+  const headers = { origin: webUrl, 'Content-Type': 'application/json' }
+  const post = (path: string, body: object, cookie = '') =>
+    real.request(`${webUrl}/api/auth/passkey/${path}`, {
+      method: 'POST',
+      headers: { ...headers, cookie },
+      body: JSON.stringify(body),
+    })
+  const cookieOf = (response: Response) =>
+    response.headers
+      .getSetCookie()
+      .map((cookie) => cookie.split(';')[0])
+      .join('; ')
+
+  const options = await real.request(`${webUrl}/api/auth/passkey/generate-register-options?name=carol&context=carol`)
+  const response = await key.register(await options.json(), { origin: webUrl })
+  const registered = await post(
+    'verify-registration',
+    { response, name: 'carol', createSession: true },
+    cookieOf(options)
+  )
+  expect(registered.status).toBe(200)
+  const session = cookieOf(registered)
+  expect((await real.request(`${webUrl}/api/credentials`, { headers: { cookie: session } })).status).toBe(200)
+
+  const [own] = await db.select().from(passkey).where(eq(passkey.credentialID, key.id))
+  for (const path of ['delete-passkey', 'delete-passkey/', '/delete-passkey']) {
+    expect((await post(path, { id: own?.id }, session)).status).toBe(404)
+  }
+  expect(await db.select().from(passkey).where(eq(passkey.credentialID, key.id))).toHaveLength(1)
+})
+
+test('uses another copy for each presentation, also at once', async () => {
+  const offer = await call('alice', 'POST', '/api/requests', { input: parties.createOffer() })
+  await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})
+  const statuses = await Promise.all(
+    [1, 2, 3].map(async () => {
+      const request = await call('alice', 'POST', '/api/requests', { input: parties.createPresentationRequest().url })
+      return (await share('alice', request.body.id)).status
+    })
+  )
+  expect(statuses).toEqual([200, 200, 200])
+  const [stored] = await db.select().from(credential)
+  expect(stored?.data.copies.map(({ uses }) => uses)).toEqual([1, 1, 1])
+})
+
+test('changes a credential in one step, and reserves something for one client', async () => {
+  const offer = await call('alice', 'POST', '/api/requests', { input: parties.createOffer() })
+  await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})
+  const { storage } = createStores(db, 'alice')
+  const { storage: other } = createStores(db, 'bob')
+  const [{ id } = { id: '' }] = await storage.listCredentials()
+
+  await Promise.all(
+    [1, 2, 3].map(() => storage.updateCredential(id, (current) => ({ ...current, name: `${current.name}+` })))
+  )
+  expect((await storage.listCredentials())[0]?.name).toBe('Test PID+++')
+  expect(await other.updateCredential(id, (current) => current)).toBeUndefined()
+
+  const later = Date.now() + 60_000
+  expect(await Promise.all([storage.acquireLease('x', later), storage.acquireLease('x', later + 1)])).toEqual([
+    true,
+    false,
+  ])
+  expect(await other.acquireLease('x', later)).toBe(true)
+  // Not the one of the other client
+  await storage.releaseLease('x', later + 1)
+  expect(await storage.acquireLease('x', later)).toBe(false)
+  await storage.releaseLease('x', later)
+  expect(await storage.acquireLease('x', Date.now() - 1)).toBe(true)
+  // Expired
+  expect(await storage.acquireLease('x', later)).toBe(true)
+})
+
+test('renews a credential once when two clients ask for it', async () => {
+  parties.settings.refreshTokens = true
+  const offer = await call('alice', 'POST', '/api/requests', { input: parties.createOffer() })
+  await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})
+  const [{ id }] = (await call('alice', 'GET', '/api/credentials')).body
+  const renew = () => call('alice', 'POST', `/api/credentials/${id}/renew`)
+
+  const results = await Promise.all([renew(), renew()])
+  expect(results.map(({ status }) => status).sort()).toEqual([200, 502])
+  expect(results.find(({ status }) => status === 502)?.body.message).toContain('already being renewed')
+  expect(await db.select().from(lease)).toHaveLength(0)
+  expect(await renew()).toMatchObject({ status: 200, body: { unusedCopies: 3 } })
+})
+
+test('does not let other websites frame the wallet or run code in it', async () => {
+  const page = await app.request('/api/health')
+  expect(page.headers.get('Content-Security-Policy')).toContain("frame-ancestors 'none'")
+  expect(page.headers.get('Content-Security-Policy')).toContain("script-src 'self';")
+  expect(page.headers.get('X-Content-Type-Options')).toBe('nosniff')
+})
+
 test('asks for the passkey as well when an issuer asks for a presentation', async () => {
   const receive = async (options: Parameters<typeof parties.createOffer>[0] = {}) => {
     const offer = await call('alice', 'POST', '/api/requests', { input: parties.createOffer(options) })
@@ -301,6 +411,7 @@ test('keeps the history and the images of an offer to the user', async () => {
     })
   const response = await image('alice', display[0].logo)
   expect([response.status, response.headers.get('content-type')]).toEqual([200, 'image/png'])
+  expect(response.headers.get('Content-Security-Policy')).toContain('sandbox')
   expect((await image('bob', display[0].logo)).status).toBe(404)
   expect((await image('alice', 'https://parties.example/other.png')).status).toBe(404)
 

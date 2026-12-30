@@ -106,6 +106,8 @@ export const credential = sqliteTable(
     id: text('id').notNull(),
     userId: userId(),
     data: text('data', { mode: 'json' }).$type<StoredCredential>().notNull(),
+    /** Counts the changes, to notice when someone else made one in between. */
+    revision: integer('revision').notNull().default(0),
     createdAt: integer('created_at').notNull(),
   },
   (table) => [primaryKey({ columns: [table.userId, table.id] })]
@@ -122,6 +124,17 @@ export const deferredCredential = sqliteTable(
     createdAt: integer('created_at').notNull(),
   },
   (table) => [primaryKey({ columns: [table.userId, table.id] })]
+)
+
+/** What a client reserved for a moment, so that no other one does the same at once. */
+export const lease = sqliteTable(
+  'lease',
+  {
+    name: text('name').notNull(),
+    userId: userId(),
+    expiresAt: integer('expires_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.name] })]
 )
 
 export const pendingRequest = sqliteTable(
