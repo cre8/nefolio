@@ -29,7 +29,7 @@ own, once:
 4. Run the workflow **Android app** on `main`. Download `nefolio` from its page, unzip it, and open the APK on the
    phone. Android asks whether you allow installing apps from there.
 
-The app uses `https://wallet.eudi-wallet.dev`. For another server, set `EXPO_PUBLIC_WALLET_URL` for the build. A server
+The app uses `https://nefolio.eudi-wallet.dev`. For another server, set `EXPO_PUBLIC_WALLET_URL` for the build. A server
 that isn't deployed by the workflow needs the fingerprint as `ANDROID_CERT_SHA256`.
 
 ## Develop it

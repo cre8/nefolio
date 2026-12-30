@@ -10,7 +10,7 @@ export default defineConfig({
       // Without it a request to another Worker of the same account or zone fails, such as an issuer hosted there
       'global_fetch_strictly_public',
     ],
-    domains: ['wallet.eudi-wallet.dev'],
+    domains: ['nefolio.eudi-wallet.dev'],
     // With a domain it is off by default. Passkeys only work on the host name they were made on
     workersDev: true,
     assets: { notFoundHandling: 'single-page-application', runWorkerFirst: ['/api/*', '/.well-known/*'] },
