@@ -19,6 +19,7 @@ const env = z
     REQUIRE_TRUSTED_VERIFIERS: z.stringbool().default(false),
     CLIENT_ID: z.string().optional(),
     ANDROID_CERT_SHA256: z.string().optional(),
+    COMMIT: z.string().optional(),
     ALLOW_LOCAL_PARTIES: z.stringbool().default(false),
   })
   .parse(process.env)
@@ -37,6 +38,7 @@ const app = createApp({
   webUrl: env.WEB_URL,
   android,
   clientId: env.CLIENT_ID,
+  commit: env.COMMIT,
   requireTrustedVerifiers: env.REQUIRE_TRUSTED_VERIFIERS,
   trustLists: parseTrustLists(env.TRUST_LISTS),
   auth: createAuth({ db, secret: env.AUTH_SECRET, webUrl: env.WEB_URL, android }),

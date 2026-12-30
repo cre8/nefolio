@@ -16,6 +16,7 @@ export interface Env {
   REQUIRE_TRUSTED_VERIFIERS: string
   CLIENT_ID: string
   ANDROID_CERT_SHA256: string
+  COMMIT: string
 }
 
 const TIMEOUT_MS = 15_000
@@ -45,6 +46,7 @@ export default {
       webUrl,
       android,
       clientId: env.CLIENT_ID,
+      commit: env.COMMIT,
       requireTrustedVerifiers: env.REQUIRE_TRUSTED_VERIFIERS === 'true',
       trustLists: parseTrustLists(env.TRUST_LISTS),
       // A request only gets here through a host name of this Worker, so the origin can be trusted

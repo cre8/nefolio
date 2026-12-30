@@ -103,6 +103,8 @@ export interface AppOptions {
   fetch: WalletOptions['fetch']
   /** The `client_id` at issuers where the user signs in, for those that only accept registered clients. */
   clientId?: string
+  /** The commit that the server was built from. Unknown when it wasn't deployed by the workflow. */
+  commit?: string
 }
 
 export function createApp(options: AppOptions) {
@@ -217,7 +219,7 @@ export function createApp(options: AppOptions) {
           if (!c.res.headers.has(name)) c.header(name, value)
         }
       })
-      .get('/api/health', (c) => c.json({ status: 'ok' }))
+      .get('/api/health', (c) => c.json({ status: 'ok', commit: options.commit?.slice(0, 7) || null }))
       .get('/.well-known/assetlinks.json', (c) => c.json(android?.assetLinks ?? []))
       // A passkey can't be added to a wallet: with a stolen session, someone could then confirm presentations with their own
       .on(

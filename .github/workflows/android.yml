@@ -31,6 +31,7 @@ jobs:
       EXPO_NO_TELEMETRY: "1"
       # Android only installs an update when this number is not lower. Both the prebuild and the build read it
       BUILD_NUMBER: ${{ github.run_number }}
+      COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6

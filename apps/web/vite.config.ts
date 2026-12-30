@@ -21,6 +21,8 @@ const port = Number(process.env.WEB_PORT ?? 5173)
 const apiUrl = process.env.API_URL ?? 'http://localhost:3000'
 
 export default defineConfig(({ mode }) => ({
+  // The settings show it. Only the workflow sets it, see .github/workflows/ci.yml
+  define: { 'import.meta.env.VITE_COMMIT': JSON.stringify(process.env.COMMIT?.slice(0, 7) ?? '') },
   plugins: [
     react(),
     tailwindcss(),

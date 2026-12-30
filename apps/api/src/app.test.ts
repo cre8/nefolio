@@ -50,6 +50,7 @@ beforeEach(async () => {
     db,
     webUrl: 'https://wallet.example',
     android,
+    commit: '0123456789abcdef0123456789abcdef01234567',
     trustLists: parties.trustListUrls,
     // The passkey login needs a browser. Here a header names the user that is signed in
     auth: {
@@ -416,6 +417,13 @@ test('renews a credential once when two clients ask for it', async () => {
   expect(results.find(({ status }) => status === 502)?.body.message).toContain('already being renewed')
   expect(await db.select().from(lease)).toHaveLength(0)
   expect(await renew()).toMatchObject({ status: 200, body: { unusedCopies: 3 } })
+})
+
+test('says which commit is deployed', async () => {
+  expect(await call(undefined, 'GET', '/api/health')).toEqual({
+    status: 200,
+    body: { status: 'ok', commit: '0123456' },
+  })
 })
 
 test('does not let other websites frame the wallet or run code in it', async () => {

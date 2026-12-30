@@ -11,6 +11,8 @@ const config: ExpoConfig = {
   name: 'Nefolio',
   slug: 'nefolio',
   version: '0.1.0',
+  // The settings show it. Only the workflow sets it, see .github/workflows/android.yml
+  extra: { commit: process.env.COMMIT?.slice(0, 7) },
   // The web version is only there to look at the screens without a phone. `apps/web` is the real one
   platforms: ['android', 'web'],
   // The first is only for the app itself. The others are what the buttons of issuers and verifiers open

@@ -46,6 +46,8 @@ that file: a new secret signs everyone out.
   memory and only run locally.
 - To use other trust lists or another client ID, set `TRUST_LISTS`, `REQUIRE_TRUSTED_VERIFIERS` or `CLIENT_ID` in the environment when you run
   `pnpm cf:deploy`.
+- `/api/health` returns the commit that is deployed, and the settings show it next to that of the web app. For a deployment
+  by hand, set `COMMIT=$(git rev-parse HEAD)` when you run `pnpm cf:deploy`.
 - The free plan allows 10 ms of CPU time per request. If requests fail with error 1102, that is too little.
 
 ## Run the Worker locally

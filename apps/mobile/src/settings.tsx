@@ -6,7 +6,7 @@ import { unregisterCredentials } from './dc-api.ts'
 import { Button, Link, Panel, Row, Text } from './ui.tsx'
 import { useNewerBuild } from './update.tsx'
 
-const { version, android } = Constants.expoConfig ?? {}
+const { version, android, extra } = Constants.expoConfig ?? {}
 
 export function Settings() {
   const newerBuild = useNewerBuild()
@@ -25,6 +25,7 @@ export function Settings() {
         <Text weight="600">This app</Text>
         <Text size="sm">
           Version {version}, {android?.versionCode ? `build ${android.versionCode}` : 'not a published build'}
+          {extra?.commit && ` (${extra.commit})`}
         </Text>
         {newerBuild && <Text weight="600">Build {newerBuild} is available</Text>}
         <Text size="sm" color="muted">

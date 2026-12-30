@@ -123,6 +123,28 @@ const Detail = ({ label, children }: { label: string; children: ReactNode }) => 
   </div>
 )
 
+/** Empty when it wasn't built by the workflow. */
+const COMMIT: string = import.meta.env.VITE_COMMIT
+
+/** The browser keeps the web app, so it can be older than the server. */
+function Version() {
+  const { data, error } = useQuery({ queryKey: ['health'], queryFn: () => unwrap(api.health.$get()) })
+  return (
+    <Panel>
+      <h3 className="font-semibold">Version</h3>
+      <dl className="mt-3 space-y-3 text-sm">
+        <Detail label="Web app">{COMMIT || 'Not a deployed build'}</Detail>
+        <Detail label="Server">
+          {data ? (data.commit ?? 'Not a deployed build') : error ? 'Unknown' : 'Loading…'}
+        </Detail>
+      </dl>
+      {COMMIT && data?.commit && data.commit !== COMMIT && (
+        <p className="mt-3 text-muted text-sm">They differ. Reload the page to get the version of the server.</p>
+      )}
+    </Panel>
+  )
+}
+
 export function Settings() {
   return (
     <div className="space-y-4">
@@ -162,6 +184,7 @@ export function Settings() {
           The server keeps the keys of this wallet without protection. Don't add real credentials.
         </p>
       </Panel>
+      <Version />
       <Button variant="secondary" onClick={() => auth.signOut()}>
         <LogOut size={18} />
         Sign out
