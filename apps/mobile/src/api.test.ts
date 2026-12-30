@@ -1,0 +1,87 @@
+import { createTestParties } from '@wallet/test-parties'
+import { beforeEach, expect, test, vi } from 'vitest'
+import { createAndroidApp } from '../../api/src/android.ts'
+import { createApp } from '../../api/src/app.ts'
+import { createAuth } from '../../api/src/auth.ts'
+import { openDatabase } from '../../api/src/db.ts'
+import { createSoftwarePasskey } from '../../api/src/software-passkey.ts'
+
+// The app as it is on Android, with the real server and a passkey in software. Only the native modules are replaced
+const native = vi.hoisted(() => ({ storage: new Map<string, string>(), passkey: { get: vi.fn(), create: vi.fn() } }))
+vi.mock('react-native', () => ({
+  Platform: { OS: 'android' },
+  AppState: { addEventListener: () => ({ remove() {} }) },
+}))
+vi.mock('react-native-passkey', () => ({ Passkey: native.passkey }))
+vi.mock('expo-constants', () => ({ default: { expoConfig: { scheme: 'eudi-test-wallet' } } }))
+vi.mock('expo-linking', () => ({ createURL: (path: string) => `eudi-test-wallet://${path}` }))
+vi.mock('expo-network', () => ({ addNetworkStateListener: () => ({ remove() {} }) }))
+vi.mock('expo-secure-store', () => ({
+  getItem: (key: string) => native.storage.get(key) ?? null,
+  setItem: (key: string, value: string) => native.storage.set(key, value),
+  getItemAsync: async (key: string) => native.storage.get(key) ?? null,
+  setItemAsync: async (key: string, value: string) => void native.storage.set(key, value),
+}))
+
+const URL_ = 'https://wallet.eudi-wallet.dev'
+const android = createAndroidApp('AB'.repeat(32))
+let parties: Awaited<ReturnType<typeof createTestParties>>
+
+beforeEach(async () => {
+  native.storage.clear()
+  const db = await openDatabase(':memory:')
+  parties = await createTestParties({
+    baseUrl: 'https://parties.example',
+    trustedWalletProviders: async () => [await (await app.request('/api/wallet-provider/certificate.pem')).text()],
+  })
+  const app = createApp({
+    db,
+    webUrl: URL_,
+    android,
+    trustLists: [],
+    auth: createAuth({ db, secret: 'x'.repeat(32), webUrl: URL_, android }),
+    fetch: async (url, init) => parties.app.fetch(new Request(String(url), init as RequestInit)),
+  })
+  vi.stubGlobal('fetch', async (url: string | URL | Request, init?: RequestInit) => app.fetch(new Request(url, init)))
+
+  const passkey = await createSoftwarePasskey('phone')
+  const origin = android?.origin ?? ''
+  native.passkey.create.mockImplementation((options) => passkey.register(options, { origin }))
+  native.passkey.get.mockImplementation((options) => passkey.confirm(options, { origin }))
+})
+
+test('creates a wallet, signs in again, and shares after a confirmation', async () => {
+  const { api, auth, confirmPresentation, signIn, signUp } = await import('./api.ts')
+  const list = async () => (await api.credentials.$get()).status
+  expect(await list()).toBe(401)
+
+  await signUp('My phone')
+  expect((await auth.getSession()).data?.user.name).toBe('My phone')
+  expect(await list()).toBe(200)
+
+  await auth.signOut()
+  expect(await list()).toBe(401)
+  await signIn()
+  expect(await list()).toBe(200)
+
+  const receive = async (input: string) =>
+    (await (await api.requests.$post({ json: { input } })).json()) as { id: string }
+  const offer = await receive(parties.createOffer())
+  expect((await api.requests[':id'].approve.$post({ param: offer, json: {} })).status).toBe(200)
+
+  const { id, url } = parties.createPresentationRequest()
+  const request = await receive(url)
+  const confirmation = await confirmPresentation(request.id, { selection: {}, choices: [] })
+  const shared = await api.requests[':id'].approve.$post({
+    param: request,
+    json: { selection: {}, choices: [], confirmation },
+  })
+  expect(shared.status).toBe(200)
+  expect(parties.outcome(id)).toMatchObject({ status: 'verified' })
+})
+
+test('says why the passkey could not be used', async () => {
+  const { signIn } = await import('./api.ts')
+  native.passkey.get.mockRejectedValue({ error: 'NoCredentials', message: 'x' })
+  await expect(signIn()).rejects.toThrow('no passkey for this wallet')
+})

@@ -4,6 +4,7 @@ import { Hono } from 'hono'
 import { createMiddleware } from 'hono/factory'
 import { validator } from 'hono/validator'
 import { z } from 'zod'
+import type { AndroidApp } from './android.ts'
 import type { Auth } from './auth.ts'
 import { createConfirmations } from './confirmation.ts'
 import { createProvider } from './provider.ts'
@@ -77,6 +78,8 @@ export interface AppOptions {
   auth: Auth
   /** The origin that browsers and issuers reach the wallet at. */
   webUrl: string
+  /** Set when there is an Android app for this wallet. */
+  android?: AndroidApp
   /** The URLs of the trust lists. Without any, nobody is trusted. */
   trustLists: string[]
   /** Refuse verifiers that are not on a trust list, instead of leaving it to the user. */
@@ -87,7 +90,7 @@ export interface AppOptions {
 }
 
 export function createApp(options: AppOptions) {
-  const { db, auth, fetch, webUrl, clientId } = options
+  const { db, auth, fetch, webUrl, android, clientId } = options
   const provider = createProvider(db, webUrl)
   const trust = createTrust({ db, urls: options.trustLists, fetch })
 
@@ -95,7 +98,7 @@ export function createApp(options: AppOptions) {
   const withWallet = createMiddleware<{ Variables: Variables }>(async (c, next) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers })
     if (!session) return c.json({ error: 'unauthorized', message: 'Sign in first' }, 401)
-    const confirmations = createConfirmations({ db, webUrl, userId: session.user.id })
+    const confirmations = createConfirmations({ db, webUrl, android, userId: session.user.id })
     c.set('confirmations', confirmations)
     c.set(
       'wallet',
@@ -184,6 +187,7 @@ export function createApp(options: AppOptions) {
         return c.json({ error: 'server_error', message: 'Something went wrong' }, 500)
       })
       .get('/api/health', (c) => c.json({ status: 'ok' }))
+      .get('/.well-known/assetlinks.json', (c) => c.json(android?.assetLinks ?? []))
       // A passkey can't be added to a wallet: with a stolen session, someone could then confirm presentations with their own
       .on(
         ['GET', 'POST'],

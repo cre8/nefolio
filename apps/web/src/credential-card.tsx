@@ -1,27 +1,10 @@
+import { cardLook, FORMAT_NAMES, guilloche, imageUrl, type Problem, partyName, problemLabel } from '@wallet/client'
 import type { CredentialDisplay, CredentialFormatId, CredentialView } from '@wallet/core'
 import { useState } from 'react'
-import { displayOf, FORMAT_NAMES, flatClaims, imageUrl, partyName } from './format.ts'
-import { type Problem, problemLabel } from './ui.tsx'
-
-const COLORS = ['#2743d6', '#0a6c68', '#86285f', '#b03e1f', '#4a3aa8', '#1f5c8f']
-
-/** The same credential always gets the same look. */
-function seedOf(text: string): number {
-  let seed = 7
-  for (const char of text) seed = (seed * 31 + char.charCodeAt(0)) % 100_003
-  return seed
-}
 
 /** The fine line pattern that is printed on identity documents. */
 function Guilloche({ seed }: { seed: number }) {
-  const petals = 5 + (seed % 6)
-  const depth = 0.24 + (seed % 5) * 0.05
-  const points = Array.from({ length: 241 }, (_, index) => {
-    const angle = (index / 240) * 2 * Math.PI
-    const radius = 150 * (1 + depth * Math.sin(petals * angle))
-    return `${(radius * Math.cos(angle)).toFixed(1)} ${(radius * Math.sin(angle)).toFixed(1)}`
-  })
-  const path = `M${points.join('L')}Z`
+  const { path, transforms } = guilloche(seed)
 
   return (
     <svg
@@ -31,13 +14,8 @@ function Guilloche({ seed }: { seed: number }) {
       className="absolute inset-0 size-full"
     >
       <g transform="translate(318 150)" fill="none" stroke="#fff" strokeOpacity="0.2" strokeWidth="0.7">
-        {Array.from({ length: 18 }, (_, index) => (
-          <path
-            // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list
-            key={index}
-            d={path}
-            transform={`rotate(${(index * 360) / petals / 18}) scale(${1.25 - index * 0.055})`}
-          />
+        {transforms.map((transform) => (
+          <path key={transform} d={path} transform={transform} />
         ))}
       </g>
     </svg>
@@ -53,14 +31,6 @@ export interface CardData {
   claims?: Record<string, unknown>
   display?: CredentialDisplay[]
   problem?: Problem
-}
-
-/** An issuer that only chose the background could make the text unreadable. */
-const readableOn = (color: string) => {
-  const [, r = '0', g = '0', b = '0'] =
-    /^#(..)(..)(..)/.exec(color) ?? /^#(.)(.)(.)/.exec(color)?.map((part) => part + part) ?? []
-  const [red, green, blue] = [r, g, b].map((part) => Number.parseInt(part, 16)) as [number, number, number]
-  return red * 0.299 + green * 0.587 + blue * 0.114 > 150 ? '#000000' : '#ffffff'
 }
 
 /** An image of the issuer, which may be gone by now. */
@@ -79,14 +49,9 @@ export const StoredCredentialCard = ({ credential, problem }: { credential: Cred
   />
 )
 
-export function CredentialCard({ images, name, format, issuer, claims = {}, display, problem }: CardData) {
-  const seed = seedOf(`${format} ${name}`)
-  const { given_name, family_name } = flatClaims(format, claims)
-  const holder = [given_name, family_name].filter((part) => typeof part === 'string').join(' ')
-  const look = displayOf({ name, display })
+export function CredentialCard({ images, name, format, issuer, claims, display, problem }: CardData) {
+  const { look, seed, holder, color, textColor } = cardLook({ name, format, claims, display })
   const background = images && look.backgroundImage ? imageUrl(images, look.backgroundImage) : undefined
-  const color = look.backgroundColor ?? (COLORS[seed % COLORS.length] as string)
-  const textColor = (look.backgroundColor && look.textColor) ?? readableOn(color)
 
   return (
     <div

@@ -5,6 +5,7 @@ import {
 } from '@simplewebauthn/server'
 import { type PendingRequest, type PresentationSelection, WalletError } from '@wallet/core'
 import { and, eq, like, lt } from 'drizzle-orm'
+import type { AndroidApp } from './android.ts'
 import { type Database, passkey, pendingRequest, verification } from './schema.ts'
 
 const LIFETIME_MS = 5 * 60 * 1000
@@ -14,8 +15,8 @@ const PREFIX = 'presentation:'
  * Lets a user confirm a presentation with their passkey. The challenge that the passkey signs is a hash of the request,
  * with its verifier and claims, and of what the user selected. So a confirmation can't be used for anything else.
  */
-export function createConfirmations(options: { db: Database; webUrl: string; userId: string }) {
-  const { db, webUrl, userId } = options
+export function createConfirmations(options: { db: Database; webUrl: string; android?: AndroidApp; userId: string }) {
+  const { db, webUrl, android, userId } = options
   const rpID = new URL(webUrl).hostname
   const identifierOf = (requestId: string) => `${PREFIX}${userId}:${requestId}`
 
@@ -78,7 +79,7 @@ export function createConfirmations(options: { db: Database; webUrl: string; use
       const { verified, authenticationInfo } = await verifyAuthenticationResponse({
         response: confirmation,
         expectedChallenge: toBase64Url(await createChallenge(started.value, request, selection)),
-        expectedOrigin: webUrl,
+        expectedOrigin: android ? [webUrl, android.origin] : webUrl,
         expectedRPID: rpID,
         credential: {
           id: key.credentialID,

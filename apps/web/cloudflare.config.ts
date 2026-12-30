@@ -13,7 +13,7 @@ export default defineConfig({
     domains: ['wallet.eudi-wallet.dev'],
     // With a domain it is off by default. Passkeys only work on the host name they were made on
     workersDev: true,
-    assets: { notFoundHandling: 'single-page-application', runWorkerFirst: ['/api/*'] },
+    assets: { notFoundHandling: 'single-page-application', runWorkerFirst: ['/api/*', '/.well-known/*'] },
     observability: { enabled: true, traces: { enabled: true } },
     env: {
       // To deploy to another account, replace the id with that of your database, see the README
@@ -25,6 +25,8 @@ export default defineConfig({
       REQUIRE_TRUSTED_VERIFIERS: bindings.text(process.env.REQUIRE_TRUSTED_VERIFIERS ?? 'false'),
       // For issuers that only accept registered clients. When empty, `eudi-test-wallet`
       CLIENT_ID: bindings.text(process.env.CLIENT_ID ?? ''),
+      // Of the certificate that the Android app is signed with. When empty, passkeys don't work in the app
+      ANDROID_CERT_SHA256: bindings.text(process.env.ANDROID_CERT_SHA256 ?? ''),
       ALLOW_LOCAL_PARTIES: bindings.text(process.env.ALLOW_LOCAL_PARTIES ?? 'false'),
     },
   },

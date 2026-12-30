@@ -1,0 +1,12 @@
+{
+  "name": "@wallet/client",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "types:check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@wallet/core": "workspace:*"
+  }
+}

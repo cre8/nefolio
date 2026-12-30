@@ -1,6 +1,7 @@
 import type { D1Database } from '@cloudflare/workers-types'
 import { setGlobalConfig } from '@wallet/core'
 import { drizzle } from 'drizzle-orm/d1'
+import { createAndroidApp } from './android.ts'
 import { type AppOptions, createApp } from './app.ts'
 import { createAuth } from './auth.ts'
 import * as schema from './schema.ts'
@@ -14,6 +15,7 @@ export interface Env {
   TRUST_LISTS: string
   REQUIRE_TRUSTED_VERIFIERS: string
   CLIENT_ID: string
+  ANDROID_CERT_SHA256: string
 }
 
 const TIMEOUT_MS = 15_000
@@ -37,14 +39,16 @@ export default {
 
     const db = drizzle(env.DB, { schema })
     const webUrl = new URL(request.url).origin
+    const android = createAndroidApp(env.ANDROID_CERT_SHA256)
     const app = createApp({
       db,
       webUrl,
+      android,
       clientId: env.CLIENT_ID,
       requireTrustedVerifiers: env.REQUIRE_TRUSTED_VERIFIERS === 'true',
       trustLists: parseTrustLists(env.TRUST_LISTS),
       // A request only gets here through a host name of this Worker, so the origin can be trusted
-      auth: createAuth({ db, secret: env.AUTH_SECRET, webUrl }),
+      auth: createAuth({ db, secret: env.AUTH_SECRET, webUrl, android }),
       fetch: allowLocal ? localFetch : publicFetch,
     })
     return app.fetch(request)

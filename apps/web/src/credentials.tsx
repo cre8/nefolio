@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { displayOf, FORMAT_NAMES, type Problem, problemOf, unwrap } from '@wallet/client'
 import type { CredentialStatus, CredentialView } from '@wallet/core'
 import { ChevronDown, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { api, unwrap } from './api.ts'
+import { api } from './api.ts'
 import { StoredCredentialCard } from './credential-card.tsx'
-import { displayOf, FORMAT_NAMES } from './format.ts'
-import { Button, Claims, ErrorMessage, Panel, type Problem, ProblemMessage, problemOf, Sheet } from './ui.tsx'
+import { Button, Claims, ErrorMessage, Panel, ProblemMessage, Sheet } from './ui.tsx'
 
 const useCredentialList = () =>
   useQuery({ queryKey: ['credentials'], queryFn: () => unwrap(api.credentials.$get()) as Promise<CredentialView[]> })

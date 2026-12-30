@@ -1,0 +1,66 @@
+import { expoClient } from '@better-auth/expo/client'
+import type { AppType } from '@wallet/api'
+import { unwrap } from '@wallet/client'
+import { createAuthClient } from 'better-auth/react'
+import * as SecureStore from 'expo-secure-store'
+import { hc } from 'hono/client'
+import { Platform } from 'react-native'
+// Without the extension, as the web version uses `passkey.web.ts`
+import { createPasskey, getPasskey } from './passkey'
+
+const isWeb = Platform.OS === 'web'
+export const WALLET_URL = process.env.EXPO_PUBLIC_WALLET_URL ?? 'https://wallet.eudi-wallet.dev'
+/** The API expects what a browser would send. */
+const origin: Record<string, string> = isWeb ? {} : { origin: WALLET_URL }
+
+export const auth = createAuthClient({
+  baseURL: WALLET_URL,
+  fetchOptions: { headers: origin },
+  // Keeps the session in the secure storage of the phone, where the screen for the Digital Credentials API finds it too
+  plugins: [expoClient({ scheme: 'eudi-test-wallet', storagePrefix: 'wallet', storage: SecureStore })],
+})
+
+/** The session, for requests that don't go through `auth`. */
+export async function sessionHeaders(): Promise<Record<string, string>> {
+  const cookie = isWeb ? '' : await auth.getCookie()
+  return { ...origin, ...(cookie ? { cookie } : {}) }
+}
+
+export const api = hc<AppType>(WALLET_URL, {
+  headers: sessionHeaders,
+  init: { credentials: isWeb ? 'same-origin' : 'omit' },
+}).api
+
+/** The passkey plugin of Better Auth only works in a browser, so this calls its endpoints. */
+async function passkeyEndpoint<T>(path: string, options: { query?: Record<string, string>; body?: object } = {}) {
+  const { data, error } = await auth.$fetch<T>(`/passkey/${path}`, {
+    method: options.body ? 'POST' : 'GET',
+    ...options,
+  })
+  if (error || !data) throw new Error(error?.message ?? 'The passkey could not be used')
+  return data as T
+}
+
+export async function signIn(): Promise<void> {
+  const options = await passkeyEndpoint<Parameters<typeof getPasskey>[0]>('generate-authenticate-options')
+  await passkeyEndpoint('verify-authentication', { body: { response: await getPasskey(options) } })
+  auth.$store.notify('$sessionSignal')
+}
+
+export async function signUp(name: string): Promise<void> {
+  const query = { name, context: name }
+  const options = await passkeyEndpoint<Parameters<typeof createPasskey>[0]>('generate-register-options', { query })
+  const response = await createPasskey(options)
+  await passkeyEndpoint('verify-registration', { body: { response, name, createSession: true } })
+  auth.$store.notify('$sessionSignal')
+}
+
+/** Asks for the passkey. What it signs is only valid for this request with this selection. */
+export async function confirmPresentation(id: string, json: { selection: Record<string, string>; choices: number[] }) {
+  const options = await unwrap(api.requests[':id'].confirmation.$post({ param: { id }, json }))
+  try {
+    return await getPasskey(options)
+  } catch (error) {
+    throw new Error('Nothing was shared, as you did not confirm it with your passkey.', { cause: error })
+  }
+}

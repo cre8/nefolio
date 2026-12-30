@@ -1,29 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { claimsTitle, partyName, timeOf, titleOf, unwrap } from '@wallet/client'
 import type { HistoryEntry } from '@wallet/core'
 import { ArrowDownLeft, ArrowUpRight, ChevronRight, Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import { api, unwrap } from './api.ts'
+import { api } from './api.ts'
 import { useCredentialNames } from './credentials.tsx'
-import { partyName } from './format.ts'
 import { Button, ClaimNames, ErrorMessage, Panel, Party, Sheet } from './ui.tsx'
 
-const TITLES = {
-  issuance: { completed: 'Added', declined: 'Offer declined', failed: 'Could not be added' },
-  presentation: { completed: 'Shared', declined: 'Request declined', failed: 'Not accepted' },
-  deletion: { completed: 'Deleted', declined: 'Not deleted', failed: 'Not deleted' },
-}
 const ICONS = { issuance: ArrowDownLeft, presentation: ArrowUpRight, deletion: Trash2 }
-
-const titleOf = ({ type, status }: HistoryEntry) => TITLES[type][status]
-const timeOf = ({ createdAt }: HistoryEntry) =>
-  new Date(createdAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
-
-function claimsTitle({ type, status }: HistoryEntry): string {
-  if (type === 'issuance') return 'Data in this credential'
-  if (status === 'declined') return 'Asked for, but not shared'
-  // The response was sent, and the wallet can't know what the verifier did with it
-  return status === 'failed' ? 'Sent, so the verifier may have it' : 'Shared data'
-}
 
 export function History({ onClose }: { onClose: () => void }) {
   const [openId, setOpenId] = useState<string>()

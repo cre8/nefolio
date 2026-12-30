@@ -1,0 +1,70 @@
+name: Android app
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/mobile/**
+      - packages/client/**
+      - packages/core/**
+      - pnpm-lock.yaml
+      - .github/workflows/android.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      EXPO_NO_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - run: pnpm install --frozen-lockfile
+      - name: Create the Android project
+        run: pnpm --filter @wallet/mobile prebuild
+      - name: Build
+        working-directory: apps/mobile/android
+        # Only for phones, which all have this kind of processor
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+      # The build is signed with the key of the template of React Native, which everybody has. The server must never trust
+      # that one, so the app is signed again, and there is no app to download without a key
+      - name: Sign
+        id: sign
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "::warning::The app was built, but there is nothing to download, as the secret ANDROID_KEYSTORE_BASE64 is not set. See the README"
+            exit 0
+          fi
+          key="$RUNNER_TEMP/release.keystore"
+          (umask 077; echo "$KEYSTORE" | base64 -d > "$key")
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" sign --ks "$key" --ks-pass env:PASSWORD --out eudi-test-wallet.apk \
+            apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          rm "$key"
+          "$tools/apksigner" verify --print-certs eudi-test-wallet.apk
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - if: steps.sign.outputs.signed
+        uses: actions/upload-artifact@v4
+        with:
+          name: eudi-test-wallet
+          path: eudi-test-wallet.apk

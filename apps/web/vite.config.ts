@@ -23,12 +23,13 @@ export default defineConfig(({ mode }) => ({
         icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
       },
       // Only the app itself is cached. Credentials stay on the server
-      workbox: { navigateFallbackDenylist: [/^\/api\//] },
+      workbox: { navigateFallbackDenylist: [/^\/(api|\.well-known)\//] },
     }),
   ],
   server: {
     port: 5173,
     strictPort: true,
-    proxy: mode === 'cloudflare' ? undefined : { '/api': 'http://localhost:3000' },
+    proxy:
+      mode === 'cloudflare' ? undefined : { '/api': 'http://localhost:3000', '/.well-known': 'http://localhost:3000' },
   },
 }))

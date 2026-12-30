@@ -1,13 +1,13 @@
 import { startAuthentication } from '@simplewebauthn/browser'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { claimLabel, displayOf, partyName, unwrap } from '@wallet/client'
 import type { ApproveResult, OfferResult, OfferView, PresentationView, RequestView } from '@wallet/core'
 import { BadgeCheck, Check, ExternalLink, Fingerprint, KeyRound } from 'lucide-react'
 import { type FormEvent, Fragment, useEffect, useId, useState } from 'react'
-import { api, unwrap } from './api.ts'
+import { api } from './api.ts'
 import { CredentialCard, StoredCredentialCard } from './credential-card.tsx'
 import { useCredentialNames, useProblems } from './credentials.tsx'
 import { finishExtensionRequest } from './extension.ts'
-import { claimLabel, displayOf, partyName } from './format.ts'
 import {
   Button,
   ClaimNames,

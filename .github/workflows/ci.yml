@@ -44,6 +44,19 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # So that the server accepts the Android app that is signed with this key, see the README
+      - name: Read the certificate of the Android app
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then exit 0; fi
+          key="$RUNNER_TEMP/release.keystore"
+          (umask 077; echo "$KEYSTORE" | base64 -d > "$key")
+          fingerprint=$(keytool -list -v -keystore "$key" -storepass:env PASSWORD | sed -n 's/^.*SHA256: //p' | head -1)
+          rm "$key"
+          if [ -z "$fingerprint" ]; then echo "::error::The Android key could not be read"; exit 1; fi
+          echo "ANDROID_CERT_SHA256=$fingerprint" >> "$GITHUB_ENV"
       - name: Build
         run: pnpm cf:build
         env:

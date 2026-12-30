@@ -1,6 +1,7 @@
 import { createTestParties, DEFAULT_DCQL_QUERY, MDOC_DCQL_QUERY } from '@wallet/test-parties'
 import { decodeProtectedHeader } from 'jose'
 import { beforeEach, expect, test } from 'vitest'
+import { createAndroidApp } from './android.ts'
 import { createApp } from './app.ts'
 import type { Auth } from './auth.ts'
 import { openDatabase } from './db.ts'
@@ -8,6 +9,7 @@ import { type Database, passkey, trustList, user, verification } from './schema.
 import { createSoftwarePasskey } from './software-passkey.ts'
 import { parseTrustLists } from './trust.ts'
 
+const android = createAndroidApp(Array(32).fill('FB').join(':'))
 let db: Database
 let parties: Awaited<ReturnType<typeof createTestParties>>
 let app: ReturnType<typeof createApp>
@@ -35,6 +37,7 @@ beforeEach(async () => {
   app = createApp({
     db,
     webUrl: 'https://wallet.example',
+    android,
     trustLists: parties.trustListUrls,
     // The passkey login needs a browser. Here a header names the user that is signed in
     auth: {
@@ -301,4 +304,30 @@ test('answers the Digital Credentials API once the user confirmed it', async () 
   expect(await call('alice', 'POST', `/api/requests/${view.body.id}/approve`, {})).toMatchObject({ status: 403 })
   const { body } = await share('alice', view.body.id)
   expect(await parties.completeDcApi(id, body.response.data)).toMatchObject({ status: 'verified' })
+})
+
+test('accepts the passkey in the Android app, and in no other app', async () => {
+  const origin = `android:apk-key-hash:${Buffer.alloc(32, 0xfb).toString('base64url')}`
+  const links = await call(undefined, 'GET', '/.well-known/assetlinks.json')
+  expect(links.body).toMatchObject([
+    {
+      target: { package_name: 'dev.eudiwallet.testwallet', sha256_cert_fingerprints: [Array(32).fill('FB').join(':')] },
+    },
+  ])
+
+  const offer = await call('alice', 'POST', '/api/requests', { input: parties.createOffer() })
+  await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})
+  const shareFrom = async (origin: string) => {
+    const request = await call('alice', 'POST', '/api/requests', { input: parties.createPresentationRequest().url })
+    const path = `/api/requests/${request.body.id}`
+    const options = await call('alice', 'POST', `${path}/confirmation`, {})
+    const confirmation = await passkeys.alice.confirm(options.body, { origin })
+    return call('alice', 'POST', `${path}/approve`, { confirmation })
+  }
+  expect(await shareFrom(origin)).toMatchObject({ status: 200 })
+  expect(await shareFrom(`android:apk-key-hash:${Buffer.alloc(32, 1).toString('base64url')}`)).toMatchObject({
+    status: 403,
+  })
+  expect(createAndroidApp('')).toBeUndefined()
+  expect(() => createAndroidApp('AB:CD')).toThrow('fingerprint')
 })

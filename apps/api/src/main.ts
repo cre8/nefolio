@@ -2,6 +2,7 @@ import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { setGlobalConfig } from '@wallet/core'
 import { z } from 'zod'
+import { createAndroidApp } from './android.ts'
 import { createApp } from './app.ts'
 import { createAuth } from './auth.ts'
 import { openDatabase } from './db.ts'
@@ -17,6 +18,7 @@ const env = z
     TRUST_LISTS: z.string().optional(),
     REQUIRE_TRUSTED_VERIFIERS: z.stringbool().default(false),
     CLIENT_ID: z.string().optional(),
+    ANDROID_CERT_SHA256: z.string().optional(),
     ALLOW_LOCAL_PARTIES: z.stringbool().default(false),
   })
   .parse(process.env)
@@ -29,13 +31,15 @@ if (env.ALLOW_LOCAL_PARTIES) {
 }
 
 const db = await openDatabase(env.DATABASE_URL)
+const android = createAndroidApp(env.ANDROID_CERT_SHA256)
 const app = createApp({
   db,
   webUrl: env.WEB_URL,
+  android,
   clientId: env.CLIENT_ID,
   requireTrustedVerifiers: env.REQUIRE_TRUSTED_VERIFIERS,
   trustLists: parseTrustLists(env.TRUST_LISTS),
-  auth: createAuth({ db, secret: env.AUTH_SECRET, webUrl: env.WEB_URL }),
+  auth: createAuth({ db, secret: env.AUTH_SECRET, webUrl: env.WEB_URL, android }),
   fetch: env.ALLOW_LOCAL_PARTIES ? (url, init) => fetch(url, init as RequestInit) : createSafeFetch(),
 })
 

@@ -1,0 +1,75 @@
+import { CameraView, useCameraPermissions } from 'expo-camera'
+import { useEffect, useRef, useState } from 'react'
+import { StyleSheet, View } from 'react-native'
+import { Button, ErrorMessage, Field, Row, Sheet, Text } from './ui.tsx'
+
+export function PasteLink(props: {
+  onInput: (input: string) => void
+  onClose: () => void
+  pending: boolean
+  error: Error | null
+}) {
+  const { onInput, onClose, pending, error } = props
+  const [input, setInput] = useState('')
+
+  return (
+    <Sheet title="Paste a link" onClose={onClose} busy={pending}>
+      <Field
+        label="Link from an issuer or verifier"
+        value={input}
+        onChangeText={setInput}
+        placeholder="openid4vp://… or openid-credential-offer://…"
+        autoCapitalize="none"
+        autoCorrect={false}
+        multiline
+        style={{ height: 130, textAlignVertical: 'top' }}
+      />
+      <ErrorMessage error={error} />
+      <Row>
+        <Button disabled={pending || !input.trim()} onPress={() => onInput(input)}>
+          {pending ? 'Opening…' : 'Open link'}
+        </Button>
+      </Row>
+    </Sheet>
+  )
+}
+
+export function Scanner({ onResult, onClose }: { onResult: (result: string) => void; onClose: () => void }) {
+  const [permission, request] = useCameraPermissions()
+  const scanned = useRef(false)
+  useEffect(() => {
+    if (permission?.status === 'undetermined') request()
+  }, [permission, request])
+
+  return (
+    <Sheet title="Scan QR code" onClose={onClose}>
+      {permission?.status === 'denied' ? (
+        <ErrorMessage
+          error={new Error('The camera is not available. Allow access to it, or paste the link instead.')}
+        />
+      ) : (
+        <Text color="muted">Point the camera at the code of an issuer or verifier.</Text>
+      )}
+      {permission?.granted && (
+        <View style={styles.camera}>
+          <CameraView
+            style={StyleSheet.absoluteFill}
+            barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+            onBarcodeScanned={({ data }) => {
+              // It reports the same code many times
+              if (scanned.current) return
+              scanned.current = true
+              onResult(data)
+            }}
+          />
+          <View style={styles.frame} />
+        </View>
+      )}
+    </Sheet>
+  )
+}
+
+const styles = StyleSheet.create({
+  camera: { aspectRatio: 1, borderRadius: 16, overflow: 'hidden', backgroundColor: '#000' },
+  frame: { position: 'absolute', inset: '16%', borderRadius: 24, borderWidth: 4, borderColor: '#ffffffe6' },
+})

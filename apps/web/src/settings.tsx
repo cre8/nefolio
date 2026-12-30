@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
+import { unwrap } from '@wallet/client'
 import { Download, LogOut } from 'lucide-react'
-import { api, auth, unwrap } from './api.ts'
+import { api, auth } from './api.ts'
 import { Button, ErrorMessage, Panel, Sheet } from './ui.tsx'
 
 const ROLES = {

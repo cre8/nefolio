@@ -1,4 +1,7 @@
-import type { PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/server'
+import type {
+  PublicKeyCredentialCreationOptionsJSON,
+  PublicKeyCredentialRequestOptionsJSON,
+} from '@simplewebauthn/server'
 
 const base64Url = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64url')
 const sha256 = async (data: string | Uint8Array<ArrayBuffer>) =>
@@ -25,6 +28,36 @@ export async function createSoftwarePasskey(id: string) {
   return {
     id: base64Url(Buffer.from(id)),
     publicKey: cose.toString('base64'),
+
+    async register(options: PublicKeyCredentialCreationOptionsJSON, { origin }: { origin: string }) {
+      const credentialId = Buffer.from(id)
+      const authenticatorData = Buffer.concat([
+        await sha256(options.rp.id ?? ''),
+        // User present and verified, and a key is included. Then the counter, an empty AAGUID and the key
+        Buffer.from([0b1000101]),
+        Buffer.alloc(4 + 16),
+        Buffer.from([0, credentialId.length]),
+        credentialId,
+        cose,
+      ])
+      // CBOR: { fmt: 'none', attStmt: {}, authData }
+      const attestation = Buffer.concat([
+        Buffer.from('a363666d74646e6f6e656761747453746d74a068617574684461746158', 'hex'),
+        Buffer.from([authenticatorData.length]),
+        authenticatorData,
+      ])
+      const clientDataJSON = JSON.stringify({ type: 'webauthn.create', challenge: options.challenge, origin })
+      return {
+        id: this.id,
+        rawId: this.id,
+        type: 'public-key' as const,
+        clientExtensionResults: {},
+        response: {
+          clientDataJSON: base64Url(Buffer.from(clientDataJSON)),
+          attestationObject: base64Url(attestation),
+        },
+      }
+    },
 
     async confirm(
       options: PublicKeyCredentialRequestOptionsJSON,

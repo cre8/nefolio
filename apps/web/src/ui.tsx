@@ -1,7 +1,16 @@
-import type { ClaimLabel, CredentialFormatId, CredentialStatus, PartyView, RegistrationView } from '@wallet/core'
+import {
+  claimLabel,
+  claimText,
+  groupClaims,
+  isImage,
+  issuerLabel,
+  type Problem,
+  partyName,
+  problemText,
+} from '@wallet/client'
+import type { ClaimLabel, CredentialFormatId, PartyView, RegistrationView } from '@wallet/core'
 import { CircleAlert, ShieldAlert, ShieldCheck, X } from 'lucide-react'
 import { type ComponentProps, type ReactNode, useEffect, useRef } from 'react'
-import { claimLabel, claimText, isImage, issuerLabel, partyName } from './format.ts'
 
 const BUTTON = {
   primary: 'bg-action text-on-action hover:opacity-90',
@@ -230,50 +239,25 @@ export function Claims(props: {
 
 /** Which claims there are, when their values are not known. */
 export function ClaimNames({ format, claims }: { format: CredentialFormatId; claims: ClaimLabel[] }) {
-  const groups = new Map<string, { name?: string; parts: string[] }>()
-  for (const { path } of claims) {
-    // Without the namespace of an mdoc, and what stands for the entries of an array
-    const names = path.filter((part) => typeof part === 'string').slice(format === 'mso_mdoc' ? 1 : 0)
-    const [first, last] = [names[0], names.at(-1)]
-    if (first === undefined || last === undefined) continue
-    const group = groups.get(first) ?? { parts: [] }
-    groups.set(first, group)
-    const label = issuerLabel(claims, path as (string | number)[]) ?? claimLabel(last)
-    if (names.length > 1) group.parts.push(label)
-    else group.name ??= label
-  }
-  if (groups.size === 0) return <p className="text-muted">Not described by the issuer</p>
+  const groups = groupClaims(format, claims)
+  if (groups.length === 0) return <p className="text-muted">Not described by the issuer</p>
 
   return (
     <ul className="divide-y divide-line">
-      {[...groups].map(([key, { name, parts }]) => (
-        <li key={key} className="py-2.5 first:pt-0 last:pb-0">
-          <p className="break-words font-medium">{name ?? claimLabel(key)}</p>
-          {parts.length > 0 && <p className="break-words text-muted text-sm">{[...new Set(parts)].join(', ')}</p>}
+      {groups.map(({ name, parts }) => (
+        <li key={name} className="py-2.5 first:pt-0 last:pb-0">
+          <p className="break-words font-medium">{name}</p>
+          {parts.length > 0 && <p className="break-words text-muted text-sm">{parts.join(', ')}</p>}
         </li>
       ))}
     </ul>
   )
 }
 
-const VALIDITY = {
-  expired: { label: 'Expired', text: 'This credential is expired. A verifier will probably not accept it.' },
-  revoked: { label: 'Revoked', text: 'The issuer revoked this credential. A verifier will probably not accept it.' },
-  suspended: { label: 'Suspended', text: 'The issuer suspended this credential for now.' },
-}
-export type Problem = keyof typeof VALIDITY
-
-/** What is wrong with a credential, if anything. */
-export const problemOf = (validUntil?: number, status?: CredentialStatus): Problem | undefined => {
-  if (status === 'revoked' || status === 'suspended') return status
-  return validUntil !== undefined && validUntil < Date.now() ? 'expired' : undefined
-}
-export const problemLabel = (problem: Problem) => VALIDITY[problem].label
-
 export const ProblemMessage = ({ problem }: { problem?: Problem }) =>
   problem && (
     <p className="flex gap-3 rounded-2xl bg-warn p-4 text-on-warn text-sm">
       <CircleAlert size={20} className="shrink-0" />
-      {VALIDITY[problem].text}
+      {problemText(problem)}
     </p>
   )

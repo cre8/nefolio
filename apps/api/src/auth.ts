@@ -1,12 +1,13 @@
 import { passkey } from '@better-auth/passkey'
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
+import type { AndroidApp } from './android.ts'
 import type { Database } from './schema.ts'
 import * as schema from './schema.ts'
 
 /** Sign-up and sign-in with a passkey, and nothing else. */
-export function createAuth(options: { db: Database; secret: string; webUrl: string }) {
-  const { db, secret, webUrl } = options
+export function createAuth(options: { db: Database; secret: string; webUrl: string; android?: AndroidApp }) {
+  const { db, secret, webUrl, android } = options
 
   return betterAuth({
     secret,
@@ -20,7 +21,7 @@ export function createAuth(options: { db: Database; secret: string; webUrl: stri
       passkey({
         rpID: new URL(webUrl).hostname,
         rpName: 'EUDI Test Wallet',
-        origin: webUrl,
+        origin: android ? [webUrl, android.origin] : webUrl,
         // A wallet with a passkey that can't verify the user could never share anything, see `confirmation.ts`
         authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
         registration: {
