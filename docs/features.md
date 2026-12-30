@@ -58,6 +58,7 @@ a message, unless noted otherwise.
 | ✅  | Design of the issuer                   | Logo, background image, colors, and labels in the language of the browser                                                         |
 | ✅  | History                                | What was received, shared, declined, deleted and what failed, without the values                                                  |
 | ✅  | Uses of a credential                   | Each credential shows where it was shared                                                                                         |
+| ✅  | Protocol log                           | What was exchanged and which check failed, without secrets and values, see [Protocol log](protocol-log.md)                        |
 | ✅  | Sign in with a passkey                 | With backup passkeys, each added or removed after a confirmation with another one. There is no other way to recover a wallet      |
 | ✅  | Several clients at once                | Each presentation uses another copy, and only one client renews a credential                                                      |
 | ✅  | Limits against abuse                   | For each user and address, and for the size of what is received, see [Limits](docker.md#limits)                                   |

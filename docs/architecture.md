@@ -27,6 +27,19 @@ Several clients can use a wallet at once. So the storage changes a credential wi
 someone else changed it in between, and a refresh token is reserved with `acquireLease` while it is used. Don't read a
 credential, change it and save it.
 
+## Protocol log
+
+A `Wallet` can have a `log`, see [Protocol log](protocol-log.md). Each action of it then runs with its own `fetch` and
+`crypto`, which remember what passes through them (`protocol-log.ts` in `packages/core`). So requests that run at once don't
+mix, and what was encrypted can be shown.
+
+It is redacted before it reaches the storage. `protocol-fields.ts` has the fields that are shown, and everything else is hidden.
+**Only add a field there when no party can put a secret or data of the user into it.** A test in `apps/api` searches all that is
+stored for the secrets and claims of real flows.
+
+A failed action has the id of its log in the error, as `log` in the response of the API. `GET /api/protocol-logs/:id` returns it,
+and `GET /api/protocol-logs` lists the failures that have no entry in the history.
+
 ## Signing
 
 The wallet never signs with a key itself. It asks a `Signer`, which decides on its own whether it does:

@@ -67,6 +67,7 @@ prepares a new one.
 - [Android app](docs/android.md): signing key, installation
 - [Browser extension](docs/browser-extension.md): installation, what it opens, limits
 - [Protocols and trust](docs/protocols.md): signing in at an issuer, trust lists, attestations
+- [Protocol log](docs/protocol-log.md): what was exchanged with an issuer or a verifier, and what is hidden
 - [Test it against others](docs/testing.md): the EUDI playground and Wallet QA
 - [Architecture](docs/architecture.md): structure, API for clients, development
 
