@@ -21,7 +21,11 @@ const config: ExpoConfig = {
   android: {
     // Also in `apps/api/src/android.ts`
     package: 'dev.eudiwallet.testwallet',
-    adaptiveIcon: { foregroundImage: './assets/icon-foreground.png', backgroundColor: '#ffffff' },
+    adaptiveIcon: {
+      foregroundImage: './assets/icon-foreground.png',
+      monochromeImage: './assets/icon-monochrome.png',
+      backgroundColor: '#1f0d68',
+    },
     // Credentials and the session don't belong in a backup
     allowBackup: false,
     // From the template of React Native, and not used here
