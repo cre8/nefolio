@@ -82,8 +82,9 @@ The new copies replace the old ones, and can have other data in them.
 Only one client at a time renews a credential, as an issuer can take a refresh token that is used twice for a stolen one.
 
 The token is bound to the key that the credential was received with (DPoP and wallet attestation), so the wallet keeps that
-key like the others. The token itself is in the database in the clear. An issuer can learn from a renewal that the copies were used, but not
-where. Credentials from before the wallet kept refresh tokens have to be received again once.
+key like the others. The token itself is in the database, [encrypted](deploy.md#encrypt-the-keys) when the server has a
+secret for that. An issuer can learn from a renewal that the copies were used, but not where. Credentials from before the
+wallet kept refresh tokens have to be received again once.
 
 ## Credentials that take longer
 

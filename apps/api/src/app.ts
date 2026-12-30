@@ -145,7 +145,7 @@ export interface AppOptions {
   catalogCache?: CatalogCache
   /** Refuse verifiers that are not on a trust list, instead of leaving it to the user. */
   requireTrustedVerifiers?: boolean
-  /** Encrypts the private keys in the database. Without it they are in there in the clear. */
+  /** Encrypts the private keys and the tokens in the database. Without it they are in there in the clear. */
   keyEncryptionSecret?: string
   /** What signs, when it is not this server itself. See `remote-signer.ts`. */
   signers?: Signers

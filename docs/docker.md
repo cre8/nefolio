@@ -23,7 +23,8 @@ docker compose up -d
 To build the images from your own code, run `docker compose up -d --build` in a clone of the repository instead.
 
 Open <http://localhost:8480>. The script writes new secrets to `.env`. **Keep a copy of that file in a safe place**: without
-the two `KEY_ENCRYPTION_SECRET` all keys are lost, and they can't be replaced.
+the two `KEY_ENCRYPTION_SECRET` all keys are lost, and they can't be replaced. That of the wallet also encrypts the tokens
+for issuers.
 
 To use another port, set `WALLET_PORT` in `.env` and change the port in `WEB_URL` too. The other settings are described in
 `apps/api/.env.example`. To use one that is not in `compose.yaml`, add it there.
@@ -87,7 +88,8 @@ is live within about an hour, with only the nightly backup before it.
 Now and then `compose.yaml` changes too, for example for a new setting, so download it again when something is missing. Without
 `TRUSTED_PROXIES` all users share the [limits](#limits) of the proxy, for example for new wallets. A server that doesn't use
 `compose.yaml`, such as with Podman, needs this setting before the update. For another version, set `NEFOLIO_VERSION` in `.env` to the commit, such as `1a2b3c4`, as the settings of the wallet show it.
-Don't go back to a version from before a change to the database, as it is only ever migrated forward.
+Don't go back to a version from before a change to the database, as it is only ever migrated forward, or to one from before the
+tokens were encrypted, as it can't read them.
 
 With your own code, it is `git pull` and `COMMIT=$(git rev-parse HEAD) docker compose up -d --build`.
 
@@ -99,7 +101,9 @@ keep `.env` somewhere else than the backups. `docker compose down -v` **deletes 
 Someone who takes over the wallet container, or gets its database, has neither the keys nor a way to share a credential
 without the user. They can still:
 
-- read the claims of all credentials, and the tokens for renewing them
+- read the claims of all credentials
+- read the tokens for renewing them, but only in the container, as they are [encrypted](deploy.md#encrypt-the-keys) in the
+  database
 - receive, renew and delete credentials, which the signer doesn't ask the user about
 - show a user one request and let them confirm another, as the passkey prompt doesn't say what it is for
 - share more of an mdoc than was shown once the user confirmed, as its signature doesn't cover that
