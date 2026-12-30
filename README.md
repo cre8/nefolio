@@ -1,4 +1,6 @@
-# EUDI Test Wallet
+# Nefolio
+
+**Your credentials. Wherever you are.**
 
 A cloud wallet to test EUDI issuers and verifiers with. It is built on the packages of
 [identity-common-ts](https://github.com/openwallet-foundation-labs/identity-common-ts).
@@ -74,3 +76,14 @@ Passkeys and the camera need https, except on localhost.
 - [Protocols and trust](docs/protocols.md): signing in at an issuer, trust lists, attestations
 - [Test it against others](docs/testing.md): the EUDI playground and Wallet QA
 - [Architecture](docs/architecture.md): structure, API for clients, development
+
+## Why Nefolio?
+
+**Nefolio** combines the Greek word _néfos_ (νέφος), meaning "cloud", with _folio_, representing a collection of documents.
+
+The name reflects the core idea of a cloud-based digital credential wallet that makes credentials accessible across multiple
+devices and platforms. It also continues the Greek-inspired naming tradition of EUDIPLO while establishing its own independent
+identity.
+
+Technical names are still `eudi-test-wallet`: the client ID that issuers know, the Worker and its database, and the scheme and
+package of the Android app. A change to them would break registrations and installed apps.

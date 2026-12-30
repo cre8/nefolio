@@ -14,8 +14,8 @@ export default defineConfig(({ mode }) => ({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'favicon.ico', 'apple-touch-icon.png'],
       manifest: {
-        name: 'EUDI Test Wallet',
-        short_name: 'Test Wallet',
+        name: 'Nefolio',
+        short_name: 'Nefolio',
         description: 'A wallet to test EUDI issuers and verifiers with',
         display: 'standalone',
         theme_color: '#eceef3',

@@ -25,7 +25,7 @@ export async function createWalletProviderIdentity(): Promise<WalletProviderIden
   const leaf = await generateEs256KeyPair()
   const subject = (commonName: string) =>
     [
-      ['organizationName', 'EUDI Test Wallet, not for production'],
+      ['organizationName', 'Nefolio, not for production'],
       ['commonName', commonName],
     ] as const
   const shared = {
@@ -84,7 +84,7 @@ export class TestWalletProvider implements WalletProvider {
       clientId,
       confirmation: { jwk: publicJwk },
       expiresAt: new Date(Date.now() + HOUR_MS),
-      walletName: 'EUDI Test Wallet',
+      walletName: 'Nefolio',
       walletLink: this.url,
       additionalPayload: {
         wallet_version: '0.1.0',

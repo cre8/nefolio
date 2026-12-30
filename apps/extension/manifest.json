@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "EUDI Test Wallet",
-  "description": "Opens wallet links and answers the Digital Credentials API with the EUDI Test Wallet. For testing only.",
+  "name": "Nefolio",
+  "description": "Opens wallet links and answers the Digital Credentials API with the Nefolio wallet. For testing only.",
   "version": "1.0.0",
   "minimum_chrome_version": "120",
   "permissions": ["scripting", "storage"],

@@ -57,7 +57,7 @@ function Home({ name }: { name: string }) {
     <div className="mx-auto flex min-h-dvh max-w-lg flex-col">
       <header className="flex items-center justify-between gap-4 px-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-5">
         <div className="min-w-0">
-          <p className="text-muted text-sm">Test wallet</p>
+          <p className="text-muted text-sm">Nefolio</p>
           <h1 className="truncate font-semibold text-2xl leading-tight">{name}</h1>
         </div>
         <div className="flex gap-2">

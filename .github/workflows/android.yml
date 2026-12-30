@@ -60,13 +60,13 @@ jobs:
           key="$RUNNER_TEMP/release.keystore"
           (umask 077; echo "$KEYSTORE" | base64 -d > "$key")
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$tools/apksigner" sign --ks "$key" --ks-pass env:PASSWORD --out eudi-test-wallet.apk \
+          "$tools/apksigner" sign --ks "$key" --ks-pass env:PASSWORD --out nefolio.apk \
             apps/mobile/android/app/build/outputs/apk/release/app-release.apk
           rm "$key"
-          "$tools/apksigner" verify --print-certs eudi-test-wallet.apk
+          "$tools/apksigner" verify --print-certs nefolio.apk
           echo "signed=true" >> "$GITHUB_OUTPUT"
       - if: steps.sign.outputs.signed
         uses: actions/upload-artifact@v4
         with:
-          name: eudi-test-wallet
-          path: eudi-test-wallet.apk
+          name: nefolio
+          path: nefolio.apk

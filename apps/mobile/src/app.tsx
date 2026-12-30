@@ -97,7 +97,7 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
       <View style={[styles.header, { paddingTop: insets.top + 16 }]}>
         <View style={styles.name}>
           <Text size="sm" color="muted">
-            Test wallet
+            Nefolio
           </Text>
           <Text size="2xl" weight="600" numberOfLines={1} accessibilityRole="header">
             {name}

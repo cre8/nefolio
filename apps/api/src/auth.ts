@@ -20,7 +20,7 @@ export function createAuth(options: { db: Database; secret: string; webUrl: stri
     plugins: [
       passkey({
         rpID: new URL(webUrl).hostname,
-        rpName: 'EUDI Test Wallet',
+        rpName: 'Nefolio',
         origin: android ? [webUrl, android.origin] : webUrl,
         // A wallet with a passkey that can't verify the user could never share anything, see `confirmation.ts`
         authenticatorSelection: { residentKey: 'required', userVerification: 'required' },

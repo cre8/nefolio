@@ -8,7 +8,7 @@ const font = (name: string, weight: number) => ({
 })
 
 const config: ExpoConfig = {
-  name: 'EUDI Test Wallet',
+  name: 'Nefolio',
   slug: 'eudi-test-wallet',
   version: '0.1.0',
   // The web version is only there to look at the screens without a phone. `apps/web` is the real one

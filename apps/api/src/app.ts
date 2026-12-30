@@ -201,7 +201,7 @@ export function createApp(options: AppOptions) {
       // For issuers, so without a session
       .get('/api/wallet-provider', (c) =>
         c.json({
-          name: 'EUDI Test Wallet',
+          name: 'Nefolio',
           certification: 'None. This wallet is for testing only, and keeps its keys in software.',
           certificate: `${webUrl}/api/wallet-provider/certificate.pem`,
         })

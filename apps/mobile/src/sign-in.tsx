@@ -23,10 +23,10 @@ export function SignIn() {
         </View>
         <View style={{ gap: 8 }}>
           <Text size="4xl" weight="600" style={{ lineHeight: 42 }}>
-            EUDI Test Wallet
+            Nefolio
           </Text>
           <Text size="lg" color="muted">
-            Receive and present credentials to test issuers and verifiers.
+            Your credentials. Wherever you are.
           </Text>
         </View>
         <View style={{ gap: 16 }}>
@@ -49,7 +49,8 @@ export function SignIn() {
           </Row>
           <ErrorMessage error={enter.error} />
           <Text size="sm" color="muted" center>
-            For testing only. Keys are kept on the server without protection, so don't add real credentials.
+            For testing issuers and verifiers only. Keys are kept on the server without protection, so don't add real
+            credentials.
           </Text>
         </View>
       </ScrollView>

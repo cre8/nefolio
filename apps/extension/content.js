@@ -102,7 +102,7 @@ function chooseWallet(callId) {
     text.textContent = `${window.location.host} asks for data from your wallet.`
     dialog.append(title, text)
     for (const [value, label, className] of [
-      ['test-wallet', 'EUDI Test Wallet', 'main'],
+      ['test-wallet', 'Nefolio', 'main'],
       ['native', 'Another wallet, with Chrome', ''],
       ['cancel', 'Cancel', 'plain'],
     ]) {

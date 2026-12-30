@@ -42,8 +42,8 @@ export function SignIn() {
       </div>
 
       <div className="space-y-2">
-        <h1 className="text-balance font-semibold text-4xl leading-tight tracking-tight">EUDI Test Wallet</h1>
-        <p className="text-lg text-muted">Receive and present credentials to test issuers and verifiers.</p>
+        <h1 className="text-balance font-semibold text-4xl leading-tight tracking-tight">Nefolio</h1>
+        <p className="text-lg text-muted">Your credentials. Wherever you are.</p>
       </div>
 
       <div className="space-y-4">
@@ -68,7 +68,8 @@ export function SignIn() {
         </Button>
         <ErrorMessage error={signIn.error} />
         <p className="text-center text-muted text-sm">
-          For testing only. Keys are kept on the server without protection, so don't add real credentials.
+          For testing issuers and verifiers only. Keys are kept on the server without protection, so don't add real
+          credentials.
         </p>
       </div>
     </main>

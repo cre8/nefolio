@@ -263,7 +263,7 @@ const catalog = await api<{ scenarios?: Scenario[]; sections?: { scenarios: Scen
 const scenarios = (catalog.scenarios ?? catalog.sections?.flatMap(({ scenarios }) => scenarios) ?? []).filter(
   ({ id }) => (only.length === 0 || only.includes(id)) && !(fast && SLOW.includes(id))
 )
-const { id: workspace } = await api<{ id: string }>('/workspaces', { wallet: { name: 'EUDI Test Wallet' } })
+const { id: workspace } = await api<{ id: string }>('/workspaces', { wallet: { name: 'Nefolio' } })
 const results = await Promise.all(
   scenarios.map((scenario) =>
     test(scenario, workspace).catch((error: Error) => ({

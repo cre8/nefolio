@@ -26,7 +26,7 @@ own, once:
    `ANDROID_KEYSTORE_BASE64`, with the output of `base64 < eudi-test-wallet.keystore`, and `ANDROID_KEYSTORE_PASSWORD`.
 3. Run the workflow **CI** on `main`. It deploys the server with the fingerprint of the key, which is then in
    `https://<your wallet>/.well-known/assetlinks.json`.
-4. Run the workflow **Android app** on `main`. Download `eudi-test-wallet` from its page, unzip it, and open the APK on the
+4. Run the workflow **Android app** on `main`. Download `nefolio` from its page, unzip it, and open the APK on the
    phone. Android asks whether you allow installing apps from there.
 
 The app uses `https://wallet.eudi-wallet.dev`. For another server, set `EXPO_PUBLIC_WALLET_URL` for the build. A server
