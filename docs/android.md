@@ -15,6 +15,11 @@ Open <https://nefolio.eudi-wallet.dev/get> on the phone, download the app and op
 installing apps from there. The app doesn't update by itself: install the latest build over it. Its settings show which build
 it is.
 
+The overview and the settings say when a newer build is available. For this, the app asks the API of GitHub for the latest
+release when it starts, and then at most once per hour. So GitHub sees the IP address of the phone. When that fails, the app
+says nothing. An app without a build number or for another server doesn't check. The app and the extension share a build
+number, so a newer build can also be one where only the extension changed.
+
 The workflow **Android app** publishes each build as a [release](https://github.com/cre8/nefolio/releases), together with the
 browser extension. It runs when the app, the extension or `core` changes on `main`.
 

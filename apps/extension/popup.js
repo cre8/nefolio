@@ -1,4 +1,5 @@
 import { getSettings } from './settings.js'
+import { findNewerBuild } from './update.js'
 
 const element = (/** @type {string} */ id) => /** @type {HTMLInputElement} */ (document.getElementById(id))
 const enabled = element('enabled')
@@ -29,4 +30,13 @@ const openWallet = async (/** @type {string} */ path) => {
 }
 element('open').addEventListener('click', () => openWallet('/'))
 element('get').addEventListener('click', () => openWallet('/get'))
-element('version').textContent = `Version ${chrome.runtime.getManifest().version}`
+const { version } = chrome.runtime.getManifest()
+element('version').textContent = `Version ${version}`
+
+const newerBuild = await findNewerBuild(version)
+if (newerBuild) {
+  const update = element('update')
+  update.textContent = `Build ${newerBuild} is available. Get it`
+  update.addEventListener('click', () => openWallet('/get'))
+  update.hidden = false
+}

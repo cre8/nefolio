@@ -4,10 +4,12 @@ import { View } from 'react-native'
 import { auth, WALLET_URL } from './api.ts'
 import { unregisterCredentials } from './dc-api.ts'
 import { Button, Link, Panel, Row, Text } from './ui.tsx'
+import { useNewerBuild } from './update.tsx'
 
 const { version, android } = Constants.expoConfig ?? {}
 
 export function Settings() {
+  const newerBuild = useNewerBuild()
   return (
     <View style={{ gap: 16 }}>
       <Panel>
@@ -24,6 +26,7 @@ export function Settings() {
         <Text size="sm">
           Version {version}, {android?.versionCode ? `build ${android.versionCode}` : 'not a published build'}
         </Text>
+        {newerBuild && <Text weight="600">Build {newerBuild} is available</Text>}
         <Text size="sm" color="muted">
           It doesn't update by itself. The download page has the latest build, and the browser extension.
         </Text>
