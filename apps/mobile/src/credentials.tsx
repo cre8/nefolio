@@ -71,7 +71,7 @@ export function Credentials() {
           No credentials yet
         </Text>
         <Text color="muted" center>
-          Scan the QR code of an issuer to add your first one.
+          Scan the QR code of an issuer, or tap + to pick your first one.
         </Text>
       </View>
     )

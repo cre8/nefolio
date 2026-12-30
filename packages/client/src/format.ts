@@ -54,8 +54,13 @@ export function issuerLabel(labels: ClaimLabel[] | undefined, path: (string | nu
 }
 
 /** Where to load an image of the issuer from. The server fetches it, so that the issuer doesn't see the browser. */
-export const imageUrl = (source: { type: 'credentials' | 'requests'; id: string }, url: string) =>
-  url.startsWith('data:') ? url : `/api/${source.type}/${source.id}/image?${new URLSearchParams({ url })}`
+export const imageUrl = (
+  source: { type: 'credentials' | 'requests'; id: string } | { type: 'catalogs' },
+  url: string
+) =>
+  url.startsWith('data:')
+    ? url
+    : `/api/${'id' in source ? `${source.type}/${source.id}` : source.type}/image?${new URLSearchParams({ url })}`
 
 /** Which claims there are, when their values are not known: each with the parts of it, such as those of an address. */
 export function groupClaims(format: CredentialFormatId, claims: ClaimLabel[]): { name: string; parts: string[] }[] {

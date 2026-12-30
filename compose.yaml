@@ -33,6 +33,7 @@ services:
       SIGNER_URL: http://signer:3001
       SIGNER_TOKEN: ${SIGNER_TOKEN:?Run scripts/docker-env.sh first}
       TRUST_LISTS: ${TRUST_LISTS:-}
+      CATALOGS: ${CATALOGS:-}
       REQUIRE_TRUSTED_VERIFIERS: ${REQUIRE_TRUSTED_VERIFIERS:-false}
       CLIENT_ID: ${CLIENT_ID:-}
       ANDROID_CERT_SHA256: ${ANDROID_CERT_SHA256:-}

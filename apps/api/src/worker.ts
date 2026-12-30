@@ -6,6 +6,7 @@ import { drizzle } from 'drizzle-orm/d1'
 import { createAndroidApp } from './android.ts'
 import { type AppOptions, createApp } from './app.ts'
 import { createAuth } from './auth.ts'
+import { type CatalogCache, parseCatalogs } from './catalog.ts'
 import * as schema from './schema.ts'
 import { parseTrustLists } from './trust.ts'
 
@@ -17,6 +18,7 @@ export interface Env {
   KEY_ENCRYPTION_SECRET?: string
   ALLOW_LOCAL_PARTIES: string
   TRUST_LISTS: string
+  CATALOGS: string
   REQUIRE_TRUSTED_VERIFIERS: string
   CLIENT_ID: string
   ANDROID_CERT_SHA256: string
@@ -25,6 +27,8 @@ export interface Env {
 }
 
 const TIMEOUT_MS = 15_000
+
+const catalogCache: CatalogCache = new Map()
 
 /** Cloudflare itself blocks requests from a deployed Worker to internal addresses, so only https is left to check. */
 const publicFetch = (async (url: string | URL, init?: RequestInit) => {
@@ -57,6 +61,8 @@ const worker = {
       reportError: Sentry.captureException,
       requireTrustedVerifiers: env.REQUIRE_TRUSTED_VERIFIERS === 'true',
       trustLists: parseTrustLists(env.TRUST_LISTS),
+      catalogs: parseCatalogs(env.CATALOGS),
+      catalogCache,
       // A request only gets here through a host name of this Worker, so the origin can be trusted
       auth: createAuth({ db, secret: env.AUTH_SECRET, webUrl, android, reportError: Sentry.captureException }),
       fetch: allowLocal ? localFetch : publicFetch,

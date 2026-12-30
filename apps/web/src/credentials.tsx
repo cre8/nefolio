@@ -64,7 +64,7 @@ export function Credentials() {
     return (
       <div className="flex aspect-[1.586] flex-col items-center justify-center gap-1 rounded-2xl border-2 border-line border-dashed p-6 text-center">
         <p className="font-semibold text-lg">No credentials yet</p>
-        <p className="text-balance text-muted">Scan the QR code of an issuer to add your first one.</p>
+        <p className="text-balance text-muted">Scan the QR code of an issuer, or tap + to pick your first one.</p>
       </div>
     )
   }

@@ -51,6 +51,8 @@ const env: NodeJS.ProcessEnv = {
 }
 const trustLists = process.env.TRUST_LISTS ?? settings.TRUST_LISTS
 if (trustLists) env.TRUST_LISTS = withPorts(trustLists)
+const catalogs = process.env.CATALOGS ?? settings.CATALOGS
+if (catalogs) env.CATALOGS = withPorts(catalogs)
 
 console.log(`Wallet ${webUrl} · API ${env.API_URL} · test parties http://localhost:${ports.parties}`)
 
