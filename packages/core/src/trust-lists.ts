@@ -7,6 +7,7 @@ import { findTrustPath } from './certificate-chain.ts'
 import { limitedFetch } from './limited-fetch.ts'
 import { createRevocationCheck } from './revocation.ts'
 import type { TrustPolicy, TrustResult, TrustRole, WalletCrypto } from './types.ts'
+import type { KeptStatusList } from './validity.ts'
 
 const ROLES: Record<string, TrustRole> = {
   [LOTE_TYPES.EuPidProvidersList]: 'pid',
@@ -69,6 +70,8 @@ export interface TrustListState {
   error?: string
   /** Certificate revocation lists are kept in the same place. This is one, as base64 encoded DER, and `url` its key. */
   crl?: string
+  /** So are the status lists of credentials. */
+  statusList?: KeptStatusList
 }
 
 /** Keeps the trust lists, as they are too large and too slow to fetch with every request. */

@@ -86,6 +86,20 @@ key like the others. The token itself is in the database, [encrypted](deploy.md#
 secret for that. An issuer can learn from a renewal that the copies were used, but not where. Credentials from before the
 wallet kept refresh tokens have to be received again once.
 
+## Status of credentials
+
+An issuer can revoke or suspend a credential on a status list (Token Status List, only as a JWT). While the wallet is open it
+asks the server for the status every minute, and the server keeps each list for all of its users:
+
+- For 5 minutes, or for less when its `ttl` or `exp` says so. To see a change at once, use **Check the status now** in the
+  technical details of the credential.
+- When a list can't be loaded, the server tries again after a minute. Until then it uses the previous one, as long as its
+  `ttl` and `exp` allow that. Otherwise the status is unknown, and the wallet shows no warning.
+- A list has 5 seconds to answer. One that is larger than 512 KB is used, but loaded each time.
+- The signature of a list is verified, but not whose it is.
+
+The server keeps up to 100 lists, and removes those that were not loaded for a day when it loads others.
+
 ## Credentials that take longer
 
 An issuer can need time to prepare a credential, for example when somebody has to approve it. The overview then shows that

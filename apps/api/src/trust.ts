@@ -1,4 +1,4 @@
-import { parseTrustSource, TrustLists, type WalletOptions } from '@wallet/core'
+import { parseTrustSource, type TrustListCache, TrustLists, type WalletOptions } from '@wallet/core'
 import { webCrypto } from '@wallet/core/webcrypto'
 import { eq } from 'drizzle-orm'
 import { type Database, trustList } from './schema.ts'
@@ -28,14 +28,16 @@ export function createTrust(options: { db: Database; urls: string[]; fetch: Wall
     urls,
     fetch,
     crypto: webCrypto,
-    cache: {
-      get: async (url) => (await db.select().from(trustList).where(eq(trustList.url, url)))[0]?.state,
-      async put(state) {
-        await db
-          .insert(trustList)
-          .values({ url: state.url, state })
-          .onConflictDoUpdate({ target: trustList.url, set: { state } })
-      },
-    },
+    cache: createListCache(db),
   })
 }
+
+export const createListCache = (db: Database): TrustListCache => ({
+  get: async (url) => (await db.select().from(trustList).where(eq(trustList.url, url)))[0]?.state,
+  async put(state) {
+    await db
+      .insert(trustList)
+      .values({ url: state.url, state })
+      .onConflictDoUpdate({ target: trustList.url, set: { state } })
+  },
+})

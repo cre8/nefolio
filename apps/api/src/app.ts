@@ -26,6 +26,7 @@ import type { Database } from './schema.ts'
 import { securityHeaders } from './security-headers.ts'
 import { createSessions } from './sessions.ts'
 import { createLocalSigners, type Signers, type UserSigner } from './signers.ts'
+import { createStatusListCache } from './status-lists.ts'
 import { createStores } from './stores.ts'
 import { createTrust } from './trust.ts'
 
@@ -176,6 +177,7 @@ export function createApp(options: AppOptions) {
   const provider = createProvider(vault, webUrl)
   const headers = Object.entries(securityHeaders(options.sentryDsn))
   const trust = createTrust({ db, urls: options.trustLists, fetch })
+  const statusLists = createStatusListCache(db)
   const catalogs = createCatalogs({ sources: options.catalogs ?? [], cache: options.catalogCache, fetch })
 
   type Variables = {
@@ -218,6 +220,7 @@ export function createApp(options: AppOptions) {
         requireTrustedVerifiers: options.requireTrustedVerifiers,
         clientId: clientId || undefined,
         redirectUri: `${webUrl}/callback`,
+        statusLists,
       })
     )
     await next()
@@ -246,6 +249,9 @@ export function createApp(options: AppOptions) {
       return c.body(null, 204)
     })
     .get('/credentials/statuses', limited('background'), async (c) => c.json(await c.var.wallet.credentialStatuses()))
+    .post('/credentials/:id/status/check', limited('requests'), async (c) =>
+      c.json({ status: (await c.var.wallet.checkCredentialStatus(c.req.param('id'))) ?? null })
+    )
     // Not loaded from the issuer by the browser, as the issuer would then see when a user opens the wallet
     .get('/credentials/:id/image', async (c) => {
       return imageResponse(await c.var.wallet.fetchImage(c.req.param('id'), c.req.query('url') ?? ''))

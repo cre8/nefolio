@@ -12,6 +12,7 @@ import { MdocFormat } from './mdoc.ts'
 import { isUnbound, PresentationFlow, type PresentationSelection, selectedOptions, userClaims } from './presentation.ts'
 import { SdJwtVcFormat } from './sd-jwt-vc.ts'
 import { noTrustAnchors } from './trust.ts'
+import type { TrustListCache } from './trust-lists.ts'
 import type {
   ApproveResult,
   CredentialDisplay,
@@ -58,6 +59,8 @@ export interface WalletOptions {
    * Without it the wallet only supports offers with a pre-authorized code.
    */
   redirectUri?: string
+  /** Keeps status lists, also for other users. By default they are loaded each time. */
+  statusLists?: TrustListCache
 }
 
 /** The wallet of one user: receive a request, show it, then approve or decline it. */
@@ -69,6 +72,7 @@ export class Wallet {
   private readonly presentation: PresentationFlow
   private readonly formats: CredentialFormats
   private readonly fetch: WalletFetch
+  private readonly statusLists?: TrustListCache
 
   constructor(options: WalletOptions) {
     const { storage, signer, crypto, fetch, provider, redirectUri } = options
@@ -84,6 +88,7 @@ export class Wallet {
     this.crypto = crypto
     this.formats = formats
     this.fetch = fetch
+    this.statusLists = options.statusLists
     this.issuance = new IssuanceFlow({
       client: new Openid4vciClient({ callbacks }),
       callbacks,
@@ -334,14 +339,30 @@ export class Wallet {
 
   /** Whether the issuers revoked or suspended credentials. Those without a status are left out. */
   async credentialStatuses(): Promise<Record<string, CredentialStatus>> {
-    const readStatus = createStatusReader({ fetch: this.fetch, crypto: this.crypto })
+    const readStatus = this.statusReader()
     const statuses = await Promise.all(
-      (await this.storage.listCredentials()).map(async ({ id, format, copies }) => {
-        const { status } = this.formats[format].inspect(copies[0]?.encoded ?? '')
-        return status ? [[id, await readStatus(status)] as const] : []
+      (await this.storage.listCredentials()).map(async (credential) => {
+        const status = this.statusReference(credential)
+        return status ? [[credential.id, await readStatus(status)] as const] : []
       })
     )
     return Object.fromEntries(statuses.flat())
+  }
+
+  /** Asks the issuer now, for a user who doesn't want to wait. `undefined` when the credential has no status. */
+  async checkCredentialStatus(id: string): Promise<CredentialStatus | undefined> {
+    const credential = (await this.storage.listCredentials()).find((credential) => credential.id === id)
+    if (!credential) throw new WalletError('request_not_found', 'The credential does not exist')
+    const status = this.statusReference(credential)
+    return status && this.statusReader({ fresh: true })(status)
+  }
+
+  private statusReader(options: { fresh?: boolean } = {}) {
+    return createStatusReader({ fetch: this.fetch, crypto: this.crypto, cache: this.statusLists, ...options })
+  }
+
+  private statusReference({ format, copies }: StoredCredential) {
+    return this.formats[format].inspect(copies[0]?.encoded ?? '').status
   }
 
   /** Loads an image of a credential, or `undefined` when the credential doesn't have it. */
