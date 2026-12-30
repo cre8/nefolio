@@ -1,7 +1,7 @@
 import { startAuthentication } from '@simplewebauthn/browser'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { claimLabel, deferredMessage, partyName, presentationWords, resultMessage, unwrap } from '@wallet/client'
-import type { ApproveResult, OfferResult, OfferView, PresentationView, RequestView } from '@wallet/core'
+import type { ApproveResult, IssuerView, OfferResult, OfferView, PresentationView, RequestView } from '@wallet/core'
 import { BadgeCheck, Check, Clock, ExternalLink, Fingerprint, KeyRound } from 'lucide-react'
 import { type FormEvent, Fragment, useEffect, useId, useState } from 'react'
 import { api } from './api.ts'
@@ -25,7 +25,7 @@ import {
 } from './ui.tsx'
 
 export function RequestSheet(props: {
-  request: RequestView
+  request: Exclude<RequestView, IssuerView>
   /** Another request has to be answered first. */
   onNext: (request: RequestView) => void
   onClose: () => void
@@ -316,7 +316,7 @@ export function AuthorizationResponse({ url, onClose }: { url: string; onClose: 
       {error ? (
         <>
           <ErrorMessage error={error} />
-          <p className="text-muted">To try again, open the offer of the issuer once more.</p>
+          <p className="text-muted">Start again with the offer or the address of the issuer.</p>
         </>
       ) : (
         <p className="py-6 text-center text-lg" role="status">

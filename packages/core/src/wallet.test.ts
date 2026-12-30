@@ -112,6 +112,8 @@ describe('issuance', () => {
     await wallet.deleteCredential(credential?.id ?? '')
     expect(await wallet.listCredentials()).toEqual([])
     expect(stores.keyCount()).toBe(0)
+    // OpenID4VCI has no event for deleting a credential that was accepted
+    expect(parties.notifications).toEqual([{ event: 'credential_accepted' }])
   })
 })
 
@@ -188,6 +190,25 @@ describe('renewal', () => {
     await expect(wallet.renewCredential(credential?.id ?? '')).rejects.toThrow('was deleted')
     expect(await wallet.listCredentials()).toEqual([])
     expect(stores.keyCount()).toBe(0)
+    expect(parties.notifications).toEqual([
+      { event: 'credential_accepted' },
+      { event: 'credential_deleted', event_description: 'The user no longer wants the credential' },
+    ])
+  })
+
+  test('reports a failure when the renewed credential could not be saved', async () => {
+    parties.settings.refreshTokens = true
+    await receivePid()
+    const [credential] = await wallet.listCredentials()
+    const { updateCredential } = stores.storage
+    let updates = 0
+    stores.storage.updateCredential = async (id, change) => {
+      if (++updates === 2) throw new Error('Disk full')
+      return updateCredential(id, change)
+    }
+    await expect(wallet.renewCredential(credential?.id ?? '')).rejects.toThrow('Disk full')
+    expect(parties.notifications.at(-1)).toMatchObject({ event: 'credential_failure' })
+    expect(stores.keyCount()).toBe(4)
   })
 
   test('needs a refresh token', async () => {
@@ -350,6 +371,42 @@ describe('deferred issuance', () => {
     await wallet.cancelDeferred(deferred[0]?.id ?? '')
     expect(await wallet.checkDeferred()).toEqual({ changed: false, deferred: [] })
     expect(await wallet.listHistory()).toMatchObject([{ status: 'cancelled' }])
+    expect(stores.keyCount()).toBe(0)
+  })
+
+  /** Runs `action` when the issuer has issued a deferred credential, and the wallet didn't save it yet. */
+  const beforeSaving = (action: () => Promise<void>) => {
+    const { fetch } = parties.app
+    parties.app.fetch = async (request, ...rest) => {
+      const response = await fetch(request, ...rest)
+      if (request.url.endsWith('/deferred')) await action()
+      return response
+    }
+  }
+
+  test('does not add a credential that is cancelled while it is checked', async () => {
+    await requestPid(1)
+    const { deferred } = await wallet.checkDeferred()
+    beforeSaving(() => wallet.cancelDeferred(deferred[0]?.id ?? ''))
+    wait(6)
+    expect(await wallet.checkDeferred()).toEqual({ changed: false, deferred: [] })
+    expect(await wallet.listCredentials()).toEqual([])
+    expect(await wallet.listHistory()).toMatchObject([{ status: 'cancelled' }])
+    expect(parties.notifications).toMatchObject([{ event: 'credential_deleted' }])
+    expect(stores.keyCount()).toBe(0)
+  })
+
+  test('does not bring back a credential that is deleted while its deferred renewal is checked', async () => {
+    parties.settings.refreshTokens = true
+    await receivePid()
+    const id = (await wallet.listCredentials())[0]?.id ?? ''
+    parties.settings.deferSeconds = 1
+    await wallet.renewCredential(id)
+    beforeSaving(() => wallet.deleteCredential(id))
+    wait(6)
+    expect(await wallet.checkDeferred()).toEqual({ changed: false, deferred: [] })
+    expect(await wallet.listCredentials()).toEqual([])
+    expect(parties.notifications).toMatchObject([{ event: 'credential_accepted' }, { event: 'credential_deleted' }])
     expect(stores.keyCount()).toBe(0)
   })
 

@@ -20,13 +20,13 @@ export function PasteLink(props: {
   return (
     <Sheet title="Paste a link" onClose={onClose} busy={pending}>
       <form onSubmit={submit} className="space-y-4">
-        <Field label="Link from an issuer or verifier">
+        <Field label="Link from an issuer or verifier, or the address of an issuer">
           <textarea
             className={`${INPUT} break-all`}
             rows={5}
             value={input}
             onChange={(event) => setInput(event.target.value)}
-            placeholder="openid4vp://… or openid-credential-offer://…"
+            placeholder="openid4vp://…, openid-credential-offer://… or https://…"
             required
           />
         </Field>

@@ -230,6 +230,12 @@ export async function createTestParties(options: TestPartiesOptions) {
     validity: '30d',
     /** Ask for a presentation in place of signing in. */
     presentationDuringIssuance: false,
+    /** Let users sign in to get a credential. Otherwise they need an offer with a pre-authorized code. */
+    signIn: true,
+    /** Name another authorization server first, which only knows pre-authorized codes. */
+    otherAuthorizationServer: false,
+    /** Also describe a credential in a format that the wallet doesn't know. */
+    unknownFormat: false,
   }
   /** The payloads of the attestations that were accepted. */
   const attestations: { wallet: JWTPayload[]; key: JWTPayload[] } = { wallet: [], key: [] }
@@ -479,6 +485,7 @@ export async function createTestParties(options: TestPartiesOptions) {
     .get('/.well-known/openid-credential-issuer/issuer', async (c) => {
       const metadata = {
         credential_issuer: issuerUrl,
+        ...(settings.otherAuthorizationServer ? { authorization_servers: [`${baseUrl}/other`, issuerUrl] } : {}),
         credential_endpoint: `${issuerUrl}/credential`,
         nonce_endpoint: `${issuerUrl}/nonce`,
         notification_endpoint: `${issuerUrl}/notification`,
@@ -565,6 +572,15 @@ export async function createTestParties(options: TestPartiesOptions) {
             proof_types_supported: { jwt: { proof_signing_alg_values_supported: ['ES256'] } },
             credential_metadata: { display: [{ name: 'Test PID (mdoc)', locale: 'en' }] },
           },
+          ...(settings.unknownFormat
+            ? {
+                'pid-unknown': {
+                  format: 'unknown',
+                  cryptographic_binding_methods_supported: ['jwk'],
+                  credential_metadata: { display: [{ name: 'Test PID (unknown)', locale: 'en' }] },
+                },
+              }
+            : {}),
         },
         issuer_info: [await trust.registrationCertificate('Registered Issuer', 'issuer')],
       }
@@ -594,8 +610,12 @@ export async function createTestParties(options: TestPartiesOptions) {
         issuer: issuerUrl,
         token_endpoint: `${issuerUrl}/token`,
         response_types_supported: ['code'],
-        grant_types_supported: ['refresh_token', PRE_AUTHORIZED_CODE_GRANT, 'authorization_code'],
-        authorization_endpoint: `${issuerUrl}/authorize`,
+        grant_types_supported: [
+          'refresh_token',
+          PRE_AUTHORIZED_CODE_GRANT,
+          ...(settings.signIn ? ['authorization_code'] : []),
+        ],
+        ...(settings.signIn ? { authorization_endpoint: `${issuerUrl}/authorize` } : {}),
         ...(settings.pushedAuthorizationRequests
           ? { pushed_authorization_request_endpoint: `${issuerUrl}/par`, require_pushed_authorization_requests: true }
           : {}),
@@ -609,6 +629,13 @@ export async function createTestParties(options: TestPartiesOptions) {
         client_attestation_signing_alg_values_supported: ['ES256'],
         client_attestation_pop_signing_alg_values_supported: ['ES256'],
         ...(settings.challengeEndpoint ? { challenge_endpoint: `${issuerUrl}/challenge` } : {}),
+      })
+    )
+    .get('/.well-known/oauth-authorization-server/other', (c) =>
+      c.json({
+        issuer: `${baseUrl}/other`,
+        token_endpoint: `${baseUrl}/other/token`,
+        grant_types_supported: [PRE_AUTHORIZED_CODE_GRANT],
       })
     )
     .get('/.well-known/jwt-vc-issuer/issuer', (c) =>

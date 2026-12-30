@@ -131,6 +131,7 @@ async function handleStep(options: {
 
   try {
     const view = await wallet.receiveRequest(uri)
+    if (view.type === 'issuer') throw new Error('Not a request')
     if (view.type === 'presentation') {
       facts.refused = !view.satisfiable
       facts['no-data'] = view.satisfiable

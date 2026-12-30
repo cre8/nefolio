@@ -1,5 +1,5 @@
 import { QueryClientProvider, useMutation } from '@tanstack/react-query'
-import { type RequestView, unwrap } from '@wallet/client'
+import { issuerOffer, type RequestView, unwrap } from '@wallet/client'
 import { StatusBar } from 'expo-status-bar'
 import History from 'lucide-react-native/icons/history'
 import ScanLine from 'lucide-react-native/icons/scan-line'
@@ -14,6 +14,7 @@ import { Credentials } from './credentials.tsx'
 import { registerCredentials } from './dc-api.ts'
 import { DeferredCredentials } from './deferred.tsx'
 import { Activity } from './history.tsx'
+import { IssuerSheet } from './issuer-sheet.tsx'
 import { type IncomingLink, useIncomingLink } from './links.ts'
 import { queryClient } from './query-client.ts'
 import { PasteLink, Scanner } from './receive-request.tsx'
@@ -112,6 +113,7 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
     setSheet(next)
   }
   const close = () => open(undefined)
+  const issuer = request?.view.type === 'issuer' ? request.view : undefined
 
   return (
     <View style={{ flex: 1 }}>
@@ -158,7 +160,7 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
         )}
       </View>
       {/* What was scanned or opened, as there is no sheet for it then */}
-      {!sheet && receive.error && (
+      {!sheet && !request && receive.error && (
         <View style={styles.error}>
           <ErrorMessage error={receive.error} />
         </View>
@@ -210,7 +212,19 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
         />
       )}
       {response && <AuthorizationResponse url={response} onClose={() => setResponse(undefined)} />}
-      {request && (
+      {issuer && (
+        <IssuerSheet
+          view={issuer}
+          onPick={(configurationId) => mutate({ input: issuerOffer(issuer, configurationId) })}
+          onClose={() => {
+            close()
+            setRequest(undefined)
+          }}
+          pending={receive.isPending}
+          error={receive.error}
+        />
+      )}
+      {request && request.view.type !== 'issuer' && (
         <RequestSheet
           key={request.view.id}
           request={request.view}
