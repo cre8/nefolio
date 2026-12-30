@@ -52,23 +52,32 @@ test('passes on why a request failed', async () => {
   await expect(limitedFetch(fetch, url, {})).rejects.toBe(failure)
 })
 
-test('an image that is too large or fails is left out', async () => {
+test('an image that can not be loaded or says it is too large is left out', async () => {
   vi.spyOn(console, 'warn').mockImplementation(() => {})
-  const { sent, fetch } = endless({ headers: { 'Content-Type': 'image/png' } })
-  expect(await fetchImage(fetch, url)).toBeUndefined()
-  expect(sent.cancelled).toBe(true)
-  expect(
-    await fetchImage(
-      answers(() => Promise.reject(new TypeError('fetch failed'))),
-      url
-    )
-  ).toBeUndefined()
-  const image = await fetchImage(
-    answers(() => new Response('png', { headers: { 'Content-Type': 'image/png' } })),
-    url
-  )
+  const large = endless({ headers: { 'Content-Type': 'image/png', 'Content-Length': '1000000000' } })
+  expect(await fetchImage(large.fetch, url)).toBeUndefined()
+  expect(large.sent.cancelled).toBe(true)
+  const missing = endless({ status: 404 })
+  expect(await fetchImage(missing.fetch, url)).toBeUndefined()
+  expect(missing.sent.cancelled).toBe(true)
+  const failing = answers(() => Promise.reject(new TypeError('fetch failed')))
+  expect(await fetchImage(failing, url)).toBeUndefined()
+})
+
+test('passes an image on without keeping it in memory, and cuts it off when it is too large', async () => {
+  const png = answers(() => new Response('png', { headers: { 'Content-Type': 'image/png' } }))
+  const image = await fetchImage(png, url)
   expect(image?.headers.get('content-type')).toBe('image/png')
   expect(await image?.text()).toBe('png')
+
+  const { sent, fetch } = endless({ headers: { 'Content-Type': 'image/png' } })
+  const large = await fetchImage(fetch, url)
+  await new Promise((resolve) => setTimeout(resolve))
+  // Nobody read it yet
+  expect(sent.bytes).toBeLessThan(512 * 1024)
+  await expect(large?.arrayBuffer()).rejects.toThrow('The image is larger than 5120 KB')
+  expect(sent.cancelled).toBe(true)
+  expect(sent.bytes).toBeLessThan(6 * 1024 * 1024)
 })
 
 test('does not read an authorization page without an end', async () => {

@@ -28,13 +28,34 @@ export async function limitedFetch(
   }
 }
 
-/** An image of a credential, or `undefined` when it can't be loaded. Then the card is shown without it. */
+/**
+ * An image of a credential, or `undefined` when it can't be loaded. Then the card is shown without it. Only passed on and not
+ * kept in memory, as a user can ask for many at once. So one that turns out to be too large on the way is cut off.
+ */
 export async function fetchImage(fetch: WalletFetch, url: string): Promise<Response | undefined> {
   try {
-    const response = await limitedFetch(fetch, url, { headers: { Accept: 'image/*' } }, MAX_IMAGE_BYTES)
-    return response.ok ? response : undefined
+    const init = { headers: { Accept: 'image/*' } }
+    const response = (await fetch(url, init, { type: 'jwks' })) as unknown as Response
+    const { ok, headers, body } = response
+    if (!ok || !body || Number(headers.get('content-length')) > MAX_IMAGE_BYTES) {
+      body?.cancel().catch(() => {})
+      return undefined
+    }
+    const type = headers.get('content-type')
+    return new Response(body.pipeThrough(atMost(MAX_IMAGE_BYTES)), { headers: type ? { 'Content-Type': type } : {} })
   } catch (error) {
     console.warn(`Could not load the image ${url}: ${error instanceof Error ? error.message : error}`)
     return undefined
   }
+}
+
+function atMost(maxBytes: number) {
+  let bytes = 0
+  return new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+    transform(chunk, controller) {
+      bytes += chunk.length
+      if (bytes > maxBytes) controller.error(new Error(`The image is larger than ${maxBytes / 1024} KB`))
+      else controller.enqueue(chunk)
+    },
+  })
 }
