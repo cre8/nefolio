@@ -16,6 +16,7 @@ import {
   resultMessage,
   selectedFor,
   toggleCredential,
+  transactionIssuers,
   unwrap,
 } from '@wallet/client'
 import * as WebBrowser from 'expo-web-browser'
@@ -254,7 +255,7 @@ function Presentation(props: {
         </Panel>
       )}
       <Party label="Requested by" party={request.verifier} website={request.website} />
-      <Transactions transactions={request.transactions} />
+      <Transactions transactions={request.transactions} issuers={transactionIssuers(request, { selection, choices })} />
       {!request.satisfiable && (
         <Panel>
           <Text weight="600">You don't have a matching credential</Text>

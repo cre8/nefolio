@@ -8,6 +8,7 @@ import {
   resultMessage,
   selectedFor,
   toggleCredential,
+  transactionIssuers,
   unwrap,
 } from '@wallet/client'
 import type {
@@ -250,7 +251,7 @@ function Presentation(props: {
   return (
     <>
       <Party label="Requested by" party={request.verifier} website={request.website} />
-      <Transactions transactions={request.transactions} />
+      <Transactions transactions={request.transactions} issuers={transactionIssuers(request, { selection, choices })} />
       {!request.satisfiable && (
         <Panel>
           <p className="font-semibold">You don't have a matching credential</p>

@@ -91,6 +91,51 @@ test('declines a request', async ({ page, authenticator }) => {
   await expect(sheet(page, 'Request declined').getByText('Asked for, but not shared')).toBeVisible()
 })
 
+test('answers a request that it asks for with POST', async ({ page }) => {
+  await receive(page)
+  await openLink(page, await request('post'))
+  await sheet(page, 'Share your data?').getByRole('button', { name: 'Share' }).click()
+  await expect(sheet(page, 'Shared')).toBeVisible()
+})
+
+test('confirms a payment with a card, and marks what its issuer says', async ({ page }) => {
+  await receive(page, 'card')
+  await expect(credentials(page, 'Test payment card, SD-JWT VC')).toBeVisible()
+  await openLink(page, await request('payment&card'))
+
+  const asked = sheet(page, 'Confirm payment?')
+  await expect(asked.getByText('€49.99', { exact: true })).toBeVisible()
+  await expect(asked.getByText('to Example Shop')).toBeVisible()
+  // The words of the wallet stay, also where the issuer has its own
+  await expect(asked.getByText('Transaction ID', { exact: true })).toBeVisible()
+  await expect(asked.getByText('The issuer calls it “Order”')).toBeVisible()
+  await expect(asked.getByText('Note from the issuer of your credential')).toBeVisible()
+  await expect(asked.getByText('“Card payment”')).toBeVisible()
+  await expect(asked.getByText('Last digits')).toBeVisible()
+  await expect(asked.getByText('may not accept it')).toHaveCount(0)
+  await asked.getByRole('button', { name: 'Confirm', exact: true }).click()
+  await expect(sheet(page, 'Confirmed')).toBeVisible()
+})
+
+for (const { title, credential, options, warning } of [
+  {
+    title: 'is not meant for it',
+    credential: 'card',
+    options: 'login&card',
+    warning: "doesn't allow it to confirm this (action)",
+  },
+  { title: 'says nothing about it', credential: '', options: 'payment', warning: "doesn't say what it can confirm" },
+]) {
+  test(`warns before a transaction is confirmed with a credential that ${title}`, async ({ page }) => {
+    await receive(page, credential)
+    await openLink(page, await request(options))
+    const asked = page.getByRole('dialog', { name: /^Confirm / })
+    await expect(asked.getByText(warning)).toBeVisible()
+    await asked.getByRole('button', { name: 'Confirm', exact: true }).click()
+    await expect(sheet(page, 'Confirmed')).toBeVisible()
+  })
+}
+
 test('says what is wrong with a broken request', async ({ page }) => {
   const paste = sheet(page, 'Paste a link')
 

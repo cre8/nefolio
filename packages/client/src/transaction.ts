@@ -1,5 +1,13 @@
-import type { RequestView, Transaction } from '@wallet/core'
-import { claimLabel, claimText } from './format.ts'
+import type {
+  PresentationOption,
+  PresentationSelection,
+  PresentationView,
+  RequestView,
+  Transaction,
+  TransactionType,
+} from '@wallet/core'
+import { claimLabel, claimText, issuerLabel, issuerText } from './format.ts'
+import { selectedFor } from './selection.ts'
 
 type Payment = Extract<Transaction, { type: 'urn:eudi:sca:payment:1' }>['payload']
 
@@ -9,7 +17,14 @@ export interface TransactionDescription {
   headline: string
   detail?: string
   /** Everything else that is confirmed. Nothing may be left out, as the user signs it. */
-  rows: { label: string; value: string }[]
+  rows: TransactionRow[]
+}
+
+export interface TransactionRow {
+  label: string
+  value: string
+  /** What the issuer of the credential calls it. Only shown next to the `label`, as it can say anything. */
+  issuerLabel?: string
 }
 
 const LABELS: Record<string, string> = {
@@ -80,55 +95,111 @@ function valueText(path: string, value: unknown, currency?: string): string {
   return claimText(value)
 }
 
-function rowsOf(payload: object, shown: string[], currency?: string, parents: string[] = []) {
-  return Object.entries(payload).flatMap(([name, value]): TransactionDescription['rows'] => {
+/** `root` is where the payload is in the transaction, for the labels of the issuer. */
+interface RowOptions {
+  issuer?: TransactionType
+  root?: string[]
+  currency?: string
+}
+
+function rowsOf(payload: object, shown: string[], options: RowOptions, parents: string[] = []): TransactionRow[] {
+  const { issuer, root = ['payload'], currency } = options
+  return Object.entries(payload).flatMap(([name, value]): TransactionRow[] => {
     const path = [...parents, name].join('.')
     if (value === undefined || shown.includes(path)) return []
-    if (typeof value === 'object') return rowsOf(value, shown, currency, [...parents, name])
-    return [{ label: LABELS[path] ?? claimLabel(name), value: valueText(path, value, currency) }]
+    if (typeof value === 'object') return rowsOf(value, shown, options, [...parents, name])
+    const theirs = issuerLabel(issuer?.claimLabels, [...root, ...parents, name])
+    return [
+      {
+        label: LABELS[path] ?? claimLabel(name),
+        value: valueText(path, value, currency),
+        ...(theirs ? { issuerLabel: theirs } : {}),
+      },
+    ]
   })
 }
 
-function describePayment(payload: Payment) {
+function describePayment(payload: Payment, options: RowOptions) {
   const { amount, currency, payee, recurrence } = payload
   const repeats = recurrence ? `, ${FREQUENCIES[recurrence.frequency].toLowerCase()}` : ''
   return {
     headline: money(amount, currency),
     detail: `to ${payee.name}${repeats}`,
-    rows: rowsOf(payload, ['amount', 'currency', 'payee.name', 'recurrence.frequency'], currency),
+    rows: rowsOf(payload, ['amount', 'currency', 'payee.name', 'recurrence.frequency'], { ...options, currency }),
   }
 }
 
-export function describeTransaction({ type, payload }: Transaction): TransactionDescription {
+/** The wallet says itself what is confirmed. `issuer` only adds what the issuer calls the other values. */
+export function describeTransaction({ type, payload }: Transaction, issuer?: TransactionType): TransactionDescription {
+  const options = { issuer }
   switch (type) {
     case 'urn:eudi:sca:payment:1':
-      return { title: payload.recurrence ? 'Recurring payment' : 'Payment', ...describePayment(payload) }
+      return { title: payload.recurrence ? 'Recurring payment' : 'Payment', ...describePayment(payload, options) }
     case 'urn:eudi:sca:login_risk_transaction:1':
       return {
         title: 'Action',
         headline: payload.action,
         detail: payload.service,
-        rows: rowsOf(payload, ['action', 'service']),
+        rows: rowsOf(payload, ['action', 'service'], options),
       }
     case 'urn:eudi:sca:account_access:1':
       return {
         title: 'Account access',
         headline: payload.description ?? 'Access to your account',
         detail: payload.aisp && `for ${payload.aisp.brand_name}`,
-        rows: rowsOf(payload, ['description', 'aisp.brand_name']),
+        rows: rowsOf(payload, ['description', 'aisp.brand_name'], options),
       }
     case 'urn:eudi:sca:emandate:1': {
       const { payment_payload, purpose, ...mandate } = payload
-      const payment = payment_payload && describePayment(payment_payload)
+      const payment =
+        payment_payload && describePayment(payment_payload, { issuer, root: ['payload', 'payment_payload'] })
       const detail = payment && purpose ? `${payment.headline} ${payment.detail}` : payment?.detail
       return {
         title: 'Mandate',
         headline: purpose ?? payment?.headline ?? '',
         detail,
-        rows: [...rowsOf(mandate, []), ...(payment?.rows ?? [])],
+        rows: [...rowsOf(mandate, [], options), ...(payment?.rows ?? [])],
       }
     }
   }
+}
+
+/** What the issuer of the credential that confirms a transaction says about it. */
+export interface TransactionIssuer {
+  type?: TransactionType
+  title?: string
+  hint?: string
+  /** Shown before the user confirms, when the credential may not be meant for this. */
+  warning?: string
+}
+
+function issuerOf(transaction: Transaction, { name, transactionTypes }: PresentationOption): TransactionIssuer {
+  const kind = describeTransaction(transaction).title.toLowerCase()
+  if (!transactionTypes) {
+    return { warning: `The issuer of “${name}” doesn't say what it can confirm. The verifier may not accept it.` }
+  }
+  const type = transactionTypes.find((other) => other.type === transaction.type)
+  if (!type) {
+    return {
+      warning: `The issuer of “${name}” doesn't allow it to confirm this (${kind}). The verifier will probably not accept it.`,
+    }
+  }
+  return { type, title: issuerText(type.title), hint: issuerText(type.hint) }
+}
+
+/** For each transaction of a request, by the credential that confirms it with this selection. */
+export function transactionIssuers(
+  { transactions = [], transactionQueries = [], queries, choices: alternatives }: PresentationView,
+  { selection = {}, choices = [] }: Pick<PresentationSelection, 'selection' | 'choices'>
+): (TransactionIssuer | undefined)[] {
+  const presented = new Set(alternatives.flatMap((queryIds, index) => queryIds[choices[index] ?? 0] ?? []))
+  return transactions.map((transaction, index) => {
+    // The same one as in the wallet: the first that is presented
+    const queryId = transactionQueries[index]?.find((id) => presented.has(id))
+    const query = queries.find((query) => query.queryId === queryId)
+    const [option] = query ? selectedFor(query, selection) : []
+    return option && issuerOf(transaction, option)
+  })
 }
 
 /** The words for a presentation: with a transaction the user does more than sharing data. */

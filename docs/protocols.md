@@ -225,14 +225,45 @@ requires of every wallet:
   query that a transaction refers to, also when the verifier accepts several.
 - The activity keeps what was confirmed, with the amount and the payee.
 
-**Two things differ from TS12**, to make testing easier:
+**Three things differ from TS12**, to make testing easier:
 
-- Any SD-JWT VC can confirm a transaction, such as a PID. TS12 only allows credentials whose type metadata says so. The
-  wallet doesn't read that metadata, so it also uses its own labels in place of those of the issuer.
+- Any SD-JWT VC can confirm a transaction, such as a PID. TS12 only allows credentials whose [type metadata](#type-metadata)
+  has the type in `transaction_data_types`. For any other, the wallet shows a warning before you confirm, and leaves the
+  decision to you.
+- The labels of the issuer never replace those of the wallet, as they could say something else than what is confirmed. The
+  wallet shows what the issuer calls a value below it, and `transaction_title` and `security_hint` as a note from the issuer.
+  The amount, the payee and the buttons always have the words of the wallet, so `affirmative_action_label` and
+  `denial_action_label` are not used. Nothing is left out, whatever `visualisation` says.
 - `amr` always claims possession and inherence, both as `other`. A passkey doesn't tell whether the user was verified with a
   fingerprint, a face or a PIN.
 
-To try it, use `curl "http://localhost:3100/request?signed&payment"`.
+To try it, use `curl "http://localhost:3100/request?signed&payment"`. With `curl "http://localhost:3100/offer?card"` you get a
+payment card, whose type metadata allows payments: compare `/request?signed&payment&card` with `/request?signed&login&card`.
+
+## Type metadata
+
+When the `vct` of an SD-JWT VC is an `https` URL, the wallet loads the type metadata from there
+([draft 28](https://www.ietf.org/archive/id/draft-ietf-oauth-sd-jwt-vc-28.html#section-5), which has no `.well-known` address
+for it any more). It is used for:
+
+- The name, look and description of the credential, when the metadata of the issuer has none. Only the `simple` rendering, not
+  SVG templates.
+- The names of claims that the metadata of the issuer doesn't name.
+- Which transactions the credential can confirm, see [Confirming a transaction](#confirming-a-transaction).
+
+**When it is loaded**: when a credential is received or renewed, after you accepted it. The wallet keeps what it needs from it
+with the credential, and that is the only cache. It never loads it for a request, as the issuer would learn when you use the
+credential. An offer therefore doesn't show it yet.
+
+**What can go wrong**:
+
+- A document that is not what `vct#integrity`, `extends#integrity` or the hash of another document that it refers to says: the
+  credential is refused. So is a type that extends itself. An image with a wrong hash is left out.
+- It can't be loaded, is larger than 1 MB, is for another `vct`, or extends more than four others: the credential is accepted
+  without any of it. That is also the case when a type that it extends can't be loaded, such as one with a URN.
+
+The wallet doesn't check the claims against the metadata (`mandatory` and `sd`), and doesn't load the schemas of transactions,
+as it has its own.
 
 ## Encryption
 

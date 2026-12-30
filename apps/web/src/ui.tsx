@@ -276,7 +276,7 @@ export function ClaimNames({ format, claims }: { format: CredentialFormatId; cla
   )
 }
 
-const Warning = ({ children }: { children: string }) => (
+export const Warning = ({ children }: { children: string }) => (
   <p className="flex gap-3 rounded-2xl bg-warn p-4 text-on-warn text-sm">
     <CircleAlert size={20} className="shrink-0" />
     {children}
