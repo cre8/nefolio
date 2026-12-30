@@ -48,6 +48,11 @@ button {
   margin: 0.25rem 0;
 }
 
-#open {
+#open,
+#get {
   margin-top: 0.5rem;
+}
+
+#version {
+  margin: 0.75rem 0 0;
 }

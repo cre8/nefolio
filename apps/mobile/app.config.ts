@@ -21,6 +21,8 @@ const config: ExpoConfig = {
   android: {
     // Also in `apps/api/src/android.ts`
     package: 'dev.eudiwallet.nefolio',
+    // Only the workflow sets it, see .github/workflows/android.yml
+    versionCode: process.env.BUILD_NUMBER ? Number(process.env.BUILD_NUMBER) : undefined,
     adaptiveIcon: {
       foregroundImage: './assets/icon-foreground.png',
       monochromeImage: './assets/icon-monochrome.png',

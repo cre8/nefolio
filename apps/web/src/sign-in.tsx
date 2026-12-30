@@ -56,6 +56,11 @@ export function SignIn() {
           For testing issuers and verifiers only. Keys are kept on the server without protection, so don't add real
           credentials.
         </p>
+        <p className="text-center text-sm">
+          <a href="/get" className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">
+            What it can do, and the app and extension
+          </a>
+        </p>
       </div>
     </main>
   )

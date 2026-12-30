@@ -23,7 +23,10 @@ document.querySelector('form')?.addEventListener('submit', async (event) => {
   message.textContent = 'Saved'
 })
 
-element('open').addEventListener('click', async () => {
-  await chrome.tabs.create({ url: (await getSettings()).walletUrl })
+const openWallet = async (/** @type {string} */ path) => {
+  await chrome.tabs.create({ url: (await getSettings()).walletUrl + path })
   window.close()
-})
+}
+element('open').addEventListener('click', () => openWallet('/'))
+element('get').addEventListener('click', () => openWallet('/get'))
+element('version').textContent = `Version ${chrome.runtime.getManifest().version}`

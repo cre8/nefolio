@@ -1,10 +1,13 @@
 name: Android app
 
+# Builds the app, and publishes it with the browser extension as a release. The page `/get` of the wallet links to the latest
+
 on:
   push:
     branches: [main]
     paths:
       - apps/mobile/**
+      - apps/extension/**
       - packages/client/**
       - packages/core/**
       - pnpm-lock.yaml
@@ -22,8 +25,12 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      signed: ${{ steps.sign.outputs.signed }}
     env:
       EXPO_NO_TELEMETRY: "1"
+      # Android only installs an update when this number is not lower. Both the prebuild and the build read it
+      BUILD_NUMBER: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -70,3 +77,32 @@ jobs:
         with:
           name: nefolio
           path: nefolio.apk
+
+  # A job of its own, so that the build with all its dependencies can't write to the repository
+  release:
+    needs: build
+    if: needs.build.outputs.signed && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      BUILD_NUMBER: ${{ github.run_number }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: nefolio
+      - name: Pack the extension
+        run: scripts/pack-extension.sh "$BUILD_NUMBER"
+      # The page `/get` depends on the names of the files
+      - name: Publish
+        run: |
+          tag="build-$BUILD_NUMBER"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" nefolio.apk nefolio-extension.zip --clobber
+          else
+            gh release create "$tag" nefolio.apk nefolio-extension.zip --latest --target "$GITHUB_SHA" \
+              --title "Build $BUILD_NUMBER" \
+              --notes "The Android app and the browser extension, for testing only. How to install them: https://nefolio.eudi-wallet.dev/get"
+          fi

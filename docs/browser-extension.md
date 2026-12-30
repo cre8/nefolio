@@ -4,11 +4,15 @@
 
 ## Install it
 
-It has no build step:
+1. Download it from <https://nefolio.eudi-wallet.dev/get>, and unzip it to a folder that you keep.
+2. Open `chrome://extensions`, and turn on **Developer mode**.
+3. Choose **Load unpacked**, and select the folder `nefolio-extension`.
+4. Reload the pages that are already open.
 
-1. Open `chrome://extensions`, and turn on **Developer mode**.
-2. Choose **Load unpacked**, and select the folder `apps/extension`.
-3. Reload the pages that are already open.
+It doesn't update by itself. Replace the folder with the one of the latest build, and reload the extension in
+`chrome://extensions`. If the folder is in the same place, it keeps its settings.
+
+To work on it, select `apps/extension` instead. It has no build step.
 
 ## What it does
 

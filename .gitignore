@@ -16,6 +16,7 @@ apps/mobile/android
 apps/mobile/ios
 expo-env.d.ts
 *.keystore
+nefolio-extension.zip
 
 .claude/worktrees
 .claude/settings.local.json

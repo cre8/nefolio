@@ -1,8 +1,11 @@
+import Constants from 'expo-constants'
 import LogOut from 'lucide-react-native/icons/log-out'
 import { View } from 'react-native'
 import { auth, WALLET_URL } from './api.ts'
 import { unregisterCredentials } from './dc-api.ts'
 import { Button, Link, Panel, Row, Text } from './ui.tsx'
+
+const { version, android } = Constants.expoConfig ?? {}
 
 export function Settings() {
   return (
@@ -15,6 +18,16 @@ export function Settings() {
           settings of the web version.
         </Text>
         <Link url={WALLET_URL}>Open the web version</Link>
+      </Panel>
+      <Panel>
+        <Text weight="600">This app</Text>
+        <Text size="sm">
+          Version {version}, {android?.versionCode ? `build ${android.versionCode}` : 'not a published build'}
+        </Text>
+        <Text size="sm" color="muted">
+          It doesn't update by itself. The download page has the latest build, and the browser extension.
+        </Text>
+        <Link url={`${WALLET_URL}/get`}>Open the download page</Link>
       </Panel>
       <Panel>
         <Text weight="600">For testing only</Text>
