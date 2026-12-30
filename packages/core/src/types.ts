@@ -24,6 +24,12 @@ export interface WalletCrypto extends Pick<CallbackContext, 'hash' | 'generateRa
   verify(options: { alg: string; publicJwk: Jwk; data: Uint8Array; signature: Uint8Array }): Promise<boolean>
   /** A key for responses that are encrypted with ECDH-ES. It is never stored. */
   createDecryptionKey(): Promise<{ publicJwk: Jwk; decrypt(jwe: string): Promise<string> }>
+  /** Encrypts with HPKE (RFC 9180) in the base mode: DHKEM(P-256, HKDF-SHA256), HKDF-SHA256 and AES-128-GCM. */
+  sealHpke(options: {
+    recipientJwk: Jwk
+    info: Uint8Array
+    plaintext: Uint8Array
+  }): Promise<{ enc: Uint8Array; ciphertext: Uint8Array }>
 }
 
 /**
@@ -175,7 +181,10 @@ export interface DeferredCredential {
 }
 
 /** Those of OpenID4VP 1.0 Appendix A.1, without requests that are signed more than once. */
-export type DcApiProtocol = 'openid4vp-v1-signed' | 'openid4vp-v1-unsigned'
+export type OpenId4VpDcApiProtocol = 'openid4vp-v1-signed' | 'openid4vp-v1-unsigned'
+
+/** The other one is for mdocs only (ISO/IEC TS 18013-7:2025 Annex C). */
+export type DcApiProtocol = OpenId4VpDcApiProtocol | 'org-iso-mdoc'
 
 /** One of the requests that a website passed to the Digital Credentials API. */
 export interface DcApiRequest {
@@ -186,9 +195,37 @@ export interface DcApiRequest {
 }
 
 /** What the Digital Credentials API returns to the website. */
-export interface DcApiResponse {
-  protocol: DcApiProtocol
-  data: Record<string, unknown>
+export type DcApiResponse =
+  | { protocol: OpenId4VpDcApiProtocol; data: Record<string, unknown> }
+  | { protocol: 'org-iso-mdoc'; data: { response: string } }
+
+/** A presentation that was requested with OpenID4VP, over a link or the Digital Credentials API. */
+export interface OpenId4VpRequest {
+  type: 'presentation'
+  /** The verified request. A request object is one-time, so it is not fetched again on approval. */
+  request: Openid4vpAuthorizationRequest | Openid4vpAuthorizationRequestDcApi
+  clientId: string
+  /** Set when it came over the Digital Credentials API. The client then delivers the response. */
+  dcApi?: { protocol: OpenId4VpDcApiProtocol; origin: string }
+  view: PresentationView
+  /** The authorization that waits for this presentation, when an issuer asked for it before issuing a credential. */
+  authorizationId?: string
+}
+
+/** A presentation that a website requested with the protocol `org-iso-mdoc`. The protocol is what tells it apart. */
+export interface IsoMdocRequest {
+  type: 'presentation'
+  /** The verified request as it was sent, as both sides sign a hash of these texts. */
+  request: IsoMdocRequestData
+  dcApi: { protocol: 'org-iso-mdoc'; origin: string }
+  view: PresentationView
+  authorizationId?: undefined
+}
+
+/** Both are CBOR in base64url. */
+export interface IsoMdocRequestData {
+  deviceRequest: string
+  encryptionInfo: string
 }
 
 export type PendingRequest = { id: string; createdAt: number } & (
@@ -210,17 +247,8 @@ export type PendingRequest = { id: string; createdAt: number } & (
       pkceCodeVerifier?: string
       redirectUri: string
     }
-  | {
-      type: 'presentation'
-      /** The verified request. A request object is one-time, so it is not fetched again on approval. */
-      request: Openid4vpAuthorizationRequest | Openid4vpAuthorizationRequestDcApi
-      clientId: string
-      /** Set when it came over the Digital Credentials API. The client then delivers the response. */
-      dcApi?: { protocol: DcApiProtocol; origin: string }
-      view: PresentationView
-      /** The authorization that waits for this presentation, when an issuer asked for it before issuing a credential. */
-      authorizationId?: string
-    }
+  | OpenId4VpRequest
+  | IsoMdocRequest
 )
 
 /** Persistence for a single user. */

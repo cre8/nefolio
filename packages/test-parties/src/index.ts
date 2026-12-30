@@ -16,8 +16,18 @@ import {
 } from 'jose'
 import { decodeAttestation } from './attestation.ts'
 import { dnsName } from './certificate.ts'
+import {
+  createIsoMdocRequest,
+  type IsoMdocRequestOptions,
+  type IsoMdocSession,
+  type Reader,
+  verifyIsoMdocResponse,
+} from './iso-mdoc.ts'
 import { createMdocIssuer, MDOC_NAMESPACE, MDOC_PID, verifyDeviceResponse } from './mdoc.ts'
 import { createTrustInfrastructure, organization, type TrustListId } from './trust.ts'
+
+export { openHpke } from './hpke.ts'
+export { decryptIsoMdocResponse } from './iso-mdoc.ts'
 
 /**
  * A minimal issuer and verifier to test the wallet against. It is written with `jose` and `cbor2`, on purpose:
@@ -72,6 +82,11 @@ export interface DcApiRequestOptions extends Omit<PresentationRequestOptions, 'r
   /** The website that asks, by default that of the verifier. */
   origin?: string
   responseMode?: 'dc_api' | 'dc_api.jwt'
+}
+
+export interface IsoMdocOptions extends Partial<IsoMdocRequestOptions> {
+  /** Sign the request for each document, or with one signature for all of them. */
+  signed?: 'each' | 'all'
 }
 
 interface Presentation {
@@ -200,6 +215,16 @@ export async function createTestParties(options: TestPartiesOptions) {
   ])
   const issuerCertificate = await authorities.pid.issue(issuerKey.publicKey, organization('Test PID Issuer'), [host])
   const mdocIssuer = await createMdocIssuer(authorities.pid)
+  /** Who can sign requests for mdocs: the verifier, and another one that is trusted as well. */
+  const otherKey = await keyPair('other-key')
+  const readers = {
+    verifier: { privateKey: verifierKey.privateKey, certificate: verifierCertificate },
+    other: {
+      privateKey: otherKey.privateKey,
+      certificate: await authorities.access.issue(otherKey.publicKey, organization('Other Verifier'), [host]),
+    },
+  } satisfies Record<string, Reader>
+  const isoMdocSessions = new Map<string, IsoMdocSession>()
   const requestObjects = new Map<string, Record<string, unknown>>()
 
   const codes = new Map<string, { txCode?: string; configurationId: ConfigurationId; deferSeconds?: number }>()
@@ -485,8 +510,7 @@ export async function createTestParties(options: TestPartiesOptions) {
             query.format === 'mso_mdoc'
               ? verifyDeviceResponse(presentation, {
                   ...session,
-                  issuerCertificate: mdocIssuer.certificate,
-                  issuerKey: mdocIssuer.publicKey,
+                  issuer: mdocIssuer,
                   encryptionJwk: session.encrypted ? encryptionKey.publicJwk : undefined,
                 })
               : verifyPresentation(presentation, session, query.require_cryptographic_holder_binding !== false)
@@ -1080,7 +1104,40 @@ export async function createTestParties(options: TestPartiesOptions) {
     return { id, request: { protocol: 'openid4vp-v1-signed', data: { request } } }
   }
 
+  /** The same with the protocol `org-iso-mdoc`. */
+  async function createIsoMdocDcApiRequest({ signed, ...options }: IsoMdocOptions = {}) {
+    const { origin = new URL(baseUrl).origin, documents = [{}] } = options
+    const reader = faults.invalidRequestSignature ? { ...readers.verifier, privateKey: wrongKey } : readers.verifier
+    const { session, data } = await createIsoMdocRequest({
+      version: signed === 'all' ? '1.1' : '1.0',
+      ...options,
+      origin,
+      documents: signed === 'each' ? documents.map((document) => ({ reader, ...document })) : documents,
+      readerOfAll: signed === 'all' ? reader : undefined,
+    })
+    const id = randomId()
+    isoMdocSessions.set(id, session)
+    return { id, request: { protocol: 'org-iso-mdoc', data } }
+  }
+
+  async function completeIsoMdoc(session: IsoMdocSession, data: Record<string, unknown>): Promise<PresentationOutcome> {
+    const documents = await verifyIsoMdocResponse(data, session, mdocIssuer)
+    const presentations = documents.map((document, index) => ({ id: `document-${index + 1}`, ...document }))
+    const [first] = presentations
+    if (!first) throw new Error('No presentation')
+    const { id: _, ...result } = first
+    return { status: 'verified', encrypted: true, presentations, ...result }
+  }
+
   async function completeDcApi(id: string, data: Record<string, unknown>): Promise<PresentationOutcome> {
+    const isoMdocSession = isoMdocSessions.get(id)
+    if (isoMdocSession) {
+      isoMdocSessions.delete(id)
+      return completeIsoMdoc(isoMdocSession, data).catch((error: Error) => ({
+        status: 'invalid',
+        error: error.message,
+      }))
+    }
     const session = sessions.get(id)
     if (session?.outcome.status !== 'pending') throw new Error('Unknown session')
     session.outcome = await verifyResponse(data, session).catch((error: Error) => ({
@@ -1108,6 +1165,8 @@ export async function createTestParties(options: TestPartiesOptions) {
     createOffer,
     createPresentationRequest,
     createDcApiRequest,
+    createIsoMdocDcApiRequest,
+    readers,
     completeDcApi,
     outcome,
     faults,

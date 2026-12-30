@@ -24,7 +24,10 @@ export interface CredentialInfo {
 }
 
 /** What a presentation is bound to, so that it can't be used for another request. */
-export interface PresentationBinding {
+export type PresentationBinding = OpenId4VpBinding | IsoMdocBinding
+
+export interface OpenId4VpBinding {
+  type: 'openid4vp'
   keyId: string
   clientId: string
   nonce: string
@@ -35,6 +38,16 @@ export interface PresentationBinding {
   encryptionJwk?: Jwk
   /** More to sign with the key of an SD-JWT VC, to confirm a transaction. */
   claims?: Record<string, unknown>
+}
+
+/** For the protocol `org-iso-mdoc`, which is only for mdocs. */
+export interface IsoMdocBinding {
+  type: 'org-iso-mdoc'
+  keyId: string
+  /** The website. */
+  origin: string
+  /** As the website sent it, with the key that the response is encrypted to and a nonce. */
+  encryptionInfo: string
 }
 
 /** What a wallet does with credentials of one format. */

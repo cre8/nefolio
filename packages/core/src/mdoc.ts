@@ -38,7 +38,7 @@ const notUsed = (what: string) => () => {
   throw new Error(`The wallet does not use ${what}`)
 }
 
-/** ISO/IEC 18013-5 mdocs, presented as described in OpenID4VP 1.0 Appendix B.2. */
+/** ISO/IEC 18013-5 mdocs, presented as described in OpenID4VP 1.0 Appendix B.2, or for the protocol `org-iso-mdoc`. */
 export class MdocFormat implements CredentialFormat {
   private readonly options: { keys: KeyStore; crypto: WalletCrypto }
 
@@ -60,7 +60,7 @@ export class MdocFormat implements CredentialFormat {
           if (status === 'FAILED' && !COUNTRY_CHECK.test(check)) throw new Error(reason ?? check)
         },
       },
-      this.context()
+      createMdocContext(this.options)
     )
     return {
       type: mobileSecurityObject.docType,
@@ -109,7 +109,7 @@ export class MdocFormat implements CredentialFormat {
             },
           ],
         },
-        this.context(binding)
+        createMdocContext(this.options, binding?.keyId)
       )
       return response.encodedForOid4Vp
     })
@@ -121,10 +121,11 @@ export class MdocFormat implements CredentialFormat {
   }
 
   private async sessionTranscript(binding?: PresentationBinding): Promise<SessionTranscript> {
+    if (binding?.type === 'org-iso-mdoc') return isoMdocTranscript(binding, this.options.crypto)
     const jwkThumbprint = binding?.encryptionJwk && (await this.jwkThumbprint(binding.encryptionJwk))
     if (binding?.origin) {
       const { origin, nonce } = binding
-      return SessionTranscript.forOid4VpDcApi({ origin, nonce, jwkThumbprint }, this.context())
+      return SessionTranscript.forOid4VpDcApi({ origin, nonce, jwkThumbprint }, createMdocContext(this.options))
     }
     if (binding && !binding.responseUri) throw new Error('The request has no response_uri')
     return SessionTranscript.forOid4Vp(
@@ -134,64 +135,74 @@ export class MdocFormat implements CredentialFormat {
         responseUri: binding?.responseUri ?? '',
         jwkThumbprint,
       },
-      this.context()
+      createMdocContext(this.options)
     )
   }
 
   /** RFC 7638, for the EC and OKP keys that ECDH-ES can use. */
   private async jwkThumbprint({ crv, kty, x, y }: Jwk): Promise<Uint8Array> {
-    return this.hash(JSON.stringify({ crv, kty, x, y }))
+    return hash(this.options.crypto, JSON.stringify({ crv, kty, x, y }))
   }
+}
 
-  private async hash(data: Uint8Array | string, algorithm = 'sha-256'): Promise<Uint8Array> {
-    const input = typeof data === 'string' ? data : new Uint8Array(data).buffer
-    return this.options.crypto.hash(input, algorithm as Parameters<WalletCrypto['hash']>[1])
-  }
+/** What the parties of the protocol `org-iso-mdoc` sign. It has the website, and the key that the response is encrypted to. */
+export const isoMdocTranscript = (
+  { origin, encryptionInfo }: { origin: string; encryptionInfo: string },
+  crypto: WalletCrypto
+) =>
+  SessionTranscript.forIsoMdocDcApi({ origin, encryptionInfoBase64Url: encryptionInfo }, createMdocContext({ crypto }))
 
-  /** Signs with the key of the `binding`. Without one the signature is left empty. */
-  private context(binding?: PresentationBinding): MdocContext {
-    const { keys, crypto } = this.options
-    return {
-      fetch: notUsed('status lists'),
-      crypto: {
-        random: notUsed('random values for mdocs'),
-        digest: ({ digestAlgorithm, bytes }) => this.hash(bytes, digestAlgorithm.toLowerCase()),
-      },
-      cose: {
-        sign1: {
-          sign: async ({ toBeSigned }) => (binding ? keys.sign(binding.keyId, toBeSigned) : new Uint8Array(64)),
-          verify: async ({ toBeVerified, signature, key, algorithm }) => {
-            const alg = algorithm && JOSE_ALGORITHMS[algorithm]
-            if (!alg) return false
-            return crypto.verify({ alg, publicJwk: key.jwk as Jwk, data: toBeVerified, signature })
-          },
+const hash = (crypto: WalletCrypto, data: Uint8Array | string, algorithm = 'sha-256') =>
+  crypto.hash(
+    typeof data === 'string' ? data : new Uint8Array(data).buffer,
+    algorithm as Parameters<WalletCrypto['hash']>[1]
+  )
+
+/** What the library needs for mdocs. Signs with the key `keyId`. Without one the signature is left empty. */
+export function createMdocContext(
+  { crypto, keys }: { crypto: WalletCrypto; keys?: KeyStore },
+  keyId?: string
+): MdocContext {
+  return {
+    fetch: notUsed('status lists'),
+    crypto: {
+      random: notUsed('random values for mdocs'),
+      digest: ({ digestAlgorithm, bytes }) => hash(crypto, bytes, digestAlgorithm.toLowerCase()),
+    },
+    cose: {
+      sign1: {
+        sign: async ({ toBeSigned }) => (keyId && keys ? keys.sign(keyId, toBeSigned) : new Uint8Array(64)),
+        verify: async ({ toBeVerified, signature, key, algorithm }) => {
+          const alg = algorithm && JOSE_ALGORITHMS[algorithm]
+          if (!alg) return false
+          return crypto.verify({ alg, publicJwk: key.jwk as Jwk, data: toBeVerified, signature })
         },
       },
-      x509: {
-        getSubjectNameField: ({ certificate, field }) =>
-          parseCertificate(certificate)
-            .subject.attributes.filter(({ name }) => name === SUBJECT_FIELDS[field])
-            .map(({ value }) => value),
-        getPublicKey: async ({ certificate }) => {
-          const { jwk } = parseCertificate(certificate).publicKey
-          if (!jwk) throw new Error('The key type of the certificate is not supported')
-          return CoseKey.fromJwk(jwk as Record<string, unknown>)
-        },
-        verifyCertificateChain: notUsed('trust anchors for mdocs'),
-        getCertificateData: async ({ certificate }) => {
-          const { issuer, subject, serialNumber, notBefore, notAfter } = parseCertificate(certificate)
-          return {
-            issuerName: issuer.rfc4514,
-            subjectName: subject.rfc4514,
-            serialNumber,
-            thumbprint: hex.encode(await this.hash(certificate)),
-            notBefore,
-            notAfter,
-            pem: toPem(certificate),
-          }
-        },
+    },
+    x509: {
+      getSubjectNameField: ({ certificate, field }) =>
+        parseCertificate(certificate)
+          .subject.attributes.filter(({ name }) => name === SUBJECT_FIELDS[field])
+          .map(({ value }) => value),
+      getPublicKey: async ({ certificate }) => {
+        const { jwk } = parseCertificate(certificate).publicKey
+        if (!jwk) throw new Error('The key type of the certificate is not supported')
+        return CoseKey.fromJwk(jwk as Record<string, unknown>)
       },
-    }
+      verifyCertificateChain: notUsed('trust anchors for mdocs'),
+      getCertificateData: async ({ certificate }) => {
+        const { issuer, subject, serialNumber, notBefore, notAfter } = parseCertificate(certificate)
+        return {
+          issuerName: issuer.rfc4514,
+          subjectName: subject.rfc4514,
+          serialNumber,
+          thumbprint: hex.encode(await hash(crypto, certificate)),
+          notBefore,
+          notAfter,
+          pem: toPem(certificate),
+        }
+      },
+    },
   }
 }
 

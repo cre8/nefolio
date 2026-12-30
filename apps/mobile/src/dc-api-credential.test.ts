@@ -1,6 +1,6 @@
 import type { CredentialView, PresentationView } from '@wallet/core'
 import { expect, test } from 'vitest'
-import { selectPicked, toDcApiCredential } from './dc-api-credential.ts'
+import { requestsToTry, selectPicked, toDcApiCredential } from './dc-api-credential.ts'
 
 const credential: CredentialView = {
   id: '1',
@@ -35,6 +35,20 @@ test('describes a credential for the picker of Android', () => {
       claims: { birthdate: '1984-08-12', address: { locality: 'Köln' }, picture: null, nationalities: ['DE'] },
     },
   })
+})
+
+test('sends the request that was picked, and prefers OpenID4VP', () => {
+  const [iso, signed, other] = [
+    { protocol: 'org-iso-mdoc' },
+    { protocol: 'openid4vp-v1-signed' },
+    { protocol: 'openid4vp-v1-multisigned' },
+  ]
+  const requests = [iso, other, signed]
+  expect(requestsToTry(requests)).toEqual([signed, iso])
+  // When the server doesn't know the one that was picked
+  expect(requestsToTry(requests, [0])).toEqual([iso, signed])
+  expect(requestsToTry([iso], [0])).toEqual([iso])
+  expect(requestsToTry([other])).toEqual([])
 })
 
 test('starts with what the user picked', () => {

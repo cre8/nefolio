@@ -3,7 +3,7 @@ import { QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { type PresentationView, unwrap } from '@wallet/client'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { api } from './api.ts'
-import { PROTOCOLS, selectPicked } from './dc-api-credential.ts'
+import { requestsToTry, selectPicked } from './dc-api-credential.ts'
 import { queryClient } from './query-client.ts'
 import { RequestSheet } from './request-sheet.tsx'
 import { ErrorMessage, Sheet, SheetContext, Text } from './ui.tsx'
@@ -25,11 +25,17 @@ async function receive(request: DcApiRequest): Promise<PresentationView> {
   if (!request.origin) throw new Error('This wallet only answers websites, and this request is from an app.')
 
   const { requests, selection } = request
-  const candidates = selection ? selection.candidateRequestIndexes.map((index) => requests[index]) : requests
-  const picked = candidates.find((candidate) => PROTOCOLS.some((protocol) => protocol === candidate?.protocol))
-  if (!picked) throw new Error('This wallet does not support the protocol of this request.')
-  const json = { protocol: picked.protocol, data: picked.data as Record<string, unknown>, origin: request.origin }
-  return (await unwrap(api.requests['dc-api'].$post({ json }))) as PresentationView
+  let unsupported = new Error('This wallet does not support the protocol of this request.')
+  for (const { protocol, data } of requestsToTry(requests, selection?.candidateRequestIndexes)) {
+    const json = { protocol, data: data as Record<string, unknown>, origin: request.origin }
+    try {
+      return (await unwrap(api.requests['dc-api'].$post({ json }))) as PresentationView
+    } catch (error) {
+      if (!(error instanceof Error) || error.cause !== 'unsupported') throw error
+      unsupported = error
+    }
+  }
+  throw unsupported
 }
 
 function Request({ request }: { request: DcApiRequest }) {

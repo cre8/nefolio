@@ -63,7 +63,8 @@ parties.app
 // A website that asks for credentials, to try the browser extension with. The links are created when they are used
 parties.app
   .post('/dc-api/start', async (c) => {
-    const { signed, mdoc } = await c.req.json<{ signed: boolean; mdoc: boolean }>()
+    const { signed, mdoc, iso } = await c.req.json<{ signed: boolean; mdoc: boolean; iso: boolean }>()
+    if (iso) return c.json(await parties.createIsoMdocDcApiRequest({ signed: signed ? 'each' : undefined }))
     return c.json(await parties.createDcApiRequest({ signed, dcqlQuery: mdoc ? MDOC_DCQL_QUERY : undefined }))
   })
   .post('/dc-api/complete/:id', async (c) => c.json(await parties.completeDcApi(c.req.param('id'), await c.req.json())))
@@ -92,6 +93,7 @@ parties.app
         <p>
           <button data-signed>Signed</button> <button>Unsigned</button>
           <button data-signed data-mdoc>Signed, mdoc</button>
+          <button data-signed data-iso>Signed, org-iso-mdoc</button> <button data-iso>Unsigned, org-iso-mdoc</button>
         </p>
         <output></output>
         <script>
@@ -102,8 +104,10 @@ parties.app
             button.onclick = async () => {
               output.textContent = 'Waiting for the wallet…'
               try {
-                const { signed, mdoc } = button.dataset
-                const { id, request } = await post('/dc-api/start', { signed: signed === '', mdoc: mdoc === '' })
+                const { signed, mdoc, iso } = button.dataset
+                const { id, request } = await post('/dc-api/start', {
+                  signed: signed === '', mdoc: mdoc === '', iso: iso === '',
+                })
                 const credential = await navigator.credentials.get({ digital: { requests: [request] } })
                 output.textContent = JSON.stringify(await post('/dc-api/complete/' + id, credential.data), null, 2)
               } catch (error) {
