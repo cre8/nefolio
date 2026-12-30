@@ -474,6 +474,29 @@ describe('attestations', () => {
     expect(stores.keyCount()).toBe(3)
   })
 
+  test.each([
+    { challengeEndpoint: true, dpopNonce: false },
+    { challengeEndpoint: false, dpopNonce: false },
+    { challengeEndpoint: false, dpopNonce: true },
+  ])('authenticates with a wallet attestation and only the DPoP proof (%o)', async (settings) => {
+    await setUp()
+    Object.assign(parties.settings, settings, {
+      requireWalletAttestation: true,
+      walletAttestationMethod: 'attest_jwt_client_auth_dpop',
+      refreshTokens: true,
+    })
+    const offer = await wallet.receiveRequest(parties.createOffer())
+    expect(offer).toMatchObject({ attestations: { wallet: true } })
+    await wallet.approve(offer.id)
+    expect(parties.attestations.wallet).toMatchObject([{ sub: 'nefolio' }])
+
+    const [credential] = await wallet.listCredentials()
+    await wallet.renewCredential(credential?.id ?? '')
+    const [received, renewed] = parties.attestations.wallet
+    expect(parties.attestations.wallet).toHaveLength(2)
+    expect(renewed?.cnf).toEqual(received?.cnf)
+  })
+
   test('uses another key and status entry with each issuance', async () => {
     await setUp()
     await receivePid()

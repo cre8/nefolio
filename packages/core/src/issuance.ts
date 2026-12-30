@@ -3,6 +3,7 @@ import {
   authorizationCodeGrantIdentifier,
   type CallbackContext,
   clientAuthenticationClientAttestationJwt,
+  clientAuthenticationClientAttestationJwtDpop,
   Oauth2Client,
   Oauth2ClientErrorResponseError,
   preAuthorizedCodeGrantIdentifier,
@@ -15,6 +16,7 @@ import {
   Openid4vciRetrieveCredentialsError,
 } from '@openid4vc/openid4vci'
 import { checkProvidedAttestations, type OfferedCredentialConfiguration } from '@owf/eudi-registration-certificate'
+import { decodeJwt } from 'jose'
 import { findPresentationRequest } from './authorization-page.ts'
 import { type createCallbacks, randomId, signerFor, type WalletFetch } from './callbacks.ts'
 import { inLanguage, readClaimLabels, readDisplay } from './display.ts'
@@ -68,6 +70,11 @@ export type DeferredResult =
 
 /** How many copies of a credential are requested when the issuer supports batches. */
 const BATCH_SIZE = 5
+/**
+ * How to prove that the wallet has the key of its attestation, the preferred one first: with a proof of its own, or with
+ * the DPoP proof (draft-ietf-oauth-attestation-based-client-auth-09, section 5.2).
+ */
+const WALLET_ATTESTATION_METHODS = ['attest_jwt_client_auth', 'attest_jwt_client_auth_dpop'] as const
 
 /** Much longer than a renewal takes. It only matters when the server stops in the middle of one. */
 const LEASE_MS = 2 * 60 * 1000
@@ -166,7 +173,7 @@ export class IssuanceFlow {
           unbound: isWithoutKey(configuration) || undefined,
         })),
         attestations: {
-          wallet: this.usesWalletAttestation(authorizationServer),
+          wallet: this.walletAttestationMethod(authorizationServer) !== undefined,
           keys: configurations.some(({ configuration }) => keyProof(configuration).attestation !== undefined),
         },
         signIn,
@@ -871,15 +878,16 @@ export class IssuanceFlow {
   private dpopFor(authorizationServer: AuthorizationServerMetadata | undefined, instanceKey: KeyRef) {
     const supported =
       authorizationServer !== undefined &&
-      new Oauth2Client(this.options).isDpopSupported({ authorizationServerMetadata: authorizationServer }).supported
+      (this.walletAttestationMethod(authorizationServer) === 'attest_jwt_client_auth_dpop' ||
+        new Oauth2Client(this.options).isDpopSupported({ authorizationServerMetadata: authorizationServer }).supported)
     return supported ? { signer: signerFor(instanceKey) } : undefined
   }
 
-  private usesWalletAttestation(authorizationServer: AuthorizationServerMetadata | undefined): boolean {
-    if (!this.options.provider || !authorizationServer) return false
-    return new Oauth2Client(this.options).isClientAttestationSupported({
-      authorizationServerMetadata: authorizationServer,
-    }).supported
+  /** How to send a wallet attestation, or `undefined` when the wallet sends none. */
+  private walletAttestationMethod(authorizationServer: AuthorizationServerMetadata | undefined) {
+    if (!this.options.provider) return undefined
+    const supported = authorizationServer?.token_endpoint_auth_methods_supported
+    return WALLET_ATTESTATION_METHODS.find((method) => supported?.includes(method))
   }
 
   private async authenticatedClient(
@@ -894,7 +902,8 @@ export class IssuanceFlow {
     instanceKey: KeyRef
   ): Promise<ReturnType<typeof createCallbacks>> {
     const { callbacks, clientId, provider } = this.options
-    if (!provider || !authorizationServer || !this.usesWalletAttestation(authorizationServer)) return callbacks
+    const method = this.walletAttestationMethod(authorizationServer)
+    if (!provider || !authorizationServer || !method) return callbacks
 
     const challenge = authorizationServer.challenge_endpoint
       ? await new Oauth2Client({ callbacks }).requestClientAttestationChallenge({
@@ -902,13 +911,25 @@ export class IssuanceFlow {
         })
       : undefined
     const signJws: CallbackContext['signJws'] = (_, input) => callbacks.signJws(signerFor(instanceKey), input)
+    const attestation = {
+      clientAttestationJwt: await provider.attestWallet({ clientId, publicJwk: instanceKey.publicJwk }),
+      challenge: challenge?.challenge,
+    }
     return {
       ...callbacks,
-      clientAuthentication: clientAuthenticationClientAttestationJwt({
-        clientAttestationJwt: await provider.attestWallet({ clientId, publicJwk: instanceKey.publicJwk }),
-        challenge: challenge?.challenge,
-        callbacks: { generateRandom: callbacks.generateRandom, signJws },
-      }),
+      clientAuthentication:
+        method === 'attest_jwt_client_auth'
+          ? clientAuthenticationClientAttestationJwt({
+              ...attestation,
+              callbacks: { generateRandom: callbacks.generateRandom, signJws },
+            })
+          : keepDpopNonce(
+              clientAuthenticationClientAttestationJwtDpop({
+                ...attestation,
+                signer: signerFor(instanceKey),
+                callbacks: { generateRandom: callbacks.generateRandom, hash: callbacks.hash, signJws },
+              })
+            ),
     }
   }
 
@@ -1214,6 +1235,18 @@ function grantedCredentials(
 /** Without these the issuer says that it does not bind the credential to a key (OpenID4VCI 1.0 Section 12.2.4). */
 const isWithoutKey = (configuration: CredentialConfigurationSupported) =>
   !configuration.cryptographic_binding_methods_supported && !configuration.proof_types_supported
+
+/**
+ * The library replaces the DPoP proof with one that has the challenge as its nonce. When the server just asked for a DPoP
+ * nonce, that would be lost, so the proof that has it is kept.
+ */
+const keepDpopNonce =
+  (authenticate: CallbackContext['clientAuthentication']): CallbackContext['clientAuthentication'] =>
+  async (options) => {
+    const proof = options.headers.get('DPoP')
+    await authenticate(options)
+    if (proof && decodeJwt(proof).nonce !== undefined) options.headers.set('DPoP', proof)
+  }
 
 /** How the issuer wants the keys to be proven. `attestation` is set when it needs a key attestation for that. */
 function keyProof({ proof_types_supported: types }: CredentialConfigurationSupported) {

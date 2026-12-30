@@ -6,6 +6,7 @@ import {
   type CryptoKey,
   calculateJwkThumbprint,
   compactDecrypt,
+  decodeJwt,
   exportJWK,
   generateKeyPair,
   importJWK,
@@ -265,6 +266,10 @@ export async function createTestParties(options: TestPartiesOptions) {
   /** How the authorization server authenticates the wallet. It always accepts a wallet attestation. */
   const settings = {
     requireWalletAttestation: false,
+    /** How the wallet proves that it has the key of its attestation. The second one uses the DPoP proof for it. */
+    walletAttestationMethod: 'attest_jwt_client_auth' as 'attest_jwt_client_auth' | 'attest_jwt_client_auth_dpop',
+    /** Ask for a nonce as DPoP does, when the DPoP proof with the wallet attestation has none. */
+    dpopNonce: false,
     /** Announce the endpoint for challenges. Otherwise the wallet only learns the challenge from an error. */
     challengeEndpoint: true,
     /** Sign the metadata and SD-JWT VCs with a certificate. Otherwise the wallet only knows the URL of the issuer. */
@@ -303,7 +308,10 @@ export async function createTestParties(options: TestPartiesOptions) {
     return challenge
   }
 
-  async function verifyWalletAttestation(headers: { attestation: string; pop: string }, dpopJkt: string) {
+  async function verifyWalletAttestation(
+    headers: { attestation: string; pop?: string },
+    dpop: { jkt: string; nonce?: unknown }
+  ) {
     const payload = await decodeAttestation(
       headers.attestation,
       'oauth-client-attestation+jwt',
@@ -311,28 +319,38 @@ export async function createTestParties(options: TestPartiesOptions) {
     )
     const { jwk } = payload.cnf as { jwk: JWK }
     if (!payload.sub || (payload.exp ?? 0) > Date.now() / 1000 + 24 * 60 * 60) throw new Error('Wrong attestation')
-    const pop = await jwtVerify(headers.pop, await importJWK(jwk, 'ES256'), {
-      typ: 'oauth-client-attestation-pop+jwt',
-      audience: issuerUrl,
-      maxTokenAge: '1m',
-      requiredClaims: ['jti'],
-    })
-    if (!challenges.delete(String(pop.payload.challenge))) return 'use_attestation_challenge'
-    if ((await calculateJwkThumbprint(jwk)) !== dpopJkt) throw new Error('The DPoP key is not the attested key')
+    if ((await calculateJwkThumbprint(jwk)) !== dpop.jkt) throw new Error('The DPoP key is not the attested key')
+    if (settings.walletAttestationMethod === 'attest_jwt_client_auth_dpop') {
+      if (headers.pop !== undefined) throw new Error('Expected only the DPoP proof')
+      if (!challenges.delete(String(dpop.nonce))) {
+        return settings.dpopNonce ? 'use_dpop_nonce' : 'use_attestation_challenge'
+      }
+    } else {
+      const pop = await jwtVerify(headers.pop ?? '', await importJWK(jwk, 'ES256'), {
+        typ: 'oauth-client-attestation-pop+jwt',
+        audience: issuerUrl,
+        maxTokenAge: '1m',
+        requiredClaims: ['jti'],
+      })
+      if (!challenges.delete(String(pop.payload.challenge))) return 'use_attestation_challenge'
+    }
     attestations.wallet.push(payload)
   }
 
   /** The thumbprint of the DPoP key, or the error to respond with. */
   async function authenticateWallet(c: Context, endpoint: string) {
-    const jkt = await verifyDpop(c.req.header('DPoP'), 'POST', endpoint)
+    const proof = c.req.header('DPoP')
+    const jkt = await verifyDpop(proof, 'POST', endpoint)
     const attestation = c.req.header('OAuth-Client-Attestation')
     if (attestation) {
-      const pop = c.req.header('OAuth-Client-Attestation-PoP') ?? ''
-      const error = await verifyWalletAttestation({ attestation, pop }, jkt).catch((cause: Error) => {
+      const pop = c.req.header('OAuth-Client-Attestation-PoP')
+      const dpop = { jkt, nonce: decodeJwt(proof ?? '').nonce }
+      const error = await verifyWalletAttestation({ attestation, pop }, dpop).catch((cause: Error) => {
         console.warn(`Wallet attestation rejected: ${cause.message}`)
         return 'invalid_client_attestation'
       })
-      if (error) return c.json({ error }, 400, { 'OAuth-Client-Attestation-Challenge': createChallenge() })
+      const header = error === 'use_dpop_nonce' ? 'DPoP-Nonce' : 'OAuth-Client-Attestation-Challenge'
+      if (error) return c.json({ error }, 400, { [header]: createChallenge() })
     } else if (settings.requireWalletAttestation) {
       return c.json({ error: 'invalid_client' }, 401)
     }
@@ -712,7 +730,7 @@ export async function createTestParties(options: TestPartiesOptions) {
         authorization_response_iss_parameter_supported: true,
         dpop_signing_alg_values_supported: ['ES256'],
         token_endpoint_auth_methods_supported: [
-          'attest_jwt_client_auth',
+          settings.walletAttestationMethod,
           ...(settings.requireWalletAttestation ? [] : ['none']),
         ],
         client_attestation_signing_alg_values_supported: ['ES256'],
