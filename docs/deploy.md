@@ -2,15 +2,13 @@
 
 The API runs as a Worker with a D1 database, and the PWA is served from the same Worker.
 
-Every push to `main` that passes the checks is deployed by `.github/workflows/ci.yml`, new migrations included. For that,
-the repository needs the secret `CLOUDFLARE_API_TOKEN`: a token for the account with the permissions **Workers Scripts:
-Edit** and **D1: Edit**. The settings of the deployed wallet, such as `TRUST_LISTS`, are in that file too, and replace
-those of a deployment by hand.
+<https://nefolio.eudi-wallet.dev> runs [with containers on a server](docker.md) instead, so nothing deploys to Cloudflare by
+itself. CI only checks that it would work.
 
-## Set it up in another account
+## Set it up
 
-Change the ids of the account and the database in `ci.yml` and the `domains` in
-`cloudflare.config.ts`, and run these in `apps/web`:
+Run these in `apps/web`. To use a domain of your own, add `domains: ['wallet.example']` to the `worker` in
+`cloudflare.config.ts`.
 
 1. Sign in, and create the database:
 
@@ -45,7 +43,7 @@ openssl rand -base64 32
 pnpm cf workers secrets update KEY_ENCRYPTION_SECRET --worker nefolio --type secret_text --text "<the secret>"
 ```
 
-Deployments keep it, also those of the workflow. For a Node.js server, set it in `apps/api/.env`.
+Deployments keep it. For a Node.js server, set it in `apps/api/.env`.
 
 - **Without this secret all keys are lost**, and with them all credentials and the certificate of the wallet provider. It
   can't be replaced or removed later on. If it is missing or wrong, the server refuses to use or create keys and says why.
@@ -61,14 +59,14 @@ Deployments keep it, also those of the workflow. For a Node.js server, set it in
 - **Anyone with the URL can create a wallet.** To keep others out, put
   [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) in front of it.
   Leave `/api/wallet-provider` open, as issuers may fetch the status list from it.
-- It is served at `nefolio.eudi-wallet.dev` and on `workers.dev`. Passkeys are bound to the host name, so a wallet made on
+- It is served on `workers.dev`, and on your domain if you set one. Passkeys are bound to the host name, so a wallet made on
   one can't be opened on the other.
 - The issuer and verifier must be reachable over public https. The ones in `packages/test-parties` keep their state in
   memory and only run locally.
-- To use other trust lists or another client ID, set `TRUST_LISTS`, `REQUIRE_TRUSTED_VERIFIERS` or `CLIENT_ID` in the environment when you run
-  `pnpm cf:deploy`.
-- `/api/health` returns the commit that is deployed, and the settings show it next to that of the web app. For a deployment
-  by hand, set `COMMIT=$(git rev-parse HEAD)` when you run `pnpm cf:deploy`.
+- To use other trust lists or another client ID, set `TRUST_LISTS`, `REQUIRE_TRUSTED_VERIFIERS` or `CLIENT_ID` in the environment each time
+  you run `pnpm cf:deploy`.
+- `/api/health` returns the commit that is deployed, and the settings show it next to that of the web app. For that,
+  set `COMMIT=$(git rev-parse HEAD)` when you run `pnpm cf:deploy`.
 - The free plan allows 10 ms of CPU time per request. If requests fail with error 1102, that is too little.
 
 ## Run the Worker locally

@@ -4,7 +4,7 @@ A cloud wallet to test EUDI issuers and verifiers with. @docs/architecture.md ha
 
 Before you finish a change, run what CI runs: `pnpm style:check`, `pnpm types:check` and `pnpm test`.
 
-A merge to `main` deploys. Work on a branch and open a pull request.
+A merge to `main` doesn't deploy the server, see docs/docker.md. Work on a branch and open a pull request.
 
 ## Working in parallel
 

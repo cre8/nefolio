@@ -25,7 +25,7 @@ const apiUrl = process.env.API_URL ?? 'http://localhost:3000'
 const uploadSourceMaps = Boolean(process.env.SENTRY_AUTH_TOKEN)
 
 export default defineConfig(({ mode }) => ({
-  // The settings show it. Only the workflow sets it, see .github/workflows/ci.yml
+  // The settings show it. Set `COMMIT` for a build that is deployed
   define: {
     'import.meta.env.VITE_COMMIT': JSON.stringify(process.env.COMMIT?.slice(0, 7) ?? ''),
     'import.meta.env.VITE_SENTRY_DSN': JSON.stringify(process.env.SENTRY_DSN ?? ''),

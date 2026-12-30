@@ -1,4 +1,4 @@
-# Opens pull requests for updates every Monday. A merge to `main` deploys, so nothing is merged by itself
+# Opens pull requests for updates every Monday. Nothing is merged by itself
 version: 2
 updates:
   - package-ecosystem: npm

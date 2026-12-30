@@ -42,13 +42,13 @@ own, once:
 
 2. Add two secrets to the repository on GitHub, under **Settings → Secrets and variables → Actions**:
    `ANDROID_KEYSTORE_BASE64`, with the output of `base64 < nefolio.keystore`, and `ANDROID_KEYSTORE_PASSWORD`.
-3. Run the workflow **CI** on `main`. It deploys the server with the fingerprint of the key, which is then in
+3. Set `ANDROID_CERT_SHA256` for the server to the SHA-256 fingerprint of the key, which
+   `keytool -list -v -keystore nefolio.keystore` prints, and restart it. The fingerprint is then in
    `https://<your wallet>/.well-known/assetlinks.json`.
 4. Run the workflow **Android app** on `main`. It publishes the APK as a release of your repository. The page `/get` links to
    the releases of this one, which is set in `apps/web/src/get.tsx`.
 
-Set `EXPO_PUBLIC_WALLET_URL` to your server for the build. A server
-that isn't deployed by the workflow needs the fingerprint as `ANDROID_CERT_SHA256`.
+Set `EXPO_PUBLIC_WALLET_URL` to your server for the build.
 
 ## Develop it
 

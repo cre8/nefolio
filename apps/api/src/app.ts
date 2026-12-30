@@ -144,7 +144,7 @@ export interface AppOptions {
   sentryDsn?: string
   /** Gets the errors that nobody expected, which clients only see as `server_error`. */
   reportError?: (error: unknown) => void
-  /** The commit that the server was built from. Unknown when it wasn't deployed by the workflow. */
+  /** The commit that the server was built from. Unknown when `COMMIT` wasn't set for the build. */
   commit?: string
 }
 
