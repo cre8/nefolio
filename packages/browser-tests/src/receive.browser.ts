@@ -29,7 +29,7 @@ test('asks for a transaction code, again when it was wrong', async ({ page }) =>
 
   await code.fill('9999')
   await add.click()
-  await expect(offered.getByRole('alert')).toBeVisible()
+  await expect(offered.getByRole('alert')).toContainText('did not accept the code')
 
   await code.fill('1234')
   await add.click()
@@ -55,7 +55,7 @@ test('receives nothing when the user cancels at the issuer', async ({ page }) =>
   await page.getByRole('button', { name: 'Cancel' }).click()
 
   const failed = sheet(page, 'Not added')
-  await expect(failed.getByRole('alert')).toBeVisible()
+  await expect(failed.getByRole('alert')).toContainText('The user cancelled')
   await failed.getByRole('button', { name: 'Close' }).click()
   await expect(page.getByText('No credentials yet')).toBeVisible()
 })

@@ -95,7 +95,7 @@ test('says what is wrong with a broken request', async ({ page }) => {
   const paste = sheet(page, 'Paste a link')
 
   await openLink(page, 'openid4vp://?client_id=nobody')
-  await expect(paste.getByRole('alert')).toBeVisible()
+  await expect(paste.getByRole('alert')).toContainText('The presentation request is not valid')
 
   // The user can correct it
   await paste.getByRole('textbox').fill(await request())

@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -63,6 +63,13 @@ export default async function startServers() {
     )
     await rm(directory, { recursive: true, force: true })
   }
+
+  // Playwright only calls `stop` for an interrupt. The servers would else run on when a task is stopped
+  process.once('SIGTERM', () => {
+    for (const server of servers) server.kill()
+    rmSync(directory, { recursive: true, force: true })
+    process.exit(143)
+  })
 
   try {
     const parties = start('packages/test-parties/src/main.ts', {
