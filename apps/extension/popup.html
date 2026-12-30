@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>EUDI Test Wallet</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <h1>EUDI Test Wallet</h1>
+    <label class="switch">
+      <span>Use it on websites</span>
+      <input id="enabled" type="checkbox" />
+    </label>
+    <p>Opens wallet links and answers the Digital Credentials API. Reload open pages after a change.</p>
+    <form>
+      <label for="wallet-url">Address of the wallet</label>
+      <input id="wallet-url" type="url" required />
+      <p id="message" role="status"></p>
+      <button type="submit">Save address</button>
+    </form>
+    <button id="open" type="button">Open the wallet</button>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

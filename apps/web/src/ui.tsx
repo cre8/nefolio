@@ -100,7 +100,13 @@ export const ErrorMessage = ({ error }: { error: Error | null }) =>
     </p>
   )
 
-export function Party({ label, party }: { label: string; party: Omit<PartyView, 'signed'> }) {
+export function Party(props: {
+  label: string
+  party: Omit<PartyView, 'signed'>
+  /** The origin of the website that asks, when that is known. */
+  website?: string
+}) {
+  const { label, party, website } = props
   const { trusted, reason } = party.trust
 
   return (
@@ -108,6 +114,7 @@ export function Party({ label, party }: { label: string; party: Omit<PartyView, 
       <div className="p-4">
         <p className="text-muted text-sm">{label}</p>
         <p className="break-words font-semibold text-lg">{partyName(party)}</p>
+        {website && <p className="break-words text-sm">On the website {new URL(website).host}</p>}
       </div>
       <p
         className={`flex items-center gap-2 px-4 py-3 text-sm ${trusted ? 'bg-good text-on-good' : 'bg-warn text-on-warn'}`}

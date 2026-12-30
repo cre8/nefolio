@@ -1,4 +1,5 @@
 import { serve } from '@hono/node-server'
+import { html } from 'hono/html'
 import { type ConfigurationId, createTestParties, MDOC_DCQL_QUERY, OVERASKING_DCQL_QUERY } from './index.ts'
 
 const port = Number(process.env.TEST_PARTIES_PORT ?? 3100)
@@ -41,6 +42,57 @@ parties.app
     )
   )
 
+// A website that asks for credentials, to try the browser extension with. The links are created when they are used
+parties.app
+  .post('/dc-api/start', async (c) => {
+    const { signed, mdoc } = await c.req.json<{ signed: boolean; mdoc: boolean }>()
+    return c.json(await parties.createDcApiRequest({ signed, dcqlQuery: mdoc ? MDOC_DCQL_QUERY : undefined }))
+  })
+  .post('/dc-api/complete/:id', async (c) => c.json(await parties.completeDcApi(c.req.param('id'), await c.req.json())))
+  .get('/', (c) =>
+    c.html(html`<!doctype html>
+      <html lang="en">
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Test parties</title>
+        <style>
+          body { font: 1rem/1.6 system-ui; max-width: 40rem; margin: 2rem auto; padding: 0 1rem }
+          button { font: inherit; padding: .4rem .8rem }
+          output { display: block; white-space: pre-wrap; overflow-wrap: anywhere }
+        </style>
+        <h1>Test issuer and verifier</h1>
+        <h2>With a link</h2>
+        <p>
+          <a href="${parties.createOffer()}">Get a PID</a> ·
+          <a href="${parties.createPresentationRequest({ signed: true }).url}">Show a PID</a>
+        </p>
+        <h2>With the Digital Credentials API</h2>
+        <p>
+          <button data-signed>Signed</button> <button>Unsigned</button>
+          <button data-signed data-mdoc>Signed, mdoc</button>
+        </p>
+        <output></output>
+        <script>
+          const output = document.querySelector('output')
+          const post = async (path, body) =>
+            (await fetch(path, { method: 'POST', body: JSON.stringify(body) })).json()
+          for (const button of document.querySelectorAll('button')) {
+            button.onclick = async () => {
+              output.textContent = 'Waiting for the wallet…'
+              try {
+                const { signed, mdoc } = button.dataset
+                const { id, request } = await post('/dc-api/start', { signed: signed === '', mdoc: mdoc === '' })
+                const credential = await navigator.credentials.get({ digital: { requests: [request] } })
+                output.textContent = JSON.stringify(await post('/dc-api/complete/' + id, credential.data), null, 2)
+              } catch (error) {
+                output.textContent = error.name + ': ' + error.message
+              }
+            }
+          }
+        </script>
+      </html>`)
+  )
+
 serve({ fetch: parties.app.fetch, port }, () => {
   console.log(
     `Credential offer:      curl http://localhost:${port}/offer   (?tx_code=1234 for a code, ?signin to sign in at the issuer, ?attested to require a key attestation)`
@@ -48,5 +100,6 @@ serve({ fetch: parties.app.fetch, port }, () => {
   console.log(
     `Presentation request:  curl http://localhost:${port}/request   (?signed for a signed request, ?signed&overask to ask for more than registered)`
   )
+  console.log(`Website that asks for them:  http://localhost:${port}/`)
   console.log('Add format=mdoc to either for an mdoc instead of an SD-JWT VC')
 })

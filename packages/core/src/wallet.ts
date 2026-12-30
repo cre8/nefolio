@@ -15,6 +15,8 @@ import type {
   CredentialDisplay,
   CredentialStatus,
   CredentialView,
+  DcApiRequest,
+  DcApiResponse,
   HistoryEntry,
   KeyStore,
   OfferResult,
@@ -130,13 +132,21 @@ export class Wallet {
     return request.view
   }
 
+  /** The same for a request that a website passed to the Digital Credentials API. See `ApproveResult` for the response. */
+  async receiveDcApiRequest(input: DcApiRequest): Promise<RequestView> {
+    const base = { id: await randomId(this.crypto), createdAt: Date.now() }
+    const request = await this.presentation.receiveDcApi(input, base)
+    await this.storage.saveRequest(request)
+    return request.view
+  }
+
   /** When it fails the request can be approved again, for example with the right transaction code. */
   async approve(
     id: string,
     options: { txCode?: string; confirmation?: unknown } & PresentationSelection = {}
   ): Promise<ApproveResult> {
     const request = await this.takeRequest(id)
-    let redirectUri: string | undefined
+    let submission: { redirectUri?: string; response?: DcApiResponse }
     try {
       if (request.type === 'authorization') {
         throw new WalletError('request_not_found', 'The request waits for the user to sign in at the issuer')
@@ -152,7 +162,7 @@ export class Wallet {
       const party = request.view.verifier
       const credentials = presented(selectedOptions(request.view, { selection, choices }).map(({ option }) => option))
       try {
-        redirectUri = (await this.presentation.approve(request, { selection, choices })).redirectUri
+        submission = await this.presentation.approve(request, { selection, choices })
       } catch (error) {
         // Any other error is from before something was sent
         if (error instanceof WalletError && error.code === 'verifier_error') {
@@ -167,8 +177,8 @@ export class Wallet {
     }
 
     // From here on the presentation is sent, so it can't be approved again
-    if (!request.authorizationId) return { type: 'presentation', redirectUri }
-    return this.continueIssuance(request.authorizationId, redirectUri)
+    if (!request.authorizationId) return { type: 'presentation', ...submission }
+    return this.continueIssuance(request.authorizationId, submission.redirectUri)
   }
 
   /** Receives credentials, and keeps in the history how that went. */

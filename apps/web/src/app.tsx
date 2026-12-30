@@ -1,9 +1,10 @@
 import { useMutation } from '@tanstack/react-query'
-import type { RequestView } from '@wallet/core'
+import type { DcApiRequest, RequestView } from '@wallet/core'
 import { History as HistoryIcon, ScanLine, Settings as SettingsIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, auth, unwrap } from './api.ts'
 import { Credentials } from './credentials.tsx'
+import { finishExtensionRequest, onExtensionRequest } from './extension.ts'
 import { History } from './history.tsx'
 import { PasteLink, Scanner } from './receive-request.tsx'
 import { AuthorizationResponse, RequestSheet } from './request-sheet.tsx'
@@ -32,12 +33,18 @@ function Home({ name }: { name: string }) {
     if (window.location.pathname === '/callback') window.history.replaceState(null, '', '/')
   }, [])
   const receive = useMutation({
-    mutationFn: (input: string) => unwrap(api.requests.$post({ json: { input } })),
+    mutationFn: (input: string | DcApiRequest) =>
+      typeof input === 'string'
+        ? unwrap(api.requests.$post({ json: { input } }))
+        : unwrap(api.requests['dc-api'].$post({ json: input })),
     onSuccess: (view) => {
       setSheet(undefined)
       setRequest(view as RequestView)
     },
   })
+
+  const { mutate } = receive
+  useEffect(() => onExtensionRequest(mutate), [mutate])
 
   const open = (next: typeof sheet) => {
     receive.reset()
@@ -99,9 +106,16 @@ function Home({ name }: { name: string }) {
       )}
       {sheet === 'history' && <History onClose={close} />}
       {sheet === 'settings' && <Settings onClose={close} />}
-      {response && <AuthorizationResponse url={response} onClose={() => setResponse(undefined)} />}
+      {response && (
+        <AuthorizationResponse url={response} onClose={() => finishExtensionRequest() || setResponse(undefined)} />
+      )}
       {request && (
-        <RequestSheet key={request.id} request={request} onNext={setRequest} onClose={() => setRequest(undefined)} />
+        <RequestSheet
+          key={request.id}
+          request={request}
+          onNext={setRequest}
+          onClose={() => finishExtensionRequest() || setRequest(undefined)}
+        />
       )}
     </div>
   )

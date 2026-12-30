@@ -23,6 +23,14 @@ const ERROR_STATUS: Record<WalletErrorCode, 400 | 403 | 404 | 409 | 422 | 502> =
 }
 
 const zReceive = z.object({ input: z.string().trim().min(1).max(100_000) })
+/** The request that a website passed to the Digital Credentials API. The client reports which website that is. */
+const zReceiveDcApi = z.object({
+  protocol: z.string().max(100),
+  data: z
+    .record(z.string(), z.unknown())
+    .refine((data) => JSON.stringify(data).length <= 100_000, { error: 'The request is too large' }),
+  origin: z.string().max(1000),
+})
 /** The whole URL that an issuer redirected the user to. */
 const zAuthorizationResponse = z.object({ url: z.string().max(10_000) })
 const zSelection = z.object({
@@ -139,10 +147,13 @@ export function createApp(options: AppOptions) {
         }))
       )
     )
-    // A request is received, shown to the user, and then approved or declined. How it arrived, and later also how the
-    // response is delivered, is up to the client: a scanned QR code here, the Digital Credentials API in a native app.
+    // A request is received, shown to the user, and then approved or declined. How it arrived, and how the
+    // response is delivered, is up to the client: a scanned QR code, or the Digital Credentials API.
     .post('/requests', json(zReceive), async (c) =>
       c.json(await c.var.wallet.receiveRequest(c.req.valid('json').input), 201)
+    )
+    .post('/requests/dc-api', json(zReceiveDcApi), async (c) =>
+      c.json(await c.var.wallet.receiveDcApiRequest(c.req.valid('json')), 201)
     )
     .get('/requests/:id/image', async (c) =>
       imageResponse(await c.var.wallet.fetchOfferImage(c.req.param('id'), c.req.query('url') ?? ''))

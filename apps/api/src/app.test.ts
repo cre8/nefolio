@@ -288,3 +288,17 @@ test('keeps the history and the images of an offer to the user', async () => {
   await call('alice', 'DELETE', `/api/history/${offer.body.id}`)
   expect((await call('alice', 'GET', '/api/history')).body).toEqual([])
 })
+
+test('answers the Digital Credentials API once the user confirmed it', async () => {
+  const offer = await call('alice', 'POST', '/api/requests', { input: parties.createOffer() })
+  await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})
+  const { id, request } = await parties.createDcApiRequest({ signed: true, origin: 'https://shop.example' })
+  const input = { ...request, origin: 'https://shop.example' }
+  expect(await call(undefined, 'POST', '/api/requests/dc-api', input)).toMatchObject({ status: 401 })
+  const view = await call('alice', 'POST', '/api/requests/dc-api', input)
+  expect(view).toMatchObject({ status: 201, body: { website: 'https://shop.example' } })
+
+  expect(await call('alice', 'POST', `/api/requests/${view.body.id}/approve`, {})).toMatchObject({ status: 403 })
+  const { body } = await share('alice', view.body.id)
+  expect(await parties.completeDcApi(id, body.response.data)).toMatchObject({ status: 'verified' })
+})

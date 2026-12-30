@@ -29,7 +29,7 @@ export function flatClaims(format: CredentialFormatId, claims: Record<string, un
 /** What to call a party. Its identifier says little to a user, so only the host in it is used when it has no name. */
 export function partyName({ name, identifier }: Pick<PartyView, 'name' | 'identifier'>): string {
   if (name) return name
-  const address = identifier.replace(/^(redirect_uri|x509_san_dns):/, '')
+  const address = identifier.replace(/^(redirect_uri|x509_san_dns|origin):/, '')
   if (URL.canParse(address) && new URL(address).host) return new URL(address).host
   return identifier.startsWith('x509_san_dns:') ? address : 'Unknown'
 }

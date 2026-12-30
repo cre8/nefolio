@@ -15,6 +15,9 @@ import { WalletError, withErrorCode } from './error.ts'
 import type { CredentialFormats, CredentialInfo } from './format.ts'
 import { checkRegistration, registeredName } from './registration.ts'
 import type {
+  DcApiProtocol,
+  DcApiRequest,
+  DcApiResponse,
   PendingRequest,
   PresentationOption,
   PresentationView,
@@ -27,6 +30,14 @@ import type {
 export interface PresentationSelection {
   selection?: Record<string, string>
   choices?: number[]
+}
+
+const DC_API_PROTOCOLS: DcApiProtocol[] = ['openid4vp-v1-signed', 'openid4vp-v1-unsigned']
+
+/** What came of an answer: where the verifier wants the user to go, or what the client has to deliver to it. */
+interface Submission {
+  redirectUri?: string
+  response?: DcApiResponse
 }
 
 type PresentationRequest = Extract<PendingRequest, { type: 'presentation' }>
@@ -179,8 +190,48 @@ export class PresentationFlow {
       })
     )
 
+    if (isOpenid4vpAuthorizationRequestDcApi(resolved.authorizationRequestPayload)) {
+      throw new WalletError('unsupported', 'This request is only for the Digital Credentials API')
+    }
+    return this.toPending(resolved, base)
+  }
+
+  /** The same for a request that a website passed to the Digital Credentials API (OpenID4VP 1.0 Appendix A). */
+  async receiveDcApi(
+    { protocol: name, data, origin }: DcApiRequest,
+    base: { id: string; createdAt: number }
+  ): Promise<PresentationRequest> {
+    const protocol = DC_API_PROTOCOLS.find((protocol) => protocol === name)
+    if (!protocol) throw new WalletError('unsupported', `The protocol '${name}' is not supported`)
+    if (!isWebOrigin(origin)) throw new WalletError('invalid_request', 'The origin of the website is not valid')
+    // Otherwise an unsigned request could pass as a signed one, or the other way around
+    if ((protocol === 'openid4vp-v1-signed') !== (typeof data.request === 'string')) {
+      throw new WalletError('invalid_request', `The request is not one of the protocol '${protocol}'`)
+    }
+
+    const { client } = this.options
+    const resolved = await withErrorCode('invalid_request', 'The presentation request is not valid', async () =>
+      client.resolveOpenid4vpAuthorizationRequest({
+        authorizationRequestPayload: client.parseOpenid4vpAuthorizationRequest({ authorizationRequest: data }).params,
+        responseMode: { type: 'dc_api', expectedOrigin: origin },
+      })
+    )
+    const pending = await this.toPending(resolved, base)
+    return {
+      ...pending,
+      // The audience is the website, also for a signed request (Appendix A.4)
+      clientId: `origin:${origin}`,
+      dcApi: { protocol, origin },
+      view: { ...pending.view, website: origin },
+    }
+  }
+
+  private async toPending(
+    resolved: ResolvedOpenid4vpAuthorizationRequest,
+    base: { id: string; createdAt: number }
+  ): Promise<PresentationRequest> {
     const request = resolved.authorizationRequestPayload
-    if (isOpenid4vpAuthorizationRequestDcApi(request) || isOpenid4vpAuthorizationRequestIae(request)) {
+    if (isOpenid4vpAuthorizationRequestIae(request)) {
       throw new WalletError('unsupported', `The response mode '${request.response_mode}' is not supported`)
     }
     if (!resolved.dcql) throw new WalletError('unsupported', 'Only presentation requests with DCQL are supported')
@@ -287,10 +338,7 @@ export class PresentationFlow {
    * `choices` is the alternative to present for each of the choices of the view, and `selection` the credential for each
    * query. By default that is the first.
    */
-  async approve(
-    pending: PresentationRequest,
-    { selection, choices }: PresentationSelection = {}
-  ): Promise<{ redirectUri?: string }> {
+  async approve(pending: PresentationRequest, { selection, choices }: PresentationSelection = {}): Promise<Submission> {
     const { storage, formats } = this.options
     const matches = await this.match(pending.request.dcql_query)
     if (!matches) throw new WalletError('no_matching_credential', 'No credential matches the request')
@@ -308,7 +356,8 @@ export class PresentationFlow {
           keyId: copy.keyId,
           clientId: pending.clientId,
           nonce: pending.request.nonce,
-          responseUri: pending.request.response_uri,
+          responseUri: isOpenid4vpAuthorizationRequestDcApi(pending.request) ? undefined : pending.request.response_uri,
+          origin: pending.dcApi?.origin,
           encryptionJwk: encryptionJwk(pending.request),
         }),
       ]
@@ -321,18 +370,21 @@ export class PresentationFlow {
   }
 
   async decline(pending: PresentationRequest): Promise<void> {
+    // The client cancels the call of the website. An error would tell it more than that, see the privacy considerations
+    if (pending.dcApi) return
     await this.submit(pending, { error: 'access_denied', error_description: 'The user declined the request' })
   }
 
   private async submit(
-    { request }: PresentationRequest,
+    { request, dcApi }: PresentationRequest,
     payload: { vp_token: Record<string, [string]> } | { error: string; error_description: string }
-  ): Promise<{ redirectUri?: string }> {
+  ): Promise<Submission> {
     const { client, crypto } = this.options
     return withErrorCode('verifier_error', 'The response could not be sent to the verifier', async () => {
-      const encrypt = request.response_mode === 'direct_post.jwt' && 'vp_token' in payload
+      const encrypt = isEncrypted(request) && 'vp_token' in payload
       const { authorizationResponsePayload, jarm } = await client.createOpenid4vpAuthorizationResponse({
         authorizationRequestPayload: request,
+        origin: dcApi?.origin,
         authorizationResponsePayload: payload as { vp_token: Record<string, [string]> },
         jarm: encrypt
           ? {
@@ -349,6 +401,11 @@ export class PresentationFlow {
             }
           : undefined,
       })
+      if (dcApi || isOpenid4vpAuthorizationRequestDcApi(request)) {
+        if (!dcApi) throw new Error('The request did not come over the Digital Credentials API')
+        const data = jarm ? { response: jarm.responseJwt } : { ...authorizationResponsePayload }
+        return { response: { protocol: dcApi.protocol, data } }
+      }
       const { response } = await client.submitOpenid4vpAuthorizationResponse({
         authorizationRequestPayload: request,
         authorizationResponsePayload,
@@ -373,11 +430,21 @@ export class PresentationFlow {
   }
 }
 
+const isEncrypted = ({ response_mode: mode }: PresentationRequest['request']) =>
+  mode === 'direct_post.jwt' || mode === 'dc_api.jwt'
+
 /** The key of the verifier the response is encrypted to, or `undefined` when the response is not encrypted. */
 function encryptionJwk(request: PresentationRequest['request']) {
   const jwks = request.client_metadata?.jwks
-  if (request.response_mode !== 'direct_post.jwt' || !jwks) return undefined
+  if (!isEncrypted(request) || !jwks) return undefined
   return extractEncryptionJwkFromJwks(jwks, { supportedAlgValues: ENCRYPTION_ALGORITHMS })
+}
+
+/** The API only exists on https websites, and on this computer. */
+function isWebOrigin(origin: string): boolean {
+  if (!URL.canParse(origin)) return false
+  const url = new URL(origin)
+  return url.origin === origin && (url.protocol === 'https:' || url.hostname === 'localhost')
 }
 
 /** The client navigates to this URL, so schemes such as `javascript:` are dropped. */

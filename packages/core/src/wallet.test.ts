@@ -371,3 +371,73 @@ describe('mdoc', () => {
 test.each(['hello', 'https://example.com/?foo=bar'])('rejects %s, which is not a request', async (input) => {
   await expect(wallet.receiveRequest(input)).rejects.toMatchObject({ code: 'invalid_request' })
 })
+
+describe('Digital Credentials API', () => {
+  beforeEach(async () => {
+    await receivePid()
+    await receivePid('pid-mdoc')
+  })
+
+  const receive = async (options: Parameters<typeof parties.createDcApiRequest>[0], origin = baseUrl) => {
+    const { id, request } = await parties.createDcApiRequest(options)
+    return { id, view: await wallet.receiveDcApiRequest({ ...request, origin }) }
+  }
+
+  test.each([
+    { signed: true, responseMode: 'dc_api.jwt', mdoc: false },
+    { signed: true, responseMode: 'dc_api.jwt', mdoc: true },
+    { signed: false, responseMode: 'dc_api.jwt', mdoc: false },
+    { signed: false, responseMode: 'dc_api', mdoc: false },
+    { signed: false, responseMode: 'dc_api', mdoc: true },
+  ] as const)('returns the response to the client (%o)', async ({ mdoc, ...options }) => {
+    const { id, view } = await receive({ ...options, dcqlQuery: mdoc ? MDOC_DCQL_QUERY : undefined })
+    expect(view).toMatchObject({ type: 'presentation', website: baseUrl, verifier: { signed: options.signed } })
+
+    const result = await wallet.approve(view.id)
+    if (result.type !== 'presentation' || !result.response) throw new Error('No response')
+    expect(result.response.protocol).toBe(options.signed ? 'openid4vp-v1-signed' : 'openid4vp-v1-unsigned')
+    expect(parties.outcome(id)).toEqual({ status: 'pending' })
+    expect(await parties.completeDcApi(id, result.response.data)).toMatchObject({
+      status: 'verified',
+      encrypted: options.responseMode === 'dc_api.jwt',
+      claims: mdoc ? expect.anything() : { given_name: 'Erika', birthdate: '1984-08-12' },
+    })
+    expect(await wallet.listHistory()).toMatchObject([{ type: 'presentation', status: 'completed' }, {}, {}])
+  })
+
+  test('refuses a signed request that another website passes on', async () => {
+    await expect(receive({ signed: true }, 'https://evil.example')).rejects.toMatchObject({ code: 'invalid_request' })
+  })
+
+  test('binds the presentation to the website that asked', async () => {
+    const { id, view } = await receive({ signed: false }, 'https://evil.example')
+    expect(view).toMatchObject({
+      website: 'https://evil.example',
+      verifier: { identifier: 'origin:https://evil.example' },
+    })
+    const result = await wallet.approve(view.id)
+    if (result.type !== 'presentation' || !result.response) throw new Error('No response')
+    expect(await parties.completeDcApi(id, result.response.data)).toMatchObject({ status: 'invalid' })
+  })
+
+  test('rejects a wrong signature, origin, protocol or response mode', async () => {
+    const { request } = await parties.createDcApiRequest({ signed: true })
+    const send = (change: object) => wallet.receiveDcApiRequest({ ...request, origin: baseUrl, ...change })
+    for (const origin of ['null', '', `${baseUrl}/`, 'http://parties.example', 'chrome-extension://abc']) {
+      await expect(send({ origin })).rejects.toMatchObject({ code: 'invalid_request' })
+    }
+    await expect(send({ protocol: 'org-iso-mdoc' })).rejects.toMatchObject({ code: 'unsupported' })
+    await expect(send({ protocol: 'openid4vp-v1-unsigned' })).rejects.toMatchObject({ code: 'invalid_request' })
+    const { request: direct } = await parties.createDcApiRequest({ extraParams: { response_mode: 'direct_post' } })
+    await expect(send(direct)).rejects.toMatchObject({ code: 'invalid_request' })
+    parties.faults.invalidRequestSignature = true
+    await expect(receive({ signed: true })).rejects.toMatchObject({ code: 'invalid_request' })
+  })
+
+  test('sends nothing when the user declines', async () => {
+    const { id, view } = await receive({ signed: true })
+    await wallet.decline(view.id)
+    expect(parties.outcome(id)).toEqual({ status: 'pending' })
+    expect(await wallet.listHistory()).toMatchObject([{ status: 'declined' }, {}, {}])
+  })
+})

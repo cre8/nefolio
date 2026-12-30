@@ -1,6 +1,6 @@
 import type { CallbackContext } from '@openid4vc/oauth2'
 import type { CredentialOfferObject, IssuerMetadataResult } from '@openid4vc/openid4vci'
-import type { Openid4vpAuthorizationRequest } from '@openid4vc/openid4vp'
+import type { Openid4vpAuthorizationRequest, Openid4vpAuthorizationRequestDcApi } from '@openid4vc/openid4vp'
 import type { Jwk } from '@owf/jose'
 
 /** A holder key. The private part never leaves the key store. */
@@ -121,6 +121,23 @@ export interface StoredCredential {
   claimLabels?: ClaimLabel[]
 }
 
+/** Those of OpenID4VP 1.0 Appendix A.1, without requests that are signed more than once. */
+export type DcApiProtocol = 'openid4vp-v1-signed' | 'openid4vp-v1-unsigned'
+
+/** One of the requests that a website passed to the Digital Credentials API. */
+export interface DcApiRequest {
+  protocol: string
+  data: Record<string, unknown>
+  /** The website, as the browser or the operating system reports it. It must never come from the request itself. */
+  origin: string
+}
+
+/** What the Digital Credentials API returns to the website. */
+export interface DcApiResponse {
+  protocol: DcApiProtocol
+  data: Record<string, unknown>
+}
+
 export type PendingRequest = { id: string; createdAt: number } & (
   | {
       type: 'offer'
@@ -143,8 +160,10 @@ export type PendingRequest = { id: string; createdAt: number } & (
   | {
       type: 'presentation'
       /** The verified request. A request object is one-time, so it is not fetched again on approval. */
-      request: Openid4vpAuthorizationRequest
+      request: Openid4vpAuthorizationRequest | Openid4vpAuthorizationRequestDcApi
       clientId: string
+      /** Set when it came over the Digital Credentials API. The client then delivers the response. */
+      dcApi?: { protocol: DcApiProtocol; origin: string }
       view: PresentationView
       /** The authorization that waits for this presentation, when an issuer asked for it before issuing a credential. */
       authorizationId?: string
@@ -205,6 +224,8 @@ export interface PresentationView {
   type: 'presentation'
   id: string
   verifier: PartyView
+  /** The origin of the website that asks, when it used the Digital Credentials API. */
+  website?: string
   /** `false` when the wallet lacks a credential for the request, which can then only be declined. */
   satisfiable: boolean
   /** What can be presented for each credential query, with the credentials the user can choose from. */
@@ -249,7 +270,8 @@ export type ApproveResult =
   | { type: 'authorization'; url: string }
   /** The issuer first asks for a credential the user already has. This request also has to be approved. */
   | { type: 'presentation_required'; request: PresentationView }
-  | { type: 'presentation'; redirectUri?: string }
+  /** With a `response`, nothing was sent yet: the client has to return it to the Digital Credentials API. */
+  | { type: 'presentation'; redirectUri?: string; response?: DcApiResponse }
 
 export interface OfferResult {
   type: 'offer'

@@ -27,6 +27,8 @@ export interface PresentationBinding {
   clientId: string
   nonce: string
   responseUri?: string
+  /** The website, for a request over the Digital Credentials API. */
+  origin?: string
   /** The key the response is encrypted to, or `undefined` when it is not encrypted. */
   encryptionJwk?: Jwk
 }

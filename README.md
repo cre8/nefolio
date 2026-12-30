@@ -25,7 +25,10 @@ A cloud wallet to test EUDI issuers and verifiers with. It is built on the packa
 - Look up in the history what you received, shared, declined and deleted, and what failed. As the Architecture and Reference
   Framework requires, it has which data was shared but not the values
 
-Not yet: the Digital Credentials API and proximity (both need a native app), deferred issuance, encrypted credential
+- On a computer, open wallet links and answer the Digital Credentials API with a Chrome extension, see
+  [Browser extension](#browser-extension)
+
+Not yet: proximity and the Digital Credentials API of a phone (both need a native app), deferred issuance, encrypted credential
 responses, transaction data, getting new copies when they are used up, and telling the issuer that a credential was
 deleted. A request that needs one of the protocol features is rejected with a message. Credentials that are not bound to a
 key of the wallet are refused.
@@ -43,6 +46,30 @@ Many issuers only accept clients they know. Register these there:
 
 - **Client ID**: `eudi-test-wallet`, or what you set as `CLIENT_ID`
 - **Redirect URI**: the origin of the wallet with `/callback`, such as `https://wallet.example/callback`
+
+## Browser extension
+
+`apps/extension` lets websites reach the wallet in Chrome, or another browser based on Chromium 120 or later, on a computer.
+It has no build step:
+
+1. Open `chrome://extensions`, and turn on **Developer mode**.
+2. Choose **Load unpacked**, and select the folder `apps/extension`.
+3. Reload the pages that are already open.
+
+It opens the wallet in a small window, where you see and confirm the request as usual:
+
+- **Links**: `openid4vp://`, `openid-credential-offer://`, `haip://`, `haip-vp://`, `haip-vci://` and `eudi-openid4vp://`,
+  also when a script opens them. After a presentation, the website continues in its own tab.
+- **Digital Credentials API**: presentations with `openid4vp-v1-signed` and `openid4vp-v1-unsigned`. When Chrome has the
+  API itself, you first choose between this wallet and Chrome. Anything else, such as `org-iso-mdoc`, credential
+  issuance, passkeys and calls from a frame, goes to Chrome.
+
+Click its icon to turn it off, or to use another wallet than `https://wallet.eudi-wallet.dev`, such as
+`http://localhost:5173`. While it is on, it runs on every website. The website of a request comes from Chrome, so a page can't
+claim to be another one, and a presentation is bound to it. An unsigned request has no certificate, so a wallet with
+`REQUIRE_TRUSTED_VERIFIERS=true` refuses it.
+
+It tests a website and the protocol, but not how a browser or phone finds and selects a wallet.
 
 ## Trust
 
@@ -106,7 +133,8 @@ curl "http://localhost:3100/offer"            # ?tx_code=1234 for a code, ?signi
 curl "http://localhost:3100/request"          # ?signed for a signed request, ?signed&overask to ask for more than registered
 ```
 
-Add `format=mdoc` to either for an mdoc instead of an SD-JWT VC.
+Add `format=mdoc` to either for an mdoc instead of an SD-JWT VC. <http://localhost:3100> is a website with links and the Digital
+Credentials API, to try the [browser extension](#browser-extension) with.
 
 The test parties have their own trust lists, which `.env.example` refers to. They are created again with each start.
 
@@ -213,9 +241,11 @@ REQUIRE_TRUSTED_VERIFIERS=true
 | `packages/conformance`  | Runs `core` against EUDIPLO's Wallet QA and the EUDI playground                                        |
 | `apps/api`              | Hono server for Node.js or Cloudflare: passkey login, SQLite, `core` over HTTP                         |
 | `apps/web`              | React PWA                                                                                              |
+| `apps/extension`        | Chrome extension that connects websites to the wallet. Plain JavaScript, checked with TypeScript       |
 
 A client sends a request to `POST /api/requests`, shows what comes back, and then calls `approve` or `decline`. A native
-client can use the same API.
+client can use the same API. For the Digital Credentials API, send the request to `POST /api/requests/dc-api` with the origin that
+the operating system reports, and return the `response` that `approve` gives.
 
 Node.js runs the TypeScript directly, so there is no build step for the server. Use only syntax that can be stripped, and
 `.ts` in imports.

@@ -120,13 +120,18 @@ export class MdocFormat implements CredentialFormat {
   }
 
   private async sessionTranscript(binding?: PresentationBinding): Promise<SessionTranscript> {
+    const jwkThumbprint = binding?.encryptionJwk && (await this.jwkThumbprint(binding.encryptionJwk))
+    if (binding?.origin) {
+      const { origin, nonce } = binding
+      return SessionTranscript.forOid4VpDcApi({ origin, nonce, jwkThumbprint }, this.context())
+    }
     if (binding && !binding.responseUri) throw new Error('The request has no response_uri')
     return SessionTranscript.forOid4Vp(
       {
         clientId: binding?.clientId ?? '',
         nonce: binding?.nonce ?? '',
         responseUri: binding?.responseUri ?? '',
-        jwkThumbprint: binding?.encryptionJwk && (await this.jwkThumbprint(binding.encryptionJwk)),
+        jwkThumbprint,
       },
       this.context()
     )

@@ -1,0 +1,29 @@
+import { getSettings } from './settings.js'
+
+const element = (/** @type {string} */ id) => /** @type {HTMLInputElement} */ (document.getElementById(id))
+const enabled = element('enabled')
+const walletUrl = element('wallet-url')
+const message = element('message')
+
+const settings = await getSettings()
+enabled.checked = settings.enabled
+walletUrl.value = settings.walletUrl
+
+enabled.addEventListener('change', () => chrome.storage.local.set({ enabled: enabled.checked }))
+
+document.querySelector('form')?.addEventListener('submit', async (event) => {
+  event.preventDefault()
+  const { protocol, hostname, origin } = new URL(walletUrl.value)
+  if (protocol !== 'https:' && !(protocol === 'http:' && hostname === 'localhost')) {
+    message.textContent = 'The address has to start with https://'
+    return
+  }
+  await chrome.storage.local.set({ walletUrl: origin })
+  walletUrl.value = origin
+  message.textContent = 'Saved'
+})
+
+element('open').addEventListener('click', async () => {
+  await chrome.tabs.create({ url: (await getSettings()).walletUrl })
+  window.close()
+})

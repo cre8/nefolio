@@ -60,6 +60,12 @@ export interface PresentationRequestOptions {
   signed?: boolean
 }
 
+export interface DcApiRequestOptions extends Pick<PresentationRequestOptions, 'dcqlQuery' | 'extraParams' | 'signed'> {
+  /** The website that asks, by default that of the verifier. */
+  origin?: string
+  responseMode?: 'dc_api' | 'dc_api.jwt'
+}
+
 export type PresentationOutcome =
   | { status: 'pending' }
   | { status: 'declined'; error: string }
@@ -94,6 +100,19 @@ export const MDOC_DCQL_QUERY = {
       claims: [{ path: [MDOC_NAMESPACE, 'given_name'] }, { path: [MDOC_NAMESPACE, 'birth_date'] }],
     },
   ],
+}
+
+interface Session {
+  nonce: string
+  /** The audience of the presentation. */
+  clientId: string
+  responseUri: string
+  /** Set for the Digital Credentials API. */
+  origin?: string
+  encrypted: boolean
+  outcome: PresentationOutcome
+  /** The authorization request that the presentation is for. */
+  authorization?: string
 }
 
 export interface TestPartiesOptions {
@@ -132,18 +151,7 @@ export async function createTestParties(options: TestPartiesOptions) {
   const accessTokens = new Map<string, { jkt: string; configurationId: ConfigurationId; identifier?: string }>()
   const nonces = new Set<string>()
   const challenges = new Set<string>()
-  const sessions = new Map<
-    string,
-    {
-      nonce: string
-      clientId: string
-      responseUri: string
-      encrypted: boolean
-      outcome: PresentationOutcome
-      /** The authorization request that the presentation is for. */
-      authorization?: string
-    }
-  >()
+  const sessions = new Map<string, Session>()
 
   /** What a test can change to see how the wallet handles a wrong issuer. */
   const faults = Object.assign(trust.faults, {
@@ -287,6 +295,52 @@ export async function createTestParties(options: TestPartiesOptions) {
       claims[name] = value
     }
     return { claims, holderKey: await calculateJwkThumbprint(jwk) }
+  }
+
+  /** A request object, from a verifier with an access and a registration certificate. */
+  async function signRequest(params: Record<string, unknown>): Promise<string> {
+    return new SignJWT({
+      ...params,
+      verifier_info: [await trust.registrationCertificate('Registered Verifier', 'verifier')],
+      aud: 'https://self-issued.me/v2',
+    })
+      .setProtectedHeader({ alg: 'ES256', typ: 'oauth-authz-req+jwt', x5c: [verifierCertificate] })
+      .setIssuedAt()
+      .setExpirationTime('5m')
+      .sign(faults.invalidRequestSignature ? wrongKey : verifierKey.privateKey)
+  }
+
+  async function verifyResponse(
+    received: Record<string, unknown>,
+    session: Session,
+    state?: string
+  ): Promise<PresentationOutcome> {
+    let response = received
+    const encrypted = typeof response.response === 'string'
+    if (encrypted !== session.encrypted) throw new Error('The response has the wrong response mode')
+    if (encrypted) {
+      const { plaintext } = await compactDecrypt(String(response.response), encryptionKey.privateKey)
+      response = JSON.parse(new TextDecoder().decode(plaintext))
+    }
+    if (response.state !== state) throw new Error('Wrong state')
+
+    const vpToken = typeof response.vp_token === 'string' ? JSON.parse(response.vp_token) : response.vp_token
+    const results = await Promise.all(
+      (Object.values(vpToken) as string[][]).flat().map((presentation) =>
+        // An SD-JWT always has a tilde, and base64url never has
+        presentation.includes('~')
+          ? verifyPresentation(presentation, session)
+          : verifyDeviceResponse(presentation, {
+              ...session,
+              issuerCertificate: mdocIssuer.certificate,
+              issuerKey: mdocIssuer.publicKey,
+              encryptionJwk: session.encrypted ? encryptionKey.publicJwk : undefined,
+            })
+      )
+    )
+    const [first] = results
+    if (!first) throw new Error('No presentation')
+    return { status: 'verified', encrypted, ...first }
   }
 
   /** Where to return the user to. */
@@ -604,52 +658,19 @@ export async function createTestParties(options: TestPartiesOptions) {
       const params = requestObjects.get(c.req.param('id'))
       if (!params) return c.notFound()
       requestObjects.delete(c.req.param('id'))
-      const jwt = await new SignJWT({
-        ...params,
-        verifier_info: [await trust.registrationCertificate('Registered Verifier', 'verifier')],
-        aud: 'https://self-issued.me/v2',
-      })
-        .setProtectedHeader({ alg: 'ES256', typ: 'oauth-authz-req+jwt', x5c: [verifierCertificate] })
-        .setIssuedAt()
-        .setExpirationTime('5m')
-        .sign(faults.invalidRequestSignature ? wrongKey : verifierKey.privateKey)
-      return c.body(jwt, 200, { 'Content-Type': 'application/oauth-authz-req+jwt' })
+      return c.body(await signRequest(params), 200, { 'Content-Type': 'application/oauth-authz-req+jwt' })
     })
     .post('/verifier/response/:id', async (c) => {
       const session = sessions.get(c.req.param('id'))
       if (session?.outcome.status !== 'pending') return c.json({ error: 'invalid_request' }, 400)
 
-      let response = (await c.req.parseBody()) as Record<string, unknown>
+      const response = (await c.req.parseBody()) as Record<string, unknown>
       try {
-        const encrypted = typeof response.response === 'string'
         if (typeof response.error === 'string') {
           session.outcome = { status: 'declined', error: response.error }
           return c.json({})
         }
-        if (encrypted !== session.encrypted) throw new Error('The response has the wrong response mode')
-        if (encrypted) {
-          const { plaintext } = await compactDecrypt(String(response.response), encryptionKey.privateKey)
-          response = JSON.parse(new TextDecoder().decode(plaintext))
-        }
-        if (response.state !== c.req.param('id')) throw new Error('Wrong state')
-
-        const vpToken = typeof response.vp_token === 'string' ? JSON.parse(response.vp_token) : response.vp_token
-        const results = await Promise.all(
-          (Object.values(vpToken) as string[][]).flat().map((presentation) =>
-            // An SD-JWT always has a tilde, and base64url never has
-            presentation.includes('~')
-              ? verifyPresentation(presentation, session)
-              : verifyDeviceResponse(presentation, {
-                  ...session,
-                  issuerCertificate: mdocIssuer.certificate,
-                  issuerKey: mdocIssuer.publicKey,
-                  encryptionJwk: session.encrypted ? encryptionKey.publicJwk : undefined,
-                })
-          )
-        )
-        const [first] = results
-        if (!first) throw new Error('No presentation')
-        session.outcome = { status: 'verified', encrypted, ...first }
+        session.outcome = await verifyResponse(response, session, c.req.param('id'))
         const next = session.authorization ? `${issuerUrl}/continue` : `${baseUrl}/verifier/result`
         return c.json({ redirect_uri: `${next}/${c.req.param('id')}` })
       } catch (error) {
@@ -684,6 +705,16 @@ export async function createTestParties(options: TestPartiesOptions) {
     return `openid-credential-offer://?credential_offer=${encodeURIComponent(JSON.stringify(offer))}`
   }
 
+  const clientMetadata = {
+    client_name: 'Test Verifier',
+    vp_formats_supported: {
+      'dc+sd-jwt': { 'sd-jwt_alg_values': ['ES256'], 'kb-jwt_alg_values': ['ES256'] },
+      mso_mdoc: { issuerauth_alg_values: [-7], deviceauth_alg_values: [-7] },
+    },
+    jwks: { keys: [{ ...encryptionKey.publicJwk, use: 'enc', alg: 'ECDH-ES' }] },
+    encrypted_response_enc_values_supported: ['A256GCM'],
+  }
+
   function createPresentationRequest(options: PresentationRequestOptions = {}): { id: string; url: string } {
     const { dcqlQuery = DEFAULT_DCQL_QUERY, responseMode = 'direct_post.jwt', extraParams = {}, signed } = options
     const id = randomId()
@@ -706,15 +737,7 @@ export async function createTestParties(options: TestPartiesOptions) {
       nonce,
       state: id,
       dcql_query: dcqlQuery,
-      client_metadata: {
-        client_name: 'Test Verifier',
-        vp_formats_supported: {
-          'dc+sd-jwt': { 'sd-jwt_alg_values': ['ES256'], 'kb-jwt_alg_values': ['ES256'] },
-          mso_mdoc: { issuerauth_alg_values: [-7], deviceauth_alg_values: [-7] },
-        },
-        jwks: { keys: [{ ...encryptionKey.publicJwk, use: 'enc', alg: 'ECDH-ES' }] },
-        encrypted_response_enc_values_supported: ['A256GCM'],
-      },
+      client_metadata: clientMetadata,
       ...extraParams,
     }
     if (signed) {
@@ -726,6 +749,44 @@ export async function createTestParties(options: TestPartiesOptions) {
       Object.entries(params).map(([name, value]) => [name, typeof value === 'string' ? value : JSON.stringify(value)])
     )
     return { id, url: `openid4vp://?${query}` }
+  }
+
+  /** What a website passes to the Digital Credentials API. The response goes to `completeDcApi`. */
+  async function createDcApiRequest(options: DcApiRequestOptions = {}) {
+    const { dcqlQuery = DEFAULT_DCQL_QUERY, responseMode = 'dc_api.jwt', extraParams = {}, signed } = options
+    const { origin = new URL(baseUrl).origin } = options
+    const id = randomId()
+    const nonce = randomId()
+    sessions.set(id, {
+      nonce,
+      clientId: `origin:${origin}`,
+      responseUri: '',
+      origin,
+      encrypted: responseMode === 'dc_api.jwt',
+      outcome: { status: 'pending' },
+    })
+    const params = {
+      response_type: 'vp_token',
+      response_mode: responseMode,
+      nonce,
+      dcql_query: dcqlQuery,
+      client_metadata: clientMetadata,
+      ...extraParams,
+    }
+    if (!signed) return { id, request: { protocol: 'openid4vp-v1-unsigned', data: params } }
+    const clientId = `x509_san_dns:${new URL(baseUrl).hostname}`
+    const request = await signRequest({ client_id: clientId, expected_origins: [origin], ...params })
+    return { id, request: { protocol: 'openid4vp-v1-signed', data: { request } } }
+  }
+
+  async function completeDcApi(id: string, data: Record<string, unknown>): Promise<PresentationOutcome> {
+    const session = sessions.get(id)
+    if (session?.outcome.status !== 'pending') throw new Error('Unknown session')
+    session.outcome = await verifyResponse(data, session).catch((error: Error) => ({
+      status: 'invalid',
+      error: error.message,
+    }))
+    return session.outcome
   }
 
   /** What a user does on the page of the issuer. Returns the URL they are redirected to. */
@@ -745,6 +806,8 @@ export async function createTestParties(options: TestPartiesOptions) {
     signIn,
     createOffer,
     createPresentationRequest,
+    createDcApiRequest,
+    completeDcApi,
     outcome,
     faults,
     settings,

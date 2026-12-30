@@ -112,6 +112,8 @@ export interface MdocSession {
   nonce: string
   clientId: string
   responseUri: string
+  /** Set for the Digital Credentials API. */
+  origin?: string
   encryptionJwk?: JWK
   issuerCertificate: Uint8Array
   issuerKey: CryptoKey
@@ -174,8 +176,11 @@ export async function verifyDeviceResponse(encoded: string, session: MdocSession
   return { claims, holderKey: await calculateJwkThumbprint(jwk) }
 }
 
-async function sessionTranscript({ clientId, nonce, responseUri, encryptionJwk }: MdocSession) {
+async function sessionTranscript({ clientId, nonce, responseUri, origin, encryptionJwk }: MdocSession) {
   const thumbprint = encryptionJwk ? base64url.decode(await calculateJwkThumbprint(encryptionJwk)) : null
+  if (origin) {
+    return [null, null, ['OpenID4VPDCAPIHandover', await sha256(cbor([origin, nonce, thumbprint]))]]
+  }
   const handoverInfo = cbor([clientId, nonce, thumbprint, responseUri])
   return [null, null, ['OpenID4VPHandover', await sha256(handoverInfo)]]
 }

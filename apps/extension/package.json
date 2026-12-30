@@ -1,0 +1,11 @@
+{
+  "name": "@wallet/extension",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "types:check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/chrome": "0.3.10"
+  }
+}
