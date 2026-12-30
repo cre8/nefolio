@@ -1,0 +1,2 @@
+# Copied into new worktrees by Claude Code. Not apps/web/.env.secrets, as only a deployment needs it
+apps/api/.env

@@ -16,6 +16,10 @@ const securityHeaders: Plugin = {
   },
 }
 
+// Set by `scripts/dev.ts`, so that several worktrees can run at once
+const port = Number(process.env.WEB_PORT ?? 5173)
+const apiUrl = process.env.API_URL ?? 'http://localhost:3000'
+
 export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
@@ -44,9 +48,8 @@ export default defineConfig(({ mode }) => ({
     }),
   ],
   server: {
-    port: 5173,
+    port,
     strictPort: true,
-    proxy:
-      mode === 'cloudflare' ? undefined : { '/api': 'http://localhost:3000', '/.well-known': 'http://localhost:3000' },
+    proxy: mode === 'cloudflare' ? undefined : { '/api': apiUrl, '/.well-known': apiUrl },
   },
 }))
