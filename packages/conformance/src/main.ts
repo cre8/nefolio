@@ -1,6 +1,7 @@
 import { type CredentialView, type PresentationView, type Wallet, WalletError } from '@wallet/core'
 import { inLanguage } from '@wallet/core/display'
-import { createWallet } from './wallet.ts'
+import { exitCode, type KnownFailures, knownReason } from './verdict.ts'
+import { createWallet, TIMEOUT_MS } from './wallet.ts'
 
 /**
  * Runs the tests of Wallet QA (https://github.com/EUDIPLO/wallet-qa) against `@wallet/core`, each with its own wallet.
@@ -26,6 +27,20 @@ const CANNOT_RUN: Record<string, string> = {
   'P-DCAPI-MDOC': 'the Digital Credentials API needs a native app',
   'P-PID-PROVIDER-SDJWT': 'it needs a PID of the PID provider test environment',
   'P-PID-PROVIDER-MDOC': 'it needs a PID of the PID provider test environment',
+}
+/** EUDIPLO keeps a status list for a while, also from the test before, so it depends on luck which status it sees. */
+const CACHED_STATUS = 'the verifier still had the old status list'
+const KNOWN_FAILURES: KnownFailures = {
+  'I-NOKB': {
+    problem: /Wallet completed a request that should have been rejected/,
+    reason: 'the wallet accepts credentials without a key on purpose, and warns about them',
+  },
+  // Only when the wallet itself knew the status
+  'P-REVOKED': { problem: /status revoked.*EUDIPLO accepted a credential/s, reason: CACHED_STATUS },
+  'P-SUSPENDED': {
+    problem: /status suspended.*(EUDIPLO accepted a credential|status valid.*"credential_suspended")/s,
+    reason: CACHED_STATUS,
+  },
 }
 /** The credentials that a test only describes in words, by the test that issues them. */
 const PREREQUISITES: Record<string, string[]> = {
@@ -67,8 +82,11 @@ interface Run {
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 async function api<T>(path: string, body?: unknown): Promise<T> {
-  const init = body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }
-  const response = await fetch(`${QA_URL}/v1${path}`, { ...init, headers: { 'Content-Type': 'application/json' } })
+  const response = await fetch(`${QA_URL}/v1${path}`, {
+    ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+    headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  })
   if (!response.ok) throw new Error(`${path}: ${response.status} ${await response.text()}`)
   return (await response.json()) as T
 }
@@ -252,11 +270,12 @@ async function test(scenario: Scenario, workspace: string): Promise<{ verdict: s
       .filter(({ answer, expect }) => answer !== expect)
       .map(({ ask, answer }) => `${ask} ${answer ?? 'not answered'}`),
   ]
-  const verdict = run.verdict ?? 'unfinished'
   const lines = [...log, ...problems.map((problem) => `! ${problem}`)].map((line) => `\n           ${line}`).join('')
+  const known = run.verdict === 'failed' ? knownReason(KNOWN_FAILURES, scenarioId, lines) : undefined
+  const verdict = known ? 'known' : (run.verdict ?? 'unfinished')
   return {
     verdict,
-    report: `${verdict.padEnd(8)} ${scenarioId}: ${run.reason ?? run.currentStep?.state}${run.attested ? ' (only by the checklist)' : ''}${lines}`,
+    report: `${verdict.padEnd(8)} ${scenarioId}: ${known ?? run.reason ?? run.currentStep?.state}${run.attested ? ' (only by the checklist)' : ''}${lines}`,
   }
 }
 
@@ -264,6 +283,8 @@ const catalog = await api<{ scenarios?: Scenario[]; sections?: { scenarios: Scen
 const scenarios = (catalog.scenarios ?? catalog.sections?.flatMap(({ scenarios }) => scenarios) ?? []).filter(
   ({ id }) => (only.length === 0 || only.includes(id)) && !(fast && SLOW.includes(id))
 )
+const unknown = only.filter((id) => !scenarios.some((scenario) => scenario.id === id))
+if (unknown.length > 0) throw new Error(`Wallet QA has no test ${unknown.join(', ')}`)
 const { id: workspace } = await api<{ id: string }>('/workspaces', { wallet: { name: 'Nefolio' } })
 const results = await Promise.all(
   scenarios.map((scenario) =>
@@ -278,4 +299,4 @@ const counts = [...new Set(results.map(({ verdict }) => verdict))].map(
   (verdict) => `${results.filter((result) => result.verdict === verdict).length} ${verdict}`
 )
 console.log(`\n${counts.join(', ')}`)
-process.exitCode = results.every(({ verdict }) => ['passed', 'skipped'].includes(verdict)) ? 0 : 1
+process.exitCode = exitCode(results.map(({ verdict }) => verdict))
