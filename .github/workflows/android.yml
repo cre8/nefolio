@@ -1,26 +1,24 @@
 name: Android app
 
-# Builds the app, and publishes it with the browser extension as a release. The page `/get` of the wallet links to the latest
+# Run by hand on `main`, it builds the app and publishes it with the browser extension as a release. The page `/get` of the
+# wallet links to the latest, and installed apps and extensions tell their users about it. A pull request that can break the
+# build only builds the app
 
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
+  pull_request:
     paths:
       - apps/mobile/**
-      - apps/extension/**
-      - packages/client/**
-      - packages/core/**
-      - packages/monitoring/**
       - pnpm-lock.yaml
       - .github/workflows/android.yml
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: android
-  cancel-in-progress: true
+  group: android-${{ github.ref }}
+  # Never stops a release halfway
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -55,17 +53,18 @@ jobs:
       - name: Create the Android project
         run: pnpm --filter @wallet/mobile prebuild
         env:
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_AUTH_TOKEN: ${{ github.event_name != 'pull_request' && secrets.SENTRY_AUTH_TOKEN || '' }}
       - name: Build
         working-directory: apps/mobile/android
         # Only for phones, which all have this kind of processor
         run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
         env:
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_AUTH_TOKEN: ${{ github.event_name != 'pull_request' && secrets.SENTRY_AUTH_TOKEN || '' }}
       # The build is signed with the key of the template of React Native, which everybody has. The server must never trust
       # that one, so the app is signed again, and there is no app to download without a key
       - name: Sign
         id: sign
+        if: github.event_name != 'pull_request'
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -105,7 +104,8 @@ jobs:
           name: nefolio
       - name: Pack the extension
         run: scripts/pack-extension.sh "$BUILD_NUMBER"
-      # The page `/get` depends on the names of the files
+      # The page `/get` depends on the names of the files, and the check for updates in the app and the extension on the tag.
+      # GitHub adds the pull requests since the last release to the notes
       - name: Publish
         run: |
           tag="build-$BUILD_NUMBER"
@@ -113,6 +113,6 @@ jobs:
             gh release upload "$tag" nefolio.apk nefolio-extension.zip --clobber
           else
             gh release create "$tag" nefolio.apk nefolio-extension.zip --latest --target "$GITHUB_SHA" \
-              --title "Build $BUILD_NUMBER" \
+              --title "Build $BUILD_NUMBER" --generate-notes \
               --notes "The Android app and the browser extension, for testing only. How to install them: https://nefolio.eudi-wallet.dev/get"
           fi

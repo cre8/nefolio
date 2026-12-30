@@ -22,8 +22,20 @@ release when it starts, and then at most once per hour. So GitHub sees the IP ad
 says nothing. An app without a build number or for another server doesn't check. The app and the extension share a build
 number, so a newer build can also be one where only the extension changed.
 
-The workflow **Android app** publishes each build as a [release](https://github.com/cre8/nefolio/releases), together with the
-browser extension. It runs when the app, the extension or `core` changes on `main`.
+## Release it
+
+A merge to `main` doesn't release the app. To do that, run the workflow **Android app** on `main`:
+
+```bash
+gh workflow run android.yml --ref main
+```
+
+It publishes the app and the browser extension as a [release](https://github.com/cre8/nefolio/releases), with the pull requests
+since the last one in its notes. Everyone who has one of them installed is then told about the new build, so release when there
+is something new for them, and update the server first if the app needs it. Keep the tags `build-<number>`, as installed apps
+and extensions read the number from them.
+
+For a pull request that changes `apps/mobile` or the lockfile, the workflow only builds the app, to show that it still can.
 
 ## Build your own
 
