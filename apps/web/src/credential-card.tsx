@@ -33,12 +33,6 @@ export interface CardData {
   problem?: Problem
 }
 
-/** An image of the issuer, which may be gone by now. */
-function IssuerImage({ src, className }: { src: string; className: string }) {
-  const [failed, setFailed] = useState(false)
-  return failed ? null : <img src={src} alt="" className={className} onError={() => setFailed(true)} />
-}
-
 /** The card of a credential in the wallet. */
 export const StoredCredentialCard = ({ credential, problem }: { credential: CredentialView; problem?: Problem }) => (
   <CredentialCard
@@ -51,18 +45,31 @@ export const StoredCredentialCard = ({ credential, problem }: { credential: Cred
 
 export function CredentialCard({ images, name, format, issuer, claims, display, problem }: CardData) {
   const { look, seed, holder, color, textColor } = cardLook({ name, format, claims, display })
-  const background = images && look.backgroundImage ? imageUrl(images, look.backgroundImage) : undefined
+  // They may be gone by now
+  const [failed, setFailed] = useState<string[]>([])
+  const urlOf = (image?: string) => {
+    const url = images && image ? imageUrl(images, image) : undefined
+    return url && !failed.includes(url) ? url : undefined
+  }
+  const logo = urlOf(look.logo)
+  const background = urlOf(look.backgroundImage)
 
   return (
     <div
-      className="relative flex aspect-[1.586] w-full flex-col justify-between overflow-hidden rounded-2xl text-left shadow-[0_-1px_0_rgb(255_255_255/0.25)_inset,0_10px_24px_-12px_rgb(0_0_0/0.55)] ring-1 ring-white/15 ring-inset"
+      className={`relative flex w-full flex-col justify-between overflow-hidden rounded-2xl text-left shadow-[0_-1px_0_rgb(255_255_255/0.25)_inset,0_10px_24px_-12px_rgb(0_0_0/0.55)] ring-1 ring-white/15 ring-inset ${background ? '' : 'aspect-[1.586]'}`}
       style={{ backgroundColor: color, color: textColor }}
     >
       {!background && <Guilloche seed={seed} />}
-      <div className={`relative flex items-start justify-between gap-3 px-5 ${background ? 'py-3.5' : 'pt-5'}`}>
+      {/* As high as what stays visible of it in the stack, see `Credentials` */}
+      <div className="relative flex h-18 shrink-0 items-center justify-between gap-3 px-5">
         <div className="flex min-w-0 items-center gap-3">
-          {images && look.logo && (
-            <IssuerImage src={imageUrl(images, look.logo)} className="size-10 shrink-0 rounded-lg object-contain" />
+          {logo && (
+            <img
+              src={logo}
+              alt=""
+              className="size-10 shrink-0 rounded-lg object-contain"
+              onError={() => setFailed([...failed, logo])}
+            />
           )}
           <div className="min-w-0">
             <p className="truncate font-semibold text-lg leading-tight">{look.name}</p>
@@ -74,8 +81,13 @@ export function CredentialCard({ images, name, format, issuer, claims, display, 
         </span>
       </div>
       {background ? (
-        // Below the name and not behind it, as most of these images have a logo and text themselves
-        <IssuerImage src={background} className="min-h-0 w-full flex-1 object-cover object-bottom" />
+        // Below the name and not behind it, and all of it, as most of these images are a whole card with a logo and text
+        <img
+          src={background}
+          alt=""
+          className="aspect-[1.586] w-full object-cover"
+          onError={() => setFailed([...failed, background])}
+        />
       ) : (
         <p className="relative truncate px-5 pb-5 font-medium text-xl">{holder}</p>
       )}

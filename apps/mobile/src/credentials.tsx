@@ -13,7 +13,7 @@ import Trash2 from 'lucide-react-native/icons/trash-2'
 import { useState } from 'react'
 import { Pressable, StyleSheet, View } from 'react-native'
 import { api } from './api.ts'
-import { StoredCredentialCard } from './credential-card.tsx'
+import { CARD_HEADER, StoredCredentialCard } from './credential-card.tsx'
 import { useColors } from './theme.ts'
 import { Button, Claims, ErrorMessage, Panel, ProblemMessage, Row, Sheet, Text } from './ui.tsx'
 
@@ -74,7 +74,7 @@ export function Credentials() {
           accessibilityRole="button"
           accessibilityLabel={`${displayOf(credential).name}, ${FORMAT_NAMES[credential.format]}`}
           onPress={() => setOpenId(credential.id)}
-          style={index > 0 && { marginTop: '-44%' }}
+          style={index < data.length - 1 && { height: CARD_HEADER }}
         >
           <StoredCredentialCard credential={credential} problem={problem(credential.id)} />
         </Pressable>

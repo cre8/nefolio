@@ -19,14 +19,14 @@ import { sessionHeaders, WALLET_URL } from './api.ts'
 import { Text } from './ui.tsx'
 
 /** An image of the issuer. The server of the wallet fetches it, which needs the session. */
-function IssuerImage({ url, ...rest }: { url: string } & Omit<ImageProps, 'source'>) {
-  const [failed, setFailed] = useState(false)
+function IssuerImage({ url, ...props }: { url: string } & Omit<ImageProps, 'source'>) {
   const { data: headers } = useQuery({ queryKey: ['session-headers'], queryFn: sessionHeaders })
-  const props = { ...rest, onError: () => setFailed(true) }
-  if (failed) return null
   if (url.startsWith('data:')) return <Image {...props} source={{ uri: url }} />
   return headers ? <Image {...props} source={{ uri: `${WALLET_URL}${url}`, headers }} /> : null
 }
+
+/** The height of the part with the name, which is what stays visible of a card in the stack. */
+export const CARD_HEADER = 72
 
 /** The card of a credential in the wallet. */
 export const StoredCredentialCard = ({ credential, problem }: { credential: CredentialView; problem?: Problem }) => (
@@ -50,14 +50,26 @@ export function CredentialCard(props: {
 }) {
   const { images, format, issuer, problem } = props
   const { look, seed, holder, color, textColor } = cardLook(props)
-  const background = images && look.backgroundImage
+  // They may be gone by now
+  const [failed, setFailed] = useState<string[]>([])
+  const urlOf = (image?: string) => {
+    const url = images && image ? imageUrl(images, image) : undefined
+    return url && !failed.includes(url) ? url : undefined
+  }
+  const logo = urlOf(look.logo)
+  const background = urlOf(look.backgroundImage)
 
   return (
-    <View style={[styles.card, { backgroundColor: color }]}>
+    <View style={[styles.card, { backgroundColor: color }, !background && { aspectRatio: 1.586 }]}>
       {!background && <Guilloche seed={seed} />}
-      <View style={[styles.header, { paddingVertical: background ? 14 : 20 }]}>
-        {images && look.logo && (
-          <IssuerImage url={imageUrl(images, look.logo)} style={styles.logo} contentFit="contain" />
+      <View style={styles.header}>
+        {logo && (
+          <IssuerImage
+            url={logo}
+            style={styles.logo}
+            contentFit="contain"
+            onError={() => setFailed([...failed, logo])}
+          />
         )}
         <View style={styles.names}>
           <Text size="lg" weight="600" numberOfLines={1} style={{ color: textColor, lineHeight: 23 }}>
@@ -73,13 +85,13 @@ export function CredentialCard(props: {
           </Text>
         </View>
       </View>
-      {images && background ? (
-        // Below the name and not behind it, as most of these images have a logo and text themselves
+      {background ? (
+        // Below the name and not behind it, and all of it, as most of these images are a whole card with a logo and text
         <IssuerImage
-          url={imageUrl(images, background)}
+          url={background}
           style={styles.background}
           contentFit="cover"
-          contentPosition="bottom"
+          onError={() => setFailed([...failed, background])}
         />
       ) : (
         <Text size="xl" weight="500" numberOfLines={1} style={[styles.holder, { color: textColor }]}>
@@ -105,13 +117,13 @@ function Guilloche({ seed }: { seed: number }) {
 
 const styles = StyleSheet.create({
   card: {
-    ...{ aspectRatio: 1.586, width: '100%', justifyContent: 'space-between', overflow: 'hidden', borderRadius: 16 },
+    ...{ width: '100%', justifyContent: 'space-between', overflow: 'hidden', borderRadius: 16 },
     ...{ borderWidth: 1, borderColor: '#ffffff40' },
   },
-  header: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingHorizontal: 20 },
+  header: { height: CARD_HEADER, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20 },
   names: { flex: 1, minWidth: 0 },
   logo: { width: 40, height: 40, borderRadius: 8 },
   badge: { borderRadius: 12, paddingHorizontal: 10, paddingVertical: 3, backgroundColor: '#00000099' },
-  background: { flex: 1, width: '100%' },
+  background: { width: '100%', aspectRatio: 1.586 },
   holder: { paddingHorizontal: 20, paddingBottom: 18 },
 })

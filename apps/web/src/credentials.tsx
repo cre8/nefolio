@@ -64,7 +64,7 @@ export function Credentials() {
       {/* Stacked like cards in a wallet: the top of each one stays visible */}
       <ul>
         {data.map((credential) => (
-          <li key={credential.id} className="not-first:-mt-[44%]">
+          <li key={credential.id} className="not-last:h-18">
             <button
               type="button"
               aria-label={`${displayOf(credential).name}, ${FORMAT_NAMES[credential.format]}`}
