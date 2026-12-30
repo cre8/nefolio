@@ -16,3 +16,6 @@ apps/mobile/android
 apps/mobile/ios
 expo-env.d.ts
 *.keystore
+
+.claude/worktrees
+.claude/settings.local.json

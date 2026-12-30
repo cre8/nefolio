@@ -1,0 +1,23 @@
+# Nefolio
+
+A cloud wallet to test EUDI issuers and verifiers with. @docs/architecture.md has the structure and the rules for the code.
+
+Before you finish a change, run what CI runs: `pnpm style:check`, `pnpm types:check` and `pnpm test`.
+
+A merge to `main` deploys. Work on a branch and open a pull request.
+
+## Working in parallel
+
+Tasks that change code at the same time each get their own git worktree, in `.claude/worktrees/`. Give subagents that edit
+files in parallel `isolation: "worktree"`, and split the work so that they don't change the same files.
+
+- **Setup**: if `node_modules` is missing, run `pnpm setup:worktree`. It installs the dependencies and copies
+  `apps/api/.env`. Sessions do this by themselves, subagents have to run it.
+- **Ports**: `pnpm dev` picks free ports and prints them. Read them from its output, and don't assume 5173, 3000 or 3100.
+- **Database**: each worktree has its own `apps/api/wallet.db`, which starts empty.
+- **Sign-in**: cookies on `localhost` don't depend on the port, so signing in to one worktree signs you out of another in the
+  same browser. Use separate browser profiles.
+- **Migrations**: only one task at a time runs `db:generate`, as two branches would both create the next number. If it
+  happened, take the migrations of `main`, delete your own and generate it again.
+- **Dependencies**: change `pnpm-workspace.yaml` and `pnpm-lock.yaml` in one task only. After a conflict in the lockfile, run
+  `pnpm install` instead of merging it by hand.

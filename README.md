@@ -50,6 +50,9 @@ See [Test it against others](docs/testing.md) for the EUDI playground and Wallet
 To run it as one server, `pnpm build`, set `WEB_URL` to the public origin, and run `pnpm --filter @wallet/api start`.
 Passkeys and the camera need https, except on localhost.
 
+`pnpm dev` uses other ports if these are taken, and prints them. So several git worktrees can run at once. `pnpm setup:worktree`
+prepares a new one.
+
 ## Documentation
 
 - [What the wallet supports](docs/features.md): what works and what is missing

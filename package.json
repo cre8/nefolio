@@ -7,7 +7,8 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "dev": "pnpm --parallel --filter @wallet/api --filter @wallet/web --filter @wallet/test-parties dev",
+    "dev": "node scripts/dev.ts",
+    "setup:worktree": "scripts/setup-worktree.sh",
     "build": "pnpm --filter @wallet/web build",
     "test": "vitest run",
     "types:check": "pnpm -r types:check",
