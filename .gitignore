@@ -21,3 +21,6 @@ nefolio-extension.zip
 
 .claude/worktrees
 .claude/settings.local.json
+
+packages/browser-tests/test-results
+packages/browser-tests/playwright-report
