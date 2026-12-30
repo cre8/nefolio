@@ -16,6 +16,7 @@ import {
   SignJWT,
 } from 'jose'
 import { decodeAttestation } from './attestation.ts'
+import { CARD_CLAIMS, createCard } from './card.ts'
 import { dnsName } from './certificate.ts'
 import {
   createIsoMdocRequest,
@@ -27,6 +28,7 @@ import {
 import { createMdocIssuer, MDOC_NAMESPACE, MDOC_PID, verifyDeviceResponse } from './mdoc.ts'
 import { createTrustInfrastructure, organization, type TrustListId } from './trust.ts'
 
+export { LOGIN, withCard } from './card.ts'
 export { createAuthority, dnsName } from './certificate.ts'
 export { openHpke } from './hpke.ts'
 export { decryptIsoMdocResponse } from './iso-mdoc.ts'
@@ -38,10 +40,10 @@ export { decryptIsoMdocResponse } from './iso-mdoc.ts'
 
 const PRE_AUTHORIZED_CODE_GRANT = 'urn:ietf:params:oauth:grant-type:pre-authorized_code'
 /**
- * Two need a key attestation, with the `jwt` and the `attestation` proof type. The last one is not bound to a key, so it
+ * Two need a key attestation, with the `jwt` and the `attestation` proof type. The unbound one is not bound to a key, so it
  * belongs to whoever has it.
  */
-const CONFIGURATION_IDS = ['pid', 'pid-mdoc', 'pid-attested', 'pid-attestation-proof', 'pid-unbound'] as const
+const CONFIGURATION_IDS = ['pid', 'pid-mdoc', 'pid-attested', 'pid-attestation-proof', 'pid-unbound', 'card'] as const
 export type ConfigurationId = (typeof CONFIGURATION_IDS)[number]
 const VCT = 'urn:eudi:pid:1'
 
@@ -202,6 +204,7 @@ export interface TestPartiesOptions {
 export async function createTestParties(options: TestPartiesOptions) {
   const { baseUrl, batchSize = 3, trustedWalletProviders = async () => [] } = options
   const issuerUrl = `${baseUrl}/issuer`
+  const card = createCard(issuerUrl)
   const issuerKey = await keyPair('issuer-key')
   const encryptionKey = await keyPair('encryption-key', 'ECDH-ES')
 
@@ -418,12 +421,13 @@ export async function createTestParties(options: TestPartiesOptions) {
   /** Whether the metadata says that a credential is not bound to a key. The wallet then sends no proof of one. */
   const isUnbound = (id: ConfigurationId) => id === 'pid-unbound' || (id === 'pid' && !settings.keyBinding)
 
-  async function issue(holderJwk?: JWK) {
+  async function issue(holderJwk?: JWK, configurationId?: ConfigurationId) {
+    const isCard = configurationId === 'card'
     const key = faults.bindToWrongKey ? issuerKey.publicJwk : faults.omitKey ? undefined : holderJwk
-    const disclosures = Object.entries(PID_CLAIMS).map((claim) => encode([randomId(), ...claim]))
+    const disclosures = Object.entries(isCard ? CARD_CLAIMS : PID_CLAIMS).map((claim) => encode([randomId(), ...claim]))
     const jwt = await new SignJWT({
       iss: issuerUrl,
-      vct: VCT,
+      ...(isCard ? card.signedClaims() : { vct: VCT }),
       ...(key && { cnf: { jwk: key } }),
       _sd: await Promise.all(disclosures.map(sha256)),
       _sd_alg: 'sha-256',
@@ -722,6 +726,15 @@ export async function createTestParties(options: TestPartiesOptions) {
               : {}),
             credential_metadata: { display: [{ name: 'Test PID (mdoc)', locale: 'en' }] },
           },
+          // Without a name or a look, as the type metadata has them
+          card: {
+            ...(settings.scopes ? { scope: 'card' } : {}),
+            format: 'dc+sd-jwt',
+            vct: card.vct,
+            cryptographic_binding_methods_supported: ['jwk'],
+            credential_signing_alg_values_supported: ['ES256'],
+            proof_types_supported: { jwt: { proof_signing_alg_values_supported: ['ES256'] } },
+          },
           ...(settings.unknownFormat
             ? {
                 'pid-unknown': {
@@ -764,6 +777,10 @@ export async function createTestParties(options: TestPartiesOptions) {
         })),
       })
     )
+    .get('/issuer/types/:name', (c) => {
+      const metadata = card.read(c.req.param('name'))
+      return metadata ? c.body(metadata, 200, { 'Content-Type': 'application/json' }) : c.notFound()
+    })
     .get('/issuer/logo.png', (c) => c.body(LOGO, 200, { 'Content-Type': 'image/png' }))
     .get('/.well-known/oauth-authorization-server/issuer', (c) =>
       c.json({
@@ -987,7 +1004,7 @@ export async function createTestParties(options: TestPartiesOptions) {
             credential:
               attestationProof || token.configurationId === 'pid-mdoc'
                 ? await mdocIssuer.issue(faults.bindToWrongKey ? issuerKey.publicJwk : key, faults)
-                : await issue(key),
+                : await issue(key, token.configurationId),
           })
         }
       }
@@ -1276,6 +1293,7 @@ export async function createTestParties(options: TestPartiesOptions) {
     /** What the wallet told the issuer about the credentials it issued. */
     notifications,
     credentialRequests,
+    card,
     walletMetadata,
     /** Makes the deferred credentials ready, or refuses them. */
     finishDeferred({ denied = false } = {}) {

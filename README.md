@@ -36,7 +36,7 @@ Open <http://localhost:5173> and create a wallet. `pnpm dev` also starts a test 
 into the wallet:
 
 ```bash
-curl "http://localhost:3100/offer"            # ?tx_code=1234 for a code, ?signin to sign in, ?attested for a key attestation
+curl "http://localhost:3100/offer"            # ?tx_code=1234 for a code, ?signin to sign in, ?attested for a key attestation, ?card for a payment card
 curl "http://localhost:3100/request"          # ?signed for a signed request, ?post for one that the wallet asks for with POST, ?signed&overask to ask for more than registered
 ```
 

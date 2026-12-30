@@ -19,12 +19,13 @@ import { checkProvidedAttestations, type OfferedCredentialConfiguration } from '
 import { decodeJwt } from 'jose'
 import { findPresentationRequest } from './authorization-page.ts'
 import { type createCallbacks, randomId, signerFor, type WalletFetch } from './callbacks.ts'
-import { inLanguage, readClaimLabels, readDisplay } from './display.ts'
+import { completeClaimLabels, hasDisplay, inLanguage, readClaimLabels, readDisplay } from './display.ts'
 import { responseEncryption, withIdentifier } from './encryption.ts'
 import { WalletError, withErrorCode } from './error.ts'
 import type { CredentialFormats, IssuedCredential } from './format.ts'
 import { isUnbound, isWebOrigin } from './presentation.ts'
 import { checkRegistration, registeredName } from './registration.ts'
+import { loadTypeMetadata } from './type-metadata.ts'
 import type {
   CredentialCopy,
   CredentialFormatId,
@@ -652,7 +653,7 @@ export class IssuanceFlow {
       if (id) {
         credential = await storage.updateCredential(id, (current) => {
           previous = current
-          return { ...issued, id, createdAt: current.createdAt, renewedAt: Date.now() }
+          return { ...withTypeMetadata(issued, current), id, createdAt: current.createdAt, renewedAt: Date.now() }
         })
         if (!credential) {
           deleted = true
@@ -1052,7 +1053,7 @@ export class IssuanceFlow {
     issued: unknown[],
     keys: KeyRef[]
   ): Promise<StoredCredential> {
-    const { crypto, formats, trust } = this.options
+    const { callbacks, crypto, formats, trust } = this.options
     const configuration = supportedConfiguration(issuerMetadata, configurationId)
     const { name, format, display, claims: claimLabels } = this.describe({ issuerMetadata, configurationId })
 
@@ -1087,9 +1088,16 @@ export class IssuanceFlow {
       throw new WalletError('issuer_error', `The issuer returned a '${first.type}' instead of a '${expectedType}'`)
     }
 
+    const typeMetadata =
+      format === 'dc+sd-jwt'
+        ? await loadTypeMetadata(first.claims, { fetch: callbacks.fetch as WalletFetch, crypto })
+        : undefined
+    // What the issuer says in its own metadata comes first
+    const look = hasDisplay(configuration) || !typeMetadata?.display.length ? display : typeMetadata.display
+
     return {
       id: await randomId(crypto),
-      name,
+      name: look === display ? name : (displayName(look) ?? name),
       format,
       type: first.type,
       credentialIssuer: issuerMetadata.credentialIssuer.credential_issuer,
@@ -1101,10 +1109,18 @@ export class IssuanceFlow {
       claims: first.claims,
       copies,
       createdAt: Date.now(),
-      display,
-      claimLabels,
+      display: look,
+      claimLabels: completeClaimLabels(claimLabels, typeMetadata?.claimLabels ?? []),
+      transactionTypes: typeMetadata?.transactionTypes,
     }
   }
+}
+
+/** Keeps what the type metadata said before, when it could not be loaded for the renewed credential. */
+function withTypeMetadata(renewed: StoredCredential, previous: StoredCredential): StoredCredential {
+  const { name, display, claimLabels, transactionTypes } = previous
+  if (renewed.transactionTypes || !transactionTypes || renewed.type !== previous.type) return renewed
+  return { ...renewed, name, display, claimLabels, transactionTypes }
 }
 
 const notRenewable = () => new WalletError('unsupported', 'The issuer does not let the wallet renew this credential')

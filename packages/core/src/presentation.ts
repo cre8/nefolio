@@ -57,13 +57,28 @@ const isIsoMdoc = (pending: PresentationRequest): pending is Base & IsoMdocReque
   pending.dcApi?.protocol === 'org-iso-mdoc'
 
 /** Claims about the credential itself. They are always disclosed, and mean nothing to the user. */
-const TECHNICAL_CLAIMS = new Set(['iss', 'iat', 'nbf', 'exp', 'cnf', 'vct', 'vct#integrity', 'status', '_sd_alg'])
+const TECHNICAL_CLAIMS = new Set([
+  'iss',
+  'iat',
+  'nbf',
+  'exp',
+  'cnf',
+  'vct',
+  'vct#integrity',
+  'transaction_data_types',
+  'status',
+  '_sd_alg',
+])
 
 export const userClaims = ({ format, claims }: Pick<StoredCredential, 'format' | 'claims'>) =>
   // An mdoc has the data about the credential itself outside of the claims
   format === 'mso_mdoc'
     ? claims
     : Object.fromEntries(Object.entries(claims).filter(([name]) => !TECHNICAL_CLAIMS.has(name)))
+
+/** The types of the transactions that a credential for this query can confirm. */
+const transactionTypesFor = (transactions: ReturnType<typeof transactionsOf>, queryId: string): string[] =>
+  transactions.flatMap(({ transaction, queryIds }) => (queryIds.includes(queryId) ? transaction.type : []))
 
 /** Whether anyone with a copy of the credential could use it, as it is not bound to a key of the wallet. */
 export const isUnbound = ({ copies }: Pick<StoredCredential, 'copies'>) =>
@@ -495,16 +510,22 @@ export class PresentationFlow {
           queryId,
           // Only one credential may confirm a transaction (Section 5.1), and the user has to know which one it is
           multiple: multiple && !transactions.some(({ queryIds }) => queryIds.includes(queryId)),
-          options: await Promise.all(options.map((option) => this.createOption(option))),
+          options: await Promise.all(
+            options.map((option) => this.createOption(option, transactionTypesFor(transactions, queryId)))
+          ),
         }))
       ),
       choices: matches ? choicesFor(transactions, matches.choices) : [],
       transactions: transactions.length > 0 ? transactions.map(({ transaction }) => transaction) : undefined,
+      transactionQueries: transactions.length > 0 ? transactions.map(({ queryIds }) => queryIds) : undefined,
     }
   }
 
   /** Reads the claims back from the presentation, so the user sees what is sent and not what was asked for. */
-  private async createOption({ credential, claims }: Match['options'][number]): Promise<PresentationOption> {
+  private async createOption(
+    { credential, claims }: Match['options'][number],
+    transactionTypes: string[]
+  ): Promise<PresentationOption> {
     const { format } = credential
     const handler = this.options.formats[format]
     const presentation = await handler.present(leastUsed(credential.copies).encoded, claims)
@@ -513,6 +534,11 @@ export class PresentationFlow {
       name: credential.name,
       format,
       claimLabels: credential.claimLabels,
+      // Kept with the credential. Loading it now would tell the issuer that the credential is used
+      transactionTypes:
+        transactionTypes.length > 0
+          ? credential.transactionTypes?.filter(({ type }) => transactionTypes.includes(type))
+          : undefined,
       unbound: isUnbound(credential) || undefined,
       disclosedClaims: userClaims({ format, claims: await handler.claims(presentation) }),
     }

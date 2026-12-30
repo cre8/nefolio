@@ -35,11 +35,16 @@ import {
 /** In what was decoded, says what it was. */
 const TYPE = '$type'
 
+const LOOK = {
+  ...all(id, 'background_color text_color'),
+  ...all(fields({ ...all(url, 'uri url'), alt_text: text, 'uri#integrity': shown }), 'logo background_image'),
+}
 const DISPLAY = list(
   fields({
-    ...all(id, 'locale lang background_color text_color'),
-    ...all(text, 'name description value content'),
-    ...all(fields({ ...all(url, 'uri url'), alt_text: text }), 'logo background_image'),
+    ...all(id, 'locale lang'),
+    ...all(text, 'name description value content label'),
+    ...LOOK,
+    rendering: fields({ simple: fields(LOOK) }),
   })
 )
 
@@ -308,7 +313,32 @@ const partyInfo: Rule = (value, redactor) => {
 const PARTY_INFO = json(list(fields({ format: id, data: partyInfo, credential_ids: list(id) })))
 
 const KEY_ATTESTATIONS_REQUIRED = fields(all(list(id), 'key_storage user_authentication'))
-const CLAIMS_DESCRIPTION = list(fields({ path: list(id), mandatory: id, display: DISPLAY }))
+const CLAIMS_DESCRIPTION = list(
+  fields({ path: list(id), ...all(id, 'mandatory sd svg_id visualisation'), display: DISPLAY })
+)
+
+/** The type metadata of an SD-JWT VC, with what TS12 adds to it. It is public, and the same for all credentials of a type. */
+const UI_LABELS = all(
+  list(fields({ lang: id, locale: id, value: text })),
+  'affirmative_action_label denial_action_label transaction_title security_hint'
+)
+const TYPE_METADATA = {
+  extends: party,
+  ...all(shown, 'vct#integrity extends#integrity'),
+  category: id,
+  claims: CLAIMS_DESCRIPTION,
+  transaction_data_types: record(
+    fields({
+      ...all(url, 'schema_uri claims_uri ui_labels_uri'),
+      schema: party,
+      ...all(shown, 'schema_uri#integrity claims_uri#integrity ui_labels_uri#integrity'),
+      claims: CLAIMS_DESCRIPTION,
+      ui_labels: fields(UI_LABELS),
+    })
+  ),
+  // They can also be in a document of their own
+  ...UI_LABELS,
+}
 
 const CONFIGURATION = fields({
   ...all(id, 'format scope doctype'),
@@ -433,6 +463,7 @@ const MESSAGE: Record<string, Rule> = {
   credential_configurations_supported: record(CONFIGURATION),
   signed_metadata: jwt,
   issuer_info: PARTY_INFO,
+  ...TYPE_METADATA,
 
   // Receiving a credential
   ...all(shown, 'c_nonce attestation_challenge'),

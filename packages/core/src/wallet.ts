@@ -7,7 +7,7 @@ import { WalletError } from './error.ts'
 import type { CredentialFormats } from './format.ts'
 import { describeClaims, offered, presented, stored } from './history.ts'
 import { type DeferredResult, ISSUANCE_PROTOCOL, IssuanceFlow, type ReceivedCredentials } from './issuance.ts'
-import { fetchImage } from './limited-fetch.ts'
+import { fetchCheckedImage, fetchImage } from './limited-fetch.ts'
 import { MdocFormat } from './mdoc.ts'
 import { isUnbound, PresentationFlow, type PresentationSelection, selectedOptions, userClaims } from './presentation.ts'
 import { FlowLog, type LogFlow, type ProtocolLog, type RecordOptions } from './protocol-log.ts'
@@ -446,7 +446,10 @@ export class Wallet {
   }
 
   private async loadImage(displays: CredentialDisplay[] = [], url: string): Promise<Response | undefined> {
-    if (!displays.some(({ logo, backgroundImage }) => url === logo || url === backgroundImage)) return undefined
+    const display = displays.find(({ logo, backgroundImage }) => url === logo || url === backgroundImage)
+    if (!display) return undefined
+    const integrity = display.integrity?.[url]
+    if (integrity !== undefined) return fetchCheckedImage(this.fetch, url, integrity, this.crypto)
     return fetchImage(this.fetch, url)
   }
 
@@ -561,7 +564,7 @@ export class Wallet {
     return request
   }
 
-  private toView({ copies, claims, refresh, ...credential }: StoredCredential): CredentialView {
+  private toView({ copies, claims, refresh, transactionTypes: _, ...credential }: StoredCredential): CredentialView {
     return {
       ...credential,
       claims: userClaims({ format: credential.format, claims }),

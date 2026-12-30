@@ -4,9 +4,11 @@ import {
   type ConfigurationId,
   createTestParties,
   DEFAULT_DCQL_QUERY,
+  LOGIN,
   MDOC_DCQL_QUERY,
   OVERASKING_DCQL_QUERY,
   PAYMENT,
+  withCard,
   withMultiple,
   withoutHolderBinding,
 } from './index.ts'
@@ -40,23 +42,32 @@ parties.app
         configurationId:
           c.req.query('unbound') !== undefined
             ? 'pid-unbound'
-            : configurationId(isMdoc(c.req.query('format')), c.req.query('attested') !== undefined),
+            : c.req.query('card') !== undefined
+              ? 'card'
+              : configurationId(isMdoc(c.req.query('format')), c.req.query('attested') !== undefined),
       })
     )
   )
   .get('/request', (c) => {
-    const dcqlQuery = isMdoc(c.req.query('format'))
-      ? MDOC_DCQL_QUERY
-      : c.req.query('overask') !== undefined
-        ? OVERASKING_DCQL_QUERY
-        : DEFAULT_DCQL_QUERY
+    const card = c.req.query('card') !== undefined
+    const dcqlQuery = card
+      ? parties.card.dcqlQuery
+      : isMdoc(c.req.query('format'))
+        ? MDOC_DCQL_QUERY
+        : c.req.query('overask') !== undefined
+          ? OVERASKING_DCQL_QUERY
+          : DEFAULT_DCQL_QUERY
+    const transactions = [
+      ...(c.req.query('payment') !== undefined ? [PAYMENT] : []),
+      ...(c.req.query('login') !== undefined ? [LOGIN] : []),
+    ].map((transaction) => (card ? withCard(transaction) : transaction))
     const accepted = c.req.query('unbound') !== undefined ? withoutHolderBinding(dcqlQuery) : dcqlQuery
     return c.text(
       parties.createPresentationRequest({
         signed: c.req.query('signed') !== undefined || c.req.query('post') !== undefined,
         post: c.req.query('post') !== undefined,
         dcqlQuery: c.req.query('multiple') !== undefined ? withMultiple(accepted) : accepted,
-        transactionData: c.req.query('payment') !== undefined ? [PAYMENT] : undefined,
+        transactionData: transactions.length > 0 ? transactions : undefined,
       }).url
     )
   })
@@ -93,7 +104,9 @@ parties.app
           <a href="${parties.createOffer({ configurationId: 'pid-unbound' })}">Get a PID without a key</a> ·
           <a href="${parties.createPresentationRequest({ signed: true, dcqlQuery: withoutHolderBinding(DEFAULT_DCQL_QUERY) }).url}">Show a PID, also without a key</a> ·
           <a href="${parties.createPresentationRequest({ signed: true, dcqlQuery: withMultiple(DEFAULT_DCQL_QUERY) }).url}">Show several PIDs</a> ·
-          <a href="${parties.createPresentationRequest({ signed: true, transactionData: [PAYMENT] }).url}">Confirm a payment</a>
+          <a href="${parties.createPresentationRequest({ signed: true, transactionData: [PAYMENT] }).url}">Confirm a payment</a> ·
+          <a href="${parties.createOffer({ configurationId: 'card' })}">Get a payment card</a> ·
+          <a href="${parties.createPresentationRequest({ signed: true, dcqlQuery: parties.card.dcqlQuery, transactionData: [withCard(PAYMENT)] }).url}">Confirm a payment with it</a>
         </p>
         <h2>With the Digital Credentials API</h2>
         <p>
@@ -139,10 +152,10 @@ parties.app
 
 serve({ fetch: parties.app.fetch, port }, () => {
   console.log(
-    `Credential offer:      curl http://localhost:${port}/offer   (?tx_code=1234 for a code, ?signin to sign in at the issuer, ?attested to require a key attestation, ?unbound for a credential without a key, ?deferred=60 to issue it a minute later)`
+    `Credential offer:      curl http://localhost:${port}/offer   (?tx_code=1234 for a code, ?signin to sign in at the issuer, ?attested to require a key attestation, ?unbound for a credential without a key, ?card for a payment card, ?deferred=60 to issue it a minute later)`
   )
   console.log(
-    `Presentation request:  curl http://localhost:${port}/request   (?signed for a signed request, ?post for one that the wallet asks for with POST, ?signed&overask to ask for more than registered, ?signed&payment to confirm a payment, ?multiple to allow several credentials, ?unbound to accept credentials without a key)`
+    `Presentation request:  curl http://localhost:${port}/request   (?signed for a signed request, ?post for one that the wallet asks for with POST, ?signed&overask to ask for more than registered, ?signed&payment to confirm a payment, ?signed&payment&card to do it with the payment card, ?signed&login&card for a login that the card is not for, ?multiple to allow several credentials, ?unbound to accept credentials without a key)`
   )
   console.log(`Website that uses both:  http://localhost:${port}/`)
   console.log('Add format=mdoc to either for an mdoc instead of an SD-JWT VC')

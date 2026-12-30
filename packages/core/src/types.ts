@@ -128,12 +128,29 @@ export interface CredentialDisplay {
   backgroundImage?: string
   backgroundColor?: string
   textColor?: string
+  /** The hashes that the images must have, by their URL. */
+  integrity?: Record<string, string>
+}
+
+export interface LocalizedText {
+  locale?: string
+  name: string
 }
 
 /** A claim, and what the issuer calls it. `null` in the path stands for every entry of an array. */
 export interface ClaimLabel {
   path: (string | number | null)[]
-  names: { locale?: string; name: string }[]
+  names: LocalizedText[]
+}
+
+/** A type of transaction that a credential can confirm, as its issuer says in the type metadata (TS12). */
+export interface TransactionType {
+  type: string
+  /** What the issuer wants to have above it, and a hint about security. Both can say anything. */
+  title: LocalizedText[]
+  hint: LocalizedText[]
+  /** The paths start with `payload`. */
+  claimLabels: ClaimLabel[]
 }
 
 export type CredentialFormatId = 'dc+sd-jwt' | 'mso_mdoc'
@@ -167,6 +184,8 @@ export interface StoredCredential {
   /** Not set for credentials from before the wallet kept it. */
   display?: CredentialDisplay[]
   claimLabels?: ClaimLabel[]
+  /** Not set without type metadata. Then it isn't known what the credential can confirm. */
+  transactionTypes?: TransactionType[]
   /** Set when it was renewed. */
   renewedAt?: number
   /** Set when the issuer lets the wallet renew it without the user. */
@@ -386,6 +405,8 @@ export interface PresentationView {
   choices: string[][][]
   /** What the user confirms by approving this, such as a payment. */
   transactions?: Transaction[]
+  /** For each transaction, the queries that it can be confirmed with. The first of them that is presented does it. */
+  transactionQueries?: string[][]
   /** Set when an issuer asks for this before it issues a credential. Approving it then also receives the credential. */
   forIssuance?: boolean
 }
@@ -397,6 +418,8 @@ export interface PresentationOption {
   /** Exactly what the verifier will learn, including claims that are always disclosed. */
   disclosedClaims: Record<string, unknown>
   claimLabels?: ClaimLabel[]
+  /** Those of the credential that the request has. Not set when the issuer doesn't say what it can confirm. */
+  transactionTypes?: TransactionType[]
   /** Set when it is not bound to a key of the wallet. The verifier then gets a copy that it could use itself. */
   unbound?: boolean
 }
