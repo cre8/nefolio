@@ -1,5 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { displayOf, FORMAT_NAMES, type Problem, problemOf, takeDueForRenewal, unwrap } from '@wallet/client'
+import {
+  displayOf,
+  FORMAT_NAMES,
+  type Problem,
+  problemOf,
+  STATUS_NAMES,
+  takeDueForRenewal,
+  unwrap,
+} from '@wallet/client'
 import type { CredentialStatus, CredentialView } from '@wallet/core'
 import { ChevronDown, RefreshCw, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -9,16 +17,22 @@ import { useCredentialList } from './credential-list.ts'
 import { CredentialUses } from './history.tsx'
 import { Button, Claims, ErrorMessage, Panel, ProblemMessage, Sheet, UnboundMessage } from './ui.tsx'
 
-/** What is wrong with the credentials in the wallet, by their id. */
-export function useProblems(): (id: string) => Problem | undefined {
-  const { data: credentials = [] } = useCredentialList()
-  // Under the key of the credentials, so it is also fetched again when those change. It has to ask the issuers, so the
-  // credentials don't wait for it
-  const { data: statuses = {} } = useQuery({
-    queryKey: ['credentials', 'statuses'],
+// Under the key of the credentials, so it is also fetched again when those change
+const STATUSES_KEY = ['credentials', 'statuses']
+
+/** What the issuers say. The server has to ask them now and then, so the credentials don't wait for it. */
+const useStatuses = ({ enabled = true } = {}) =>
+  useQuery({
+    enabled,
+    queryKey: STATUSES_KEY,
     queryFn: () => unwrap(api.credentials.statuses.$get()) as Promise<Record<string, CredentialStatus>>,
     refetchInterval: 60_000,
   })
+
+/** What is wrong with the credentials in the wallet, by their id. */
+export function useProblems(): (id: string) => Problem | undefined {
+  const { data: credentials = [] } = useCredentialList()
+  const { data: statuses = {} } = useStatuses()
   const [, render] = useState(0)
   const next = Math.min(...credentials.map(({ validUntil = 0 }) => validUntil).filter((time) => time > Date.now()))
   useEffect(() => {
@@ -110,6 +124,25 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['credentials'] }),
   })
 
+  // The server keeps the lists of the issuers for some minutes, which is long for someone who tests them. The overview
+  // already fetches the statuses
+  const { data: statuses = {} } = useStatuses({ enabled: false })
+  const checkStatus = useMutation({
+    mutationFn: async () => {
+      const response = await unwrap(api.credentials[':id'].status.check.$post({ param: { id: credential.id } }))
+      return (response as { status: CredentialStatus | null }).status
+    },
+    onSuccess: (status) => {
+      // What is known from before still counts when the list can't be read now
+      if (!status || status === 'unknown') return
+      queryClient.setQueryData<Record<string, CredentialStatus>>(STATUSES_KEY, (all) => ({
+        ...all,
+        [credential.id]: status,
+      }))
+    },
+  })
+  const status = checkStatus.data === 'unknown' ? 'unknown' : statuses[credential.id]
+
   return (
     <Sheet
       title={name}
@@ -135,7 +168,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
       {description && <p className="text-muted">{description}</p>}
       <ProblemMessage problem={problem} />
       <UnboundMessage unbound={credential.unbound} />
-      <ErrorMessage error={remove.error ?? renew.error} />
+      <ErrorMessage error={remove.error ?? renew.error ?? checkStatus.error} />
       <Panel>
         <Claims format={credential.format} claims={credential.claims} labels={credential.claimLabels} />
       </Panel>
@@ -160,6 +193,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
               ['Added', new Date(credential.createdAt).toLocaleString('en-GB')],
               ['Renewed', credential.renewedAt ? new Date(credential.renewedAt).toLocaleString('en-GB') : 'Never'],
               ['Can be renewed', credential.renewable ? 'Yes' : 'No'],
+              ...(status ? [['Status', STATUS_NAMES[status]]] : []),
             ].map(([label, value]) => (
               <div key={label}>
                 <dt className="text-muted">{label}</dt>
@@ -167,6 +201,13 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
               </div>
             ))}
           </dl>
+          {status && (
+            <div className="mt-4">
+              <Button variant="secondary" onClick={() => checkStatus.mutate()} disabled={checkStatus.isPending}>
+                {checkStatus.isPending ? 'Checking…' : 'Check the status now'}
+              </Button>
+            </div>
+          )}
           <pre className="mt-4 max-h-72 overflow-auto rounded-xl bg-ground p-3 text-xs">
             {JSON.stringify(credential.claims, (_, value) => shorten(value), 2)}
           </pre>

@@ -100,5 +100,13 @@ export const problemOf = (validUntil?: number, status?: CredentialStatus): Probl
   if (status === 'revoked' || status === 'suspended') return status
   return validUntil !== undefined && validUntil < Date.now() ? 'expired' : undefined
 }
+
+/** What the issuer says about a credential now. */
+export const STATUS_NAMES: Record<CredentialStatus, string> = {
+  valid: 'Valid',
+  revoked: 'Revoked',
+  suspended: 'Suspended',
+  unknown: "The issuer's list could not be read",
+}
 export const problemLabel = (problem: Problem) => VALIDITY[problem].label
 export const problemText = (problem: Problem) => VALIDITY[problem].text
