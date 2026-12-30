@@ -223,6 +223,40 @@ test(
 )
 
 test(
+  'sends a response to the end when the client is slow, and closes what is idle',
+  async () => {
+    const size = 20_000_000
+    const script = `
+      const { serve } = await import(${JSON.stringify(new URL('serve.ts', import.meta.url).href)})
+      serve({
+        port: Number(process.env.PORT),
+        stopWithinMs: 30_000,
+        fetch: () => new Response(new Uint8Array(${size})),
+        onListen: () => console.log(process.env.PORT),
+        onStop: () => {},
+      })`
+    const server = await start(['--input-type=module', '-e', script])
+    const idle = connect(server.port, 'localhost').on('error', () => {})
+    await once(idle, 'connect')
+    const slow = connect(server.port, 'localhost')
+    slow.write('GET / HTTP/1.1\r\nHost: localhost\r\n\r\n')
+    await once(slow, 'readable')
+    server.child.kill('SIGTERM')
+    await once(idle.resume(), 'close')
+    expect(server.child.exitCode).toBeNull()
+
+    let received = 0
+    slow.on('data', (data) => {
+      received += data.length
+    })
+    await once(slow, 'close')
+    expect(received).toBeGreaterThan(size)
+    expect(await server.exited).toEqual([0, null])
+  },
+  TIMEOUT_MS
+)
+
+test(
   'limits each client behind the proxy by itself, whatever address it claims to have',
   async () => {
     const { origin } = await startWallet({ TRUSTED_PROXIES: '1' })

@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { Server, type Socket } from 'node:net'
 import { serve as listen } from '@hono/node-server'
 
 /** What is passed to `fetch` with a request. */
@@ -21,6 +22,8 @@ export function serve(options: {
   const { fetch, port, stopWithinMs, onStop, onListen } = options
   /** The requests that are handled, also those whose client is gone, and the responses that are sent. */
   const active = new Set<unknown>()
+  /** The connections without a request. Browsers keep them for later, or open them in advance. */
+  const idle = new Set<Socket>()
   let stoppingSince: number | undefined
   let exiting = false
 
@@ -39,9 +42,17 @@ export function serve(options: {
     },
     onListen
   )
-  server.on('request', (_request: IncomingMessage, response: ServerResponse) => {
+  server.on('connection', (socket: Socket) => {
+    idle.add(socket)
+    socket.once('close', () => idle.delete(socket))
+  })
+  server.on('request', ({ socket }: IncomingMessage, response: ServerResponse) => {
     active.add(response)
-    response.once('close', () => done(response))
+    idle.delete(socket)
+    response.once('close', () => {
+      if (!socket.destroyed) idle.add(socket)
+      done(response)
+    })
     // Otherwise the client would send its next request on the same connection
     if (stoppingSince) response.setHeader('Connection', 'close')
   })
@@ -54,7 +65,6 @@ export function serve(options: {
   async function exit(code: number) {
     if (exiting) return
     exiting = true
-    // Connections without a request, such as those that a browser opens in advance
     if ('closeAllConnections' in server) server.closeAllConnections()
     try {
       await onStop()
@@ -72,7 +82,9 @@ export function serve(options: {
     }
     stoppingSince = Date.now()
     console.log(`${signal}: stopping, with ${active.size > 0 ? 'requests' : 'no request'} in progress`)
-    server.close()
+    // Not `server.close()`, which also cuts off a response that is complete but not sent yet, as with a slow client
+    Server.prototype.close.call(server)
+    for (const socket of idle) socket.destroy()
     if (active.size === 0) return void exit(0)
     setTimeout(() => {
       console.error(`Stopped with requests that were not finished after ${stopWithinMs / 1000} seconds`)
