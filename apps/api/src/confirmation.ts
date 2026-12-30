@@ -4,40 +4,48 @@ import {
   verifyAuthenticationResponse,
 } from '@simplewebauthn/server'
 import { type PendingRequest, type PresentationSelection, WalletError } from '@wallet/core'
-import { and, eq, like, lt } from 'drizzle-orm'
+import { and, eq, like, lt, or } from 'drizzle-orm'
 import type { AndroidApp } from './android.ts'
+import { fromBase64, toBase64Url } from './base64.ts'
 import { type Database, passkey, pendingRequest, verification } from './schema.ts'
 
-const LIFETIME_MS = 5 * 60 * 1000
-const PREFIX = 'presentation:'
+export const LIFETIME_MS = 5 * 60 * 1000
+const ACTIONS = ['presentation', 'add-passkey', 'remove-passkey'] as const
+
+/** What the user confirms: `details` is all that must not change until it is done. */
+export interface ConfirmedAction {
+  type: (typeof ACTIONS)[number]
+  /** Tells apart what can wait for a confirmation at the same time. */
+  id: string
+  details: unknown[]
+}
+
+export interface ConfirmationOptions {
+  db: Database
+  webUrl: string
+  android?: AndroidApp
+  userId: string
+}
 
 /**
- * Lets a user confirm a presentation with their passkey. The challenge that the passkey signs is a hash of the request,
- * with its verifier and claims, and of what the user selected. So a confirmation can't be used for anything else.
+ * Lets a user confirm an action with any passkey of their wallet. The challenge that the passkey signs is a hash of the
+ * action with its details. So a confirmation can't be used for anything else.
  */
-export function createConfirmations(options: { db: Database; webUrl: string; android?: AndroidApp; userId: string }) {
-  const { db, webUrl, android, userId } = options
+export function createConfirmer({ db, webUrl, android, userId }: ConfirmationOptions) {
   const rpID = new URL(webUrl).hostname
-  const identifierOf = (requestId: string) => `${PREFIX}${userId}:${requestId}`
+  const identifierOf = ({ type, id }: ConfirmedAction) => `${type}:${userId}:${id}`
 
   return {
-    /** The options for the passkey prompt. Only the last ones of a request are valid, once and for five minutes. */
-    async start(requestId: string, selection: PresentationSelection) {
-      const [row] = await db
-        .select()
-        .from(pendingRequest)
-        .where(and(eq(pendingRequest.userId, userId), eq(pendingRequest.id, requestId)))
-      if (row?.data.type !== 'presentation') {
-        throw new WalletError('request_not_found', 'The request expired or was already handled')
-      }
-
-      const identifier = identifierOf(requestId)
+    /** The options for the passkey prompt. Only the last ones of an action are valid, once and for five minutes. */
+    async start(
+      action: ConfirmedAction,
+      { nonce = crypto.randomUUID(), exceptKey }: { nonce?: string; exceptKey?: string } = {}
+    ) {
+      const identifier = identifierOf(action)
       const now = new Date()
-      const nonce = crypto.randomUUID()
       await db.delete(verification).where(eq(verification.identifier, identifier))
-      await db
-        .delete(verification)
-        .where(and(like(verification.identifier, `${PREFIX}%`), lt(verification.expiresAt, now)))
+      const ofAnyAction = or(...ACTIONS.map((type) => like(verification.identifier, `${type}:%`)))
+      await db.delete(verification).where(and(ofAnyAction, lt(verification.expiresAt, now)))
       await db.insert(verification).values({
         id: crypto.randomUUID(),
         identifier,
@@ -50,25 +58,23 @@ export function createConfirmations(options: { db: Database; webUrl: string; and
       const passkeys = await db.select().from(passkey).where(eq(passkey.userId, userId))
       return generateAuthenticationOptions({
         rpID,
-        challenge: await createChallenge(nonce, row.data, selection),
-        allowCredentials: passkeys.map(({ credentialID, transports }) => ({
-          id: credentialID,
-          transports: parseTransports(transports),
-        })),
+        challenge: await createChallenge(nonce, action),
+        allowCredentials: passkeys
+          .filter(({ id }) => id !== exceptKey)
+          .map(({ credentialID, transports }) => ({ id: credentialID, transports: parseTransports(transports) })),
         userVerification: 'required',
         timeout: LIFETIME_MS,
       })
     },
 
-    /** Throws unless the user confirmed exactly this. */
-    async verify(request: PendingRequest, selection: PresentationSelection, response: unknown): Promise<void> {
-      if (!response) throw new WalletError('not_confirmed', 'Confirm with your passkey to share your data')
+    /** Throws unless the user confirmed exactly this. Returns the nonce it was started with, and the passkey. */
+    async verify(action: ConfirmedAction, response: unknown): Promise<{ nonce: string; keyId: string }> {
       const confirmation = response as AuthenticationResponseJSON
 
       // Deleted before it is checked, so that it can only be used once
       const [started] = await db
         .delete(verification)
-        .where(eq(verification.identifier, identifierOf(request.id)))
+        .where(eq(verification.identifier, identifierOf(action)))
         .returning()
       const [key] = await db
         .select()
@@ -78,12 +84,12 @@ export function createConfirmations(options: { db: Database; webUrl: string; and
 
       const { verified, authenticationInfo } = await verifyAuthenticationResponse({
         response: confirmation,
-        expectedChallenge: toBase64Url(await createChallenge(started.value, request, selection)),
+        expectedChallenge: toBase64Url(await createChallenge(started.value, action)),
         expectedOrigin: android ? [webUrl, android.origin] : webUrl,
         expectedRPID: rpID,
         credential: {
           id: key.credentialID,
-          publicKey: Uint8Array.from(atob(key.publicKey), (char) => char.charCodeAt(0)),
+          publicKey: fromBase64(key.publicKey),
           counter: key.counter,
           transports: parseTransports(key.transports),
         },
@@ -93,27 +99,51 @@ export function createConfirmations(options: { db: Database; webUrl: string; and
       })
       if (!verified) throw notConfirmed()
       await db.update(passkey).set({ counter: authenticationInfo.newCounter }).where(eq(passkey.id, key.id))
+      return { nonce: started.value, keyId: key.id }
     },
   }
 }
 
-const notConfirmed = (cause?: unknown) =>
-  new WalletError('not_confirmed', 'The confirmation with your passkey is not valid for this. Try again', { cause })
+/** Lets a user confirm a presentation: the request, with its verifier and claims, and what the user selected. */
+export function createConfirmations(options: ConfirmationOptions) {
+  const { db, userId } = options
+  const confirmer = createConfirmer(options)
 
-async function createChallenge(nonce: string, request: PendingRequest, { selection, choices }: PresentationSelection) {
-  const selected = Object.entries(selection ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))
-  const data = new TextEncoder().encode(JSON.stringify([nonce, request, selected, choices ?? []]))
-  return new Uint8Array(await crypto.subtle.digest('SHA-256', data))
+  return {
+    async start(requestId: string, selection: PresentationSelection) {
+      const [row] = await db
+        .select()
+        .from(pendingRequest)
+        .where(and(eq(pendingRequest.userId, userId), eq(pendingRequest.id, requestId)))
+      if (row?.data.type !== 'presentation') {
+        throw new WalletError('request_not_found', 'The request expired or was already handled')
+      }
+      return confirmer.start(presentationOf(row.data, selection))
+    },
+
+    async verify(request: PendingRequest, selection: PresentationSelection, response: unknown): Promise<void> {
+      if (!response) throw new WalletError('not_confirmed', 'Confirm with your passkey to share your data')
+      await confirmer.verify(presentationOf(request, selection), response)
+    },
+  }
 }
 
-const toBase64Url = (bytes: Uint8Array) =>
-  btoa(String.fromCharCode(...bytes))
-    .replaceAll('+', '-')
-    .replaceAll('/', '_')
-    .replaceAll('=', '')
+function presentationOf(request: PendingRequest, { selection, choices }: PresentationSelection): ConfirmedAction {
+  const selected = Object.entries(selection ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))
+  return { type: 'presentation', id: request.id, details: [request, selected, choices ?? []] }
+}
+
+export const notConfirmed = (cause?: unknown) =>
+  new WalletError('not_confirmed', 'The confirmation with your passkey is not valid for this. Try again', { cause })
+
+async function createChallenge(nonce: string, { type, id, details }: ConfirmedAction) {
+  const data = new TextEncoder().encode(JSON.stringify([nonce, type, id, ...details]))
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', data))
+}
 
 type Transports = NonNullable<
   NonNullable<Parameters<typeof generateAuthenticationOptions>[0]['allowCredentials']>[number]['transports']
 >
 /** Better Auth keeps them as a list with commas. */
-const parseTransports = (transports: string | null) => (transports ? (transports.split(',') as Transports) : undefined)
+export const parseTransports = (transports: string | null) =>
+  transports ? (transports.split(',') as Transports) : undefined

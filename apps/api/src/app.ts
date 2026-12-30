@@ -1,3 +1,4 @@
+import type { RegistrationResponseJSON } from '@simplewebauthn/server'
 import { type TrustListState, Wallet, WalletError, type WalletErrorCode, type WalletOptions } from '@wallet/core'
 import { webCrypto } from '@wallet/core/webcrypto'
 import { Hono } from 'hono'
@@ -7,6 +8,7 @@ import { z } from 'zod'
 import type { AndroidApp } from './android.ts'
 import type { Auth } from './auth.ts'
 import { createConfirmations } from './confirmation.ts'
+import { createPasskeys } from './passkeys.ts'
 import { createProvider } from './provider.ts'
 import type { Database } from './schema.ts'
 import { SECURITY_HEADERS } from './security-headers.ts'
@@ -40,18 +42,36 @@ const zSelection = z.object({
   selection: z.record(z.string(), z.string()).optional(),
   choices: z.array(z.int().min(0)).optional(),
 })
+/** The response of a passkey to the options it was asked to confirm. */
+const zConfirmation = z.object({
+  id: z.string(),
+  rawId: z.string(),
+  type: z.literal('public-key'),
+  response: z.object({ clientDataJSON: z.string(), authenticatorData: z.string(), signature: z.string() }),
+})
 const zApprove = zSelection.extend({
   txCode: z.string().max(100).optional(),
-  /** The response of the passkey to the options of `/requests/:id/confirmation`. A presentation needs it. */
-  confirmation: z
-    .object({
-      id: z.string(),
-      rawId: z.string(),
-      type: z.literal('public-key'),
-      response: z.object({ clientDataJSON: z.string(), authenticatorData: z.string(), signature: z.string() }),
-    })
-    .optional(),
+  /** For the options of `/requests/:id/confirmation`. A presentation needs it. */
+  confirmation: zConfirmation.optional(),
 })
+const zPasskeyName = z.object({ name: z.string().trim().min(1).max(64) })
+const zAddPasskey = zPasskeyName.extend({
+  registration: z.object({
+    id: z.string(),
+    rawId: z.string(),
+    type: z.literal('public-key'),
+    response: z.object({
+      clientDataJSON: z.string(),
+      attestationObject: z.string(),
+      transports: z
+        .array(z.string().regex(/^[\w-]{1,32}$/))
+        .max(10)
+        .optional(),
+    }),
+  }),
+  confirmation: zConfirmation,
+})
+const zRemovePasskey = z.object({ confirmation: zConfirmation })
 
 /** Validates the body, and reports what is wrong with it in the format of the other errors. */
 const json = <Schema extends z.ZodType>(schema: Schema) =>
@@ -115,13 +135,16 @@ export function createApp(options: AppOptions) {
   type Variables = {
     wallet: Wallet
     confirmations: ReturnType<typeof createConfirmations>
+    passkeys: ReturnType<typeof createPasskeys>
     sessions: ReturnType<typeof createSessions>
   }
   const withWallet = createMiddleware<{ Variables: Variables }>(async (c, next) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers })
     if (!session) return c.json({ error: 'unauthorized', message: 'Sign in first' }, 401)
-    const confirmations = createConfirmations({ db, webUrl, android, userId: session.user.id })
+    const own = { db, webUrl, android, userId: session.user.id }
+    const confirmations = createConfirmations(own)
     c.set('confirmations', confirmations)
+    c.set('passkeys', createPasskeys({ ...own, userName: session.user.name }))
     c.set('sessions', createSessions({ db, userId: session.user.id, currentId: session.session.id }))
     c.set(
       'wallet',
@@ -173,6 +196,21 @@ export function createApp(options: AppOptions) {
       await c.var.sessions.signOut(c.req.param('id'))
       return c.body(null, 204)
     })
+    .get('/passkeys', async (c) => c.json(await c.var.passkeys.list()))
+    // Each change is confirmed with a passkey that the wallet already has
+    .post('/passkeys/registration', json(zPasskeyName), async (c) =>
+      c.json(await c.var.passkeys.startAdding(c.req.valid('json').name))
+    )
+    .post('/passkeys', json(zAddPasskey), async (c) => {
+      const { name, registration, confirmation } = c.req.valid('json')
+      await c.var.passkeys.add(name, registration as RegistrationResponseJSON, confirmation)
+      return c.body(null, 204)
+    })
+    .post('/passkeys/:id/removal', async (c) => c.json(await c.var.passkeys.startRemoving(c.req.param('id'))))
+    .post('/passkeys/:id/remove', json(zRemovePasskey), async (c) => {
+      await c.var.passkeys.remove(c.req.param('id'), c.req.valid('json').confirmation)
+      return c.body(null, 204)
+    })
     .get('/trust-lists', async (c) => c.json((await trust.states()).map(trustListView)))
     .post('/trust-lists/check', async (c) => c.json((await trust.check()).map(trustListView)))
     // A request is received, shown to the user, and then approved or declined. How it arrived, and how the
@@ -221,7 +259,8 @@ export function createApp(options: AppOptions) {
       })
       .get('/api/health', (c) => c.json({ status: 'ok', commit: options.commit?.slice(0, 7) || null }))
       .get('/.well-known/assetlinks.json', (c) => c.json(android?.assetLinks ?? []))
-      // A passkey can't be added to a wallet: with a stolen session, someone could then confirm presentations with their own
+      // These are only for new wallets. `/api/passkeys` adds one to a wallet, and asks for a confirmation. `auth.ts` refuses
+      // it too, whatever the path looks like
       .on(
         ['GET', 'POST'],
         ['/api/auth/passkey/generate-register-options', '/api/auth/passkey/verify-registration'],

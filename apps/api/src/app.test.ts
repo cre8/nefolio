@@ -57,7 +57,7 @@ beforeEach(async () => {
       api: {
         getSession: async ({ headers }: { headers: Headers }) => {
           const id = headers.get('x-user')
-          return id ? { user: { id }, session: { id: `${id}-1` } } : null
+          return id ? { user: { id, name: id }, session: { id: `${id}-1` } } : null
         },
       },
       handler: async () => Response.json({ handled: true }),

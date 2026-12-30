@@ -5,6 +5,7 @@ import { Download, LogOut, MonitorSmartphone, RefreshCw } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { api, auth } from './api.ts'
 import { Devices } from './devices.tsx'
+import { Passkeys } from './passkeys.tsx'
 import { Button, ErrorMessage, INPUT, OpenRow, Panel, Sheet } from './ui.tsx'
 
 const ROLES = {
@@ -148,6 +149,7 @@ function Version() {
 export function Settings() {
   return (
     <div className="space-y-4">
+      <Passkeys />
       <Devices />
       <TrustLists />
       <Panel>
