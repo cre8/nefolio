@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { unwrap } from '@wallet/client'
+import { issuerOffer, unwrap } from '@wallet/client'
 import type { DcApiRequest, RequestView } from '@wallet/core'
 import { History, ScanLine, Settings as SettingsIcon, WalletCards } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -9,6 +9,7 @@ import { DeferredCredentials } from './deferred.tsx'
 import { finishExtensionRequest, onExtensionRequest } from './extension.ts'
 import { GetPage } from './get.tsx'
 import { Activity } from './history.tsx'
+import { IssuerSheet } from './issuer-sheet.tsx'
 import { PasteLink, Scanner } from './receive-request.tsx'
 import { AuthorizationResponse, RequestSheet } from './request-sheet.tsx'
 import { Settings } from './settings.tsx'
@@ -98,7 +99,7 @@ function Home({ name }: { name: string }) {
           </button>
         )}
         {/* What was scanned, as the scanner is closed by then */}
-        {!sheet && receive.error && (
+        {!sheet && !request && receive.error && (
           <div className="px-5 pb-3">
             <ErrorMessage error={receive.error} />
           </div>
@@ -146,7 +147,19 @@ function Home({ name }: { name: string }) {
       {response && (
         <AuthorizationResponse url={response} onClose={() => finishExtensionRequest() || setResponse(undefined)} />
       )}
-      {request && (
+      {request?.type === 'issuer' && (
+        <IssuerSheet
+          view={request}
+          onPick={(configurationId) => receive.mutate(issuerOffer(request, configurationId))}
+          onClose={() => {
+            close()
+            setRequest(undefined)
+          }}
+          pending={receive.isPending}
+          error={receive.error}
+        />
+      )}
+      {request && request.type !== 'issuer' && (
         <RequestSheet
           key={request.id}
           request={request}

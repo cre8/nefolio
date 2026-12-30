@@ -7,6 +7,8 @@ export interface IssuedCredential {
   /** The `vct` or doctype. */
   type: string
   claims: Record<string, unknown>
+  /** Whether the credential says that it is bound to a key, which can be one that the wallet can't read. */
+  bound: boolean
   /** The key the credential is bound to. */
   holderJwk?: Jwk
   /** The certificate chain the credential is signed with. */
@@ -22,7 +24,10 @@ export interface CredentialInfo {
 }
 
 /** What a presentation is bound to, so that it can't be used for another request. */
-export interface PresentationBinding {
+export type PresentationBinding = OpenId4VpBinding | IsoMdocBinding
+
+export interface OpenId4VpBinding {
+  type: 'openid4vp'
   keyId: string
   clientId: string
   nonce: string
@@ -35,13 +40,26 @@ export interface PresentationBinding {
   claims?: Record<string, unknown>
 }
 
+/** For the protocol `org-iso-mdoc`, which is only for mdocs. */
+export interface IsoMdocBinding {
+  type: 'org-iso-mdoc'
+  keyId: string
+  /** The website. */
+  origin: string
+  /** As the website sent it, with the key that the response is encrypted to and a nonce. */
+  encryptionInfo: string
+}
+
 /** What a wallet does with credentials of one format. */
 export interface CredentialFormat {
   /** Verifies a received credential, except for whether its `holderJwk` is a key of the wallet. */
   verifyIssued(encoded: string): Promise<IssuedCredential>
   /** Reads a stored credential, which was verified when it was received. */
   inspect(encoded: string): CredentialInfo
-  /** Discloses the queried claims. Without a `binding` the result is only good to read the claims of. */
+  /**
+   * Discloses the queried claims. Without a `binding` the result has no proof of the key. That is all there is for a
+   * credential without a key. For any other it is only good to read the claims of.
+   */
   present(encoded: string, queries: ClaimQuery[], binding?: PresentationBinding): Promise<string>
   /** The claims in a presentation. */
   claims(presentation: string): Promise<Record<string, unknown>>

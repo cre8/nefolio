@@ -19,7 +19,7 @@ import { CARD_HEADER, StoredCredentialCard } from './credential-card.tsx'
 import { useCredentialList } from './credential-list.ts'
 import { CredentialUses } from './history.tsx'
 import { useColors } from './theme.ts'
-import { Button, Claims, ErrorMessage, Panel, ProblemMessage, Row, Sheet, Text } from './ui.tsx'
+import { Button, Claims, ErrorMessage, Panel, ProblemMessage, Row, Sheet, Text, UnboundMessage } from './ui.tsx'
 
 /** What is wrong with the credentials in the wallet, by their id. */
 export function useProblems(): (id: string) => Problem | undefined {
@@ -142,6 +142,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
       <StoredCredentialCard credential={credential} problem={problem} />
       {description && <Text color="muted">{description}</Text>}
       <ProblemMessage problem={problem} />
+      <UnboundMessage unbound={credential.unbound} />
       <ErrorMessage error={remove.error ?? renew.error} />
       <Panel>
         <Claims format={credential.format} claims={credential.claims} labels={credential.claimLabels} />
@@ -163,7 +164,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
             [credential.format === 'mso_mdoc' ? 'Doctype' : 'Type (vct)', credential.type],
             ['Issuer', credential.credentialIssuer],
             [credential.trust.trusted ? 'Trusted issuer' : 'Issuer not verified', credential.trust.reason],
-            ['Unused copies', credential.unusedCopies],
+            ['Unused copies', credential.unbound ? 'One, used every time' : credential.unusedCopies],
             [
               'Valid until',
               credential.validUntil ? new Date(credential.validUntil).toLocaleString('en-GB') : 'No limit',

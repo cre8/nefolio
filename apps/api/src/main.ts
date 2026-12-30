@@ -17,6 +17,7 @@ const env = z
     WEB_URL: z.url().default('http://localhost:5173'),
     DATABASE_URL: z.string().default('file:wallet.db'),
     AUTH_SECRET: z.string().min(32, 'Set AUTH_SECRET to at least 32 random characters, see .env.example'),
+    KEY_ENCRYPTION_SECRET: z.string().optional(),
     TRUST_LISTS: z.string().optional(),
     REQUIRE_TRUSTED_VERIFIERS: z.stringbool().default(false),
     CLIENT_ID: z.string().optional(),
@@ -48,6 +49,7 @@ const android = createAndroidApp(env.ANDROID_CERT_SHA256)
 const app = createApp({
   db,
   webUrl: env.WEB_URL,
+  keyEncryptionSecret: env.KEY_ENCRYPTION_SECRET,
   android,
   clientId: env.CLIENT_ID,
   commit: env.COMMIT,

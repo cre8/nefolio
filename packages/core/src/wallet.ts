@@ -1,5 +1,6 @@
 import { Openid4vciClient } from '@openid4vc/openid4vci'
 import { Openid4vpClient } from '@openid4vc/openid4vp'
+import { getGlobalConfig } from '@openid4vc/utils'
 import { followToWallet } from './authorization-page.ts'
 import { createCallbacks, randomId, type WalletFetch } from './callbacks.ts'
 import { WalletError } from './error.ts'
@@ -7,7 +8,7 @@ import type { CredentialFormats } from './format.ts'
 import { describeClaims, offered, presented, stored } from './history.ts'
 import { IssuanceFlow, type ReceivedCredentials } from './issuance.ts'
 import { MdocFormat } from './mdoc.ts'
-import { PresentationFlow, type PresentationSelection, selectedOptions, userClaims } from './presentation.ts'
+import { isUnbound, PresentationFlow, type PresentationSelection, selectedOptions, userClaims } from './presentation.ts'
 import { SdJwtVcFormat } from './sd-jwt-vc.ts'
 import { noTrustAnchors } from './trust.ts'
 import type {
@@ -115,10 +116,14 @@ export class Wallet {
     })
   }
 
-  /** Reads a credential offer or presentation request, for example from a QR code. Nothing is sent before approval. */
+  /**
+   * Reads a credential offer or presentation request, for example from a QR code. Nothing is sent before approval. For the
+   * URL of an issuer it returns what the user can get there.
+   */
   async receiveRequest(input: string): Promise<RequestView> {
     if (!URL.canParse(input)) throw new WalletError('invalid_request', 'The input is not a link')
-    const params = new URL(input).searchParams
+    const url = new URL(input)
+    const params = url.searchParams
     const base = { id: await randomId(this.crypto), createdAt: Date.now() }
 
     let request: Exclude<PendingRequest, { type: 'authorization' }>
@@ -126,8 +131,16 @@ export class Wallet {
       request = await this.issuance.receive(input, base)
     } else if (params.has('client_id')) {
       request = await this.presentation.receive(input, base)
+    } else if (/^https?:$/.test(url.protocol) && !url.search && !url.hash) {
+      if (url.protocol === 'http:' && !getGlobalConfig().allowInsecureUrls) {
+        throw new WalletError('invalid_request', 'The address of an issuer has to start with https')
+      }
+      return this.issuance.describeIssuer(input, base.id)
     } else {
-      throw new WalletError('invalid_request', 'The link is not a credential offer or presentation request')
+      throw new WalletError(
+        'invalid_request',
+        'The link is not a credential offer, a presentation request or the address of an issuer'
+      )
     }
 
     await this.storage.saveRequest(request)
@@ -386,7 +399,7 @@ export class Wallet {
       const deferred = await this.storage.claimDeferred(id, Date.now() + MINUTE_MS)
       if (!deferred) continue
       const result = await this.issuance.checkDeferred(deferred)
-      if (result.status === 'pending') continue
+      if (result.status === 'pending' || result.status === 'cancelled') continue
 
       changed = true
       await this.forgetDeferred(deferred)
@@ -407,17 +420,17 @@ export class Wallet {
     await this.logDeferred(deferred, { status: 'cancelled' })
   }
 
-  private async forgetDeferred({ id, keys, instanceKey }: DeferredCredential): Promise<void> {
-    await this.storage.deleteDeferred(id)
-    await this.issuance.releaseKeys([...keys, instanceKey])
+  private async forgetDeferred(deferred: DeferredCredential): Promise<void> {
+    await this.storage.deleteDeferred(deferred.id)
+    await this.issuance.releaseDeferredKeys(deferred)
   }
 
   async deleteCredential(id: string): Promise<void> {
     const credential = (await this.storage.listCredentials()).find((credential) => credential.id === id)
     if (!credential) return
     await this.storage.deleteCredential(id)
-    const { copies, refresh, credentialIssuer: identifier, issuerName: name, trust } = credential
-    await this.issuance.releaseKeys([...copies, ...(refresh ? [refresh.instanceKey] : [])])
+    const { credentialIssuer: identifier, issuerName: name, trust } = credential
+    await this.issuance.releaseCredentialKeys(credential)
     const renewal = (await this.storage.listDeferred()).find(({ renews }) => renews === id)
     if (renewal) await this.cancelDeferred(renewal.id)
     await this.log({
@@ -443,7 +456,8 @@ export class Wallet {
       ...credential,
       claims: userClaims({ format: credential.format, claims }),
       renewable: refresh !== undefined,
-      unusedCopies: copies.filter(({ uses }) => uses === 0).length,
+      unusedCopies: copies.filter(({ uses, keyId }) => uses === 0 || keyId === undefined).length,
+      unbound: isUnbound({ copies }) || undefined,
       validUntil: this.formats[credential.format].inspect(copies[0]?.encoded ?? '').validUntil?.getTime(),
     }
   }

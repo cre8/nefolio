@@ -1,6 +1,15 @@
 import { serve } from '@hono/node-server'
 import { html } from 'hono/html'
-import { type ConfigurationId, createTestParties, MDOC_DCQL_QUERY, OVERASKING_DCQL_QUERY, PAYMENT } from './index.ts'
+import {
+  type ConfigurationId,
+  createTestParties,
+  DEFAULT_DCQL_QUERY,
+  MDOC_DCQL_QUERY,
+  OVERASKING_DCQL_QUERY,
+  PAYMENT,
+  withMultiple,
+  withoutHolderBinding,
+} from './index.ts'
 
 const port = Number(process.env.TEST_PARTIES_PORT ?? 3100)
 // The wallet that runs next to it, as set up by `pnpm dev`
@@ -28,28 +37,34 @@ parties.app
         txCode: c.req.query('tx_code'),
         deferSeconds: c.req.query('deferred') === undefined ? undefined : Number(c.req.query('deferred')) || 15,
         grant: c.req.query('signin') === undefined ? undefined : 'authorization_code',
-        configurationId: configurationId(isMdoc(c.req.query('format')), c.req.query('attested') !== undefined),
+        configurationId:
+          c.req.query('unbound') !== undefined
+            ? 'pid-unbound'
+            : configurationId(isMdoc(c.req.query('format')), c.req.query('attested') !== undefined),
       })
     )
   )
-  .get('/request', (c) =>
-    c.text(
+  .get('/request', (c) => {
+    const dcqlQuery = isMdoc(c.req.query('format'))
+      ? MDOC_DCQL_QUERY
+      : c.req.query('overask') !== undefined
+        ? OVERASKING_DCQL_QUERY
+        : DEFAULT_DCQL_QUERY
+    const accepted = c.req.query('unbound') !== undefined ? withoutHolderBinding(dcqlQuery) : dcqlQuery
+    return c.text(
       parties.createPresentationRequest({
         signed: c.req.query('signed') !== undefined,
-        dcqlQuery: isMdoc(c.req.query('format'))
-          ? MDOC_DCQL_QUERY
-          : c.req.query('overask') !== undefined
-            ? OVERASKING_DCQL_QUERY
-            : undefined,
+        dcqlQuery: c.req.query('multiple') !== undefined ? withMultiple(accepted) : accepted,
         transactionData: c.req.query('payment') !== undefined ? [PAYMENT] : undefined,
       }).url
     )
-  )
+  })
 
 // A website that asks for credentials, to try the browser extension with. The links are created when they are used
 parties.app
   .post('/dc-api/start', async (c) => {
-    const { signed, mdoc } = await c.req.json<{ signed: boolean; mdoc: boolean }>()
+    const { signed, mdoc, iso } = await c.req.json<{ signed: boolean; mdoc: boolean; iso: boolean }>()
+    if (iso) return c.json(await parties.createIsoMdocDcApiRequest({ signed: signed ? 'each' : undefined }))
     return c.json(await parties.createDcApiRequest({ signed, dcqlQuery: mdoc ? MDOC_DCQL_QUERY : undefined }))
   })
   .post('/dc-api/complete/:id', async (c) => c.json(await parties.completeDcApi(c.req.param('id'), await c.req.json())))
@@ -69,12 +84,16 @@ parties.app
         <p>
           <a href="${parties.createOffer()}">Get a PID</a> ·
           <a href="${parties.createPresentationRequest({ signed: true }).url}">Show a PID</a> ·
+          <a href="${parties.createOffer({ configurationId: 'pid-unbound' })}">Get a PID without a key</a> ·
+          <a href="${parties.createPresentationRequest({ signed: true, dcqlQuery: withoutHolderBinding(DEFAULT_DCQL_QUERY) }).url}">Show a PID, also without a key</a> ·
+          <a href="${parties.createPresentationRequest({ signed: true, dcqlQuery: withMultiple(DEFAULT_DCQL_QUERY) }).url}">Show several PIDs</a> ·
           <a href="${parties.createPresentationRequest({ signed: true, transactionData: [PAYMENT] }).url}">Confirm a payment</a>
         </p>
         <h2>With the Digital Credentials API</h2>
         <p>
           <button data-signed>Signed</button> <button>Unsigned</button>
           <button data-signed data-mdoc>Signed, mdoc</button>
+          <button data-signed data-iso>Signed, org-iso-mdoc</button> <button data-iso>Unsigned, org-iso-mdoc</button>
         </p>
         <output></output>
         <script>
@@ -85,8 +104,10 @@ parties.app
             button.onclick = async () => {
               output.textContent = 'Waiting for the wallet…'
               try {
-                const { signed, mdoc } = button.dataset
-                const { id, request } = await post('/dc-api/start', { signed: signed === '', mdoc: mdoc === '' })
+                const { signed, mdoc, iso } = button.dataset
+                const { id, request } = await post('/dc-api/start', {
+                  signed: signed === '', mdoc: mdoc === '', iso: iso === '',
+                })
                 const credential = await navigator.credentials.get({ digital: { requests: [request] } })
                 output.textContent = JSON.stringify(await post('/dc-api/complete/' + id, credential.data), null, 2)
               } catch (error) {
@@ -100,10 +121,10 @@ parties.app
 
 serve({ fetch: parties.app.fetch, port }, () => {
   console.log(
-    `Credential offer:      curl http://localhost:${port}/offer   (?tx_code=1234 for a code, ?signin to sign in at the issuer, ?attested to require a key attestation, ?deferred=60 to issue it a minute later)`
+    `Credential offer:      curl http://localhost:${port}/offer   (?tx_code=1234 for a code, ?signin to sign in at the issuer, ?attested to require a key attestation, ?unbound for a credential without a key, ?deferred=60 to issue it a minute later)`
   )
   console.log(
-    `Presentation request:  curl http://localhost:${port}/request   (?signed for a signed request, ?signed&overask to ask for more than registered, ?signed&payment to confirm a payment)`
+    `Presentation request:  curl http://localhost:${port}/request   (?signed for a signed request, ?signed&overask to ask for more than registered, ?signed&payment to confirm a payment, ?multiple to allow several credentials, ?unbound to accept credentials without a key)`
   )
   console.log(`Website that asks for them:  http://localhost:${port}/`)
   console.log('Add format=mdoc to either for an mdoc instead of an SD-JWT VC')

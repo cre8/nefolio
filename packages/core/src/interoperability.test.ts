@@ -214,11 +214,6 @@ describe('display', () => {
 })
 
 describe('refusals', () => {
-  test('refuses a credential that is not bound to a key before anything is sent', async () => {
-    parties.settings.keyBinding = false
-    await expect(wallet.receiveRequest(parties.createOffer())).rejects.toMatchObject({ code: 'unsupported' })
-  })
-
   test('refuses verifiers that are not trusted when told to', async () => {
     const [, accessList = ''] = parties.trustListUrls
     const withLists = (urls: string[]) =>

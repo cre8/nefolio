@@ -27,8 +27,8 @@ export const GetPage = () => (
     </header>
 
     <p className="rounded-2xl bg-warn p-4 text-on-warn text-sm">
-      <strong className="font-semibold">For testing only.</strong> The server keeps the keys without protection. Don't
-      add real credentials.
+      <strong className="font-semibold">For testing only.</strong> The server keeps the keys in software, and can use
+      them without you. Don't add real credentials.
     </p>
 
     <Client Icon={Globe} title="In the browser">

@@ -1,7 +1,11 @@
+import { createHash } from 'node:crypto'
 import { createTestParties, MDOC_DCQL_QUERY, OVERASKING_DCQL_QUERY } from '@wallet/test-parties'
+import { decodeJwt, decodeProtectedHeader, generateKeyPair, SignJWT } from 'jose'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { type Authority, createAuthority } from '../../test-parties/src/certificate.ts'
 import { createMemoryStores, createMemoryTrustListCache } from './memory.ts'
-import { TrustLists } from './trust-lists.ts'
+import { parseTrustSource, TrustLists } from './trust-lists.ts'
+import type { TrustRole } from './types.ts'
 import { Wallet } from './wallet.ts'
 import { webCrypto } from './webcrypto.ts'
 
@@ -216,5 +220,273 @@ describe('trust lists', () => {
       fetch: async () => new Response([header, changed.toString('base64url'), signature].join('.')),
     })
     expect(await lists.states()).toMatchObject([{ error: expect.any(String), list: undefined }])
+  })
+})
+
+describe('the signer of a trust list', () => {
+  const url = 'https://parties.example/trust/pid.jwt'
+  const fetchList = async () => (await parties.app.request('/trust/pid.jwt')).text()
+  const chainOf = (jws: string) => decodeProtectedHeader(jws).x5c as string[]
+  const fingerprint = (certificate = '', encoding: 'hex' | 'base64url' = 'hex') =>
+    createHash('sha256').update(Buffer.from(certificate, 'base64')).digest(encoding)
+  const listsWith = (urls: string[], respond = fetchList, cache = createMemoryTrustListCache()) =>
+    new TrustLists({ urls, cache, crypto: webCrypto, fetch: async () => new Response(await respond()) })
+
+  /** Someone who can change what is served, but doesn't have the key of the operator. */
+  const signAgain = async (createChain: (certificate: string) => string[]) => {
+    const { publicKey, privateKey } = await generateKeyPair('ES256')
+    const other = await createAuthority('C=DE, O=Test Scheme Operator, CN=Test Scheme Operator CA')
+    const x5c = createChain(await other.issue(publicKey, 'C=DE, O=Test Scheme Operator, CN=Test Trust Lists'))
+    return new SignJWT(decodeJwt(await fetchList()))
+      .setProtectedHeader({ alg: 'ES256', typ: 'JOSE', x5c, iat: Math.floor(Date.now() / 1000) })
+      .sign(privateKey)
+  }
+
+  test.each(['hex', 'base64url'] as const)('can be named with the fingerprint of its certificate (%s)', async (as) => {
+    const pin = fingerprint(chainOf(await fetchList())[0], as)
+    const [state] = await listsWith([`${url}#sha256=${pin}`]).states()
+    expect(state).toMatchObject({ list: { role: 'pid' } })
+    expect(state?.error).toBeUndefined()
+  })
+
+  test('can be named with one of several fingerprints, or with that of its authority', async () => {
+    const pin = fingerprint(chainOf(await fetchList())[1])
+      .toUpperCase()
+      .replace(/..(?=.)/g, '$&:')
+    expect(await listsWith([`${url}#sha256=${'0'.repeat(64)},${pin}`]).states()).toMatchObject([
+      { list: { role: 'pid' } },
+    ])
+  })
+
+  test('is refused when it is someone else', async () => {
+    const [state] = await listsWith([`${url}#sha256=${'0'.repeat(64)}`]).states()
+    expect(state?.list).toBeUndefined()
+    expect(state?.error).toContain(`not signed by who is expected, but by 'Test Trust Lists'`)
+    expect(state?.error).toContain(fingerprint(chainOf(await fetchList())[0]))
+  })
+
+  test('is refused when the expected certificates are only put next to its own', async () => {
+    const [signer = '', authority = ''] = chainOf(await fetchList())
+    for (const [expected, chain] of [
+      [authority, (own: string) => [own, authority]],
+      [signer, (own: string) => [own, signer]],
+      [authority, (own: string) => [own, signer, authority]],
+    ] as const) {
+      const jws = await signAgain(chain)
+      // Without a fingerprint anyone can sign it
+      expect((await listsWith([url], async () => jws).states())[0]?.list).toBeDefined()
+      const [state] = await listsWith([`${url}#sha256=${fingerprint(expected)}`], async () => jws).states()
+      expect(state).toMatchObject({ error: expect.stringContaining('not signed by who is expected') })
+      expect(state?.list).toBeUndefined()
+    }
+  })
+
+  test('is checked again when the fingerprint is added or changed after the list was cached', async () => {
+    const cache = createMemoryTrustListCache()
+    const pin = fingerprint(chainOf(await fetchList())[0])
+    const load = async (source: string) => (await listsWith([source], fetchList, cache).states())[0]?.list
+    expect(await load(url)).toBeDefined()
+    expect(await load(`${url}#sha256=${'0'.repeat(64)}`)).toBeUndefined()
+    expect(await load(`${url}#sha256=${pin}`)).toBeDefined()
+    expect(await load(`${url}#sha256=${'1'.repeat(64)}`)).toBeUndefined()
+  })
+
+  test('counts for the same list when a verifier names it', async () => {
+    const x5c = [await issueFrom(parties.authorities.pid)]
+    const wrong = listsWith([`${url}#sha256=${'0'.repeat(64)}`])
+    expect(await wrong.isListed({ url, x5c })).toBe(false)
+    expect(await wrong.isListed({ url: `${url}?other`, x5c })).toBe(true)
+    const right = listsWith([`${url}#sha256=${fingerprint(chainOf(await fetchList())[0])}`])
+    expect(await right.isListed({ url, x5c })).toBe(true)
+    expect(await listsWith([]).isListed({ url, x5c })).toBe(true)
+  })
+
+  test('can be the certificate itself for the certificate of an authority', async () => {
+    const { certificate } = parties.authorities.access
+    const pem = async () => `-----BEGIN CERTIFICATE-----\n${certificate}\n-----END CERTIFICATE-----`
+    const source = 'access=https://parties.example/root.pem#sha256='
+    expect((await listsWith([source + fingerprint(certificate)], pem).states())[0]?.list?.role).toBe('access')
+    expect(await listsWith([source + '0'.repeat(64)], pem).states()).toMatchObject([
+      { list: undefined, error: expect.stringContaining('not the expected one') },
+    ])
+  })
+
+  test.each(['#sha256=', '#sha256=abc', '#sha-256=00', '#', `#sha256=${'0'.repeat(64)},`])(
+    'is not ignored when it has a mistake (%s)',
+    (fragment) => {
+      expect(() => parseTrustSource(url + fragment)).toThrow()
+    }
+  )
+})
+
+const issueFrom = async (authority: Authority) =>
+  authority.issue((await generateKeyPair('ES256')).publicKey, 'C=DE, O=Test Party, CN=Test Party')
+
+describe('revoked certificates', () => {
+  const ROOT_CRL = 'https://ca.example/root.crl'
+  const CRL = 'https://ca.example/access.crl'
+  const UNCHECKED = 'Whether its certificate was revoked could not be checked'
+
+  let root: Authority
+  let authority: Authority
+  let leaf: string
+  /** What is served, by URL. */
+  let served: Record<string, () => Promise<Uint8Array | string>>
+  let lists: TrustLists
+
+  const useParties = async (options: { crlUrls?: string[]; withoutCrlSign?: boolean } = {}) => {
+    root = await createAuthority('C=DE, O=Test Root, CN=Test Root CA', { crlUrls: [ROOT_CRL] })
+    authority = await root.createAuthority('C=DE, O=Test Access, CN=Test Issuing CA', { crlUrls: [CRL], ...options })
+    leaf = await issueFrom(authority)
+    served = {
+      'https://ca.example/root.pem': async () =>
+        `-----BEGIN CERTIFICATE-----\n${root.certificate}\n-----END CERTIFICATE-----`,
+      [ROOT_CRL]: () => root.revocationList(),
+      [CRL]: () => authority.revocationList(),
+    }
+    requested = []
+    lists = new TrustLists({
+      urls: ['access=https://ca.example/root.pem'],
+      cache: createMemoryTrustListCache(),
+      crypto: webCrypto,
+      fetch: async (input) => {
+        requested.push(String(input))
+        const respond = served[String(input)]
+        return respond ? new Response((await respond()) as BodyInit) : new Response('', { status: 404 })
+      },
+    })
+  }
+  const evaluate = (x5c = [leaf, authority.certificate]) => lists.evaluate({ role: 'access', x5c })
+
+  beforeEach(() => useParties())
+
+  test('are not reported when nothing was revoked', async () => {
+    expect(await evaluate()).toEqual({
+      trusted: true,
+      name: 'Test Party',
+      reason: 'On the trust list of access certificate authorities by ca.example, through Test Root',
+    })
+    expect(requested).toContain(CRL)
+    expect(requested).toContain(ROOT_CRL)
+  })
+
+  test('make a party untrusted', async () => {
+    served[CRL] = () => authority.revocationList({ revoked: [leaf] })
+    const today = new Date(Date.now() - HOUR_MS).toISOString().slice(0, 10)
+    expect(await evaluate()).toEqual({
+      trusted: false,
+      reason: `Its certificate was revoked on ${today} (keyCompromise)`,
+    })
+    leaf = await issueFrom(authority)
+    expect((await evaluate()).trusted).toBe(true)
+  })
+
+  test('make a party untrusted when it is an authority in between', async () => {
+    served[ROOT_CRL] = () => root.revocationList({ revoked: [authority.certificate] })
+    expect(await evaluate()).toMatchObject({
+      trusted: false,
+      reason: expect.stringContaining(`The certificate of the authority 'Test Issuing CA' was revoked`),
+    })
+  })
+
+  test('are found in a CRL that is in PEM format, or named with http', async () => {
+    await useParties({ crlUrls: ['ldap://ca.example/access', CRL.replace('https', 'http')] })
+    const der = await authority.revocationList({ revoked: [leaf] })
+    served[CRL] = async () => `-----BEGIN X509 CRL-----\n${Buffer.from(der).toString('base64')}\n-----END X509 CRL-----`
+    expect((await evaluate()).trusted).toBe(false)
+  })
+
+  test('are ignored in a CRL that someone else signed', async () => {
+    const other = await root.createAuthority('C=DE, O=Test Access, CN=Test Issuing CA')
+    served[CRL] = () => other.revocationList({ revoked: [leaf] })
+    expect(await evaluate()).toMatchObject({ trusted: true, reason: expect.stringContaining(UNCHECKED) })
+  })
+
+  test('are ignored in a CRL of an authority that may not sign one', async () => {
+    await useParties({ withoutCrlSign: true })
+    served[CRL] = () => authority.revocationList({ revoked: [leaf] })
+    expect(await evaluate()).toMatchObject({ trusted: true, reason: expect.stringContaining(UNCHECKED) })
+  })
+
+  test.each([
+    ['is expired', { nextUpdate: new Date(Date.now() - 1000) }],
+    ['is not valid yet', { thisUpdate: new Date(Date.now() + HOUR_MS) }],
+    ['does not say until when it is valid', { nextUpdate: null }],
+  ])('are not ruled out by a CRL that %s', async (_, options) => {
+    served[CRL] = () => authority.revocationList(options)
+    expect(await evaluate()).toMatchObject({ trusted: true, reason: expect.stringContaining(UNCHECKED) })
+  })
+
+  test.each([
+    ['can not be reached', undefined],
+    ['is something else', async () => '<html>'],
+    ['is too large', async () => new Uint8Array(512 * 1024 + 1)],
+  ])('are not ruled out when the CRL %s', async (_, respond) => {
+    if (respond) served[CRL] = respond
+    else delete served[CRL]
+    expect(await evaluate()).toMatchObject({
+      trusted: true,
+      reason: expect.stringContaining(`${UNCHECKED}: the CRL could not be loaded from ${CRL}`),
+    })
+  })
+
+  test('are not ruled out when the list has the certificate of the party itself', async () => {
+    served['https://ca.example/root.pem'] = async () =>
+      `-----BEGIN CERTIFICATE-----\n${leaf}\n-----END CERTIFICATE-----`
+    expect(await evaluate()).toMatchObject({ trusted: true, reason: expect.stringContaining(UNCHECKED) })
+  })
+
+  test('are not looked for without a CRL', async () => {
+    await useParties({ crlUrls: [] })
+    const { trusted, reason } = await evaluate()
+    expect(trusted).toBe(true)
+    expect(reason).not.toContain('could not be checked')
+  })
+
+  test('are not looked for when the party is not trusted anyway', async () => {
+    const other = await createAuthority('CN=Other', { crlUrls: ['https://internal.example/'] })
+    expect((await evaluate([await issueFrom(other), other.certificate])).trusted).toBe(false)
+    expect(requested).toEqual(['https://ca.example/root.pem'])
+  })
+
+  test('are looked for in every CRL that is named, up to a limit', async () => {
+    await useParties({ crlUrls: [...Array(9).keys()].map((index) => `https://ca.example/${index}`) })
+    expect((await evaluate()).reason).toContain(UNCHECKED)
+    expect(requested.filter((url) => !url.endsWith('.pem'))).toHaveLength(6)
+  })
+
+  test('are found within minutes, while the CRL is cached', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    await evaluate()
+    const before = requested.length
+    served[CRL] = () => authority.revocationList({ revoked: [leaf] })
+    expect((await evaluate()).trusted).toBe(true)
+    expect(requested).toHaveLength(before)
+    vi.setSystemTime(Date.now() + 6 * 60 * 1000)
+    expect((await evaluate()).trusted).toBe(false)
+
+    // The last CRL still counts when there is no newer one, until it expires
+    delete served[CRL]
+    vi.setSystemTime(Date.now() + 6 * 60 * 1000)
+    expect((await evaluate()).trusted).toBe(false)
+    vi.setSystemTime(Date.now() + 25 * HOUR_MS)
+    expect(await evaluate()).toMatchObject({ trusted: true, reason: expect.stringContaining(UNCHECKED) })
+  })
+
+  test('lead to a refusal when only trusted verifiers are allowed', async () => {
+    // The certificate of the verifier names no CRL, so another one is evaluated in its place
+    const policy = {
+      evaluate: ({ role }: { role: TrustRole }) => lists.evaluate({ role, x5c: [leaf, authority.certificate] }),
+    }
+    const options = { ...createMemoryStores(), crypto: webCrypto, requireTrustedVerifiers: true, trust: policy }
+    const fetch = async (url: string, init?: RequestInit) => parties.app.fetch(new Request(url, init))
+    const { url } = parties.createPresentationRequest({ signed: true })
+    expect((await new Wallet({ ...options, fetch }).receiveRequest(url)).type).toBe('presentation')
+
+    await useParties()
+    served[CRL] = () => authority.revocationList({ revoked: [leaf] })
+    await expect(
+      new Wallet({ ...options, fetch }).receiveRequest(parties.createPresentationRequest({ signed: true }).url)
+    ).rejects.toMatchObject({ code: 'untrusted', message: expect.stringContaining('Its certificate was revoked') })
   })
 })

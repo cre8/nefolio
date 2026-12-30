@@ -24,6 +24,12 @@ export interface WalletCrypto extends Pick<CallbackContext, 'hash' | 'generateRa
   verify(options: { alg: string; publicJwk: Jwk; data: Uint8Array; signature: Uint8Array }): Promise<boolean>
   /** A key for responses that are encrypted with ECDH-ES. It is never stored. */
   createDecryptionKey(): Promise<{ publicJwk: Jwk; decrypt(jwe: string): Promise<string> }>
+  /** Encrypts with HPKE (RFC 9180) in the base mode: DHKEM(P-256, HKDF-SHA256), HKDF-SHA256 and AES-128-GCM. */
+  sealHpke(options: {
+    recipientJwk: Jwk
+    info: Uint8Array
+    plaintext: Uint8Array
+  }): Promise<{ enc: Uint8Array; ciphertext: Uint8Array }>
 }
 
 /**
@@ -99,11 +105,15 @@ export interface ClaimLabel {
 
 export type CredentialFormatId = 'dc+sd-jwt' | 'mso_mdoc'
 
-/** One issued copy of a credential. Each copy is bound to its own key, so that presentations can't be linked by it. */
+/**
+ * One issued copy of a credential. Each copy is bound to its own key, so that presentations can't be linked by it. Only
+ * an SD-JWT VC can come without a key. There is one copy of it then, which is used again and again.
+ */
 export interface CredentialCopy {
   /** As issued: a compact SD-JWT VC, or a base64url encoded `IssuerSigned`. */
   encoded: string
-  keyId: string
+  /** Not set when the credential is not bound to a key. */
+  keyId?: string
   uses: number
 }
 
@@ -156,7 +166,7 @@ export interface DeferredCredential {
   issuer: Omit<PartyView, 'signed'>
   configurationId: string
   credentialIdentifier?: string
-  /** Those that the credential was requested for. */
+  /** Those that the credential was requested for. None when it is not bound to a key. */
   keys: KeyRef[]
   /** The key that the tokens are bound to. */
   instanceKey: KeyRef
@@ -171,7 +181,10 @@ export interface DeferredCredential {
 }
 
 /** Those of OpenID4VP 1.0 Appendix A.1, without requests that are signed more than once. */
-export type DcApiProtocol = 'openid4vp-v1-signed' | 'openid4vp-v1-unsigned'
+export type OpenId4VpDcApiProtocol = 'openid4vp-v1-signed' | 'openid4vp-v1-unsigned'
+
+/** The other one is for mdocs only (ISO/IEC TS 18013-7:2025 Annex C). */
+export type DcApiProtocol = OpenId4VpDcApiProtocol | 'org-iso-mdoc'
 
 /** One of the requests that a website passed to the Digital Credentials API. */
 export interface DcApiRequest {
@@ -182,9 +195,37 @@ export interface DcApiRequest {
 }
 
 /** What the Digital Credentials API returns to the website. */
-export interface DcApiResponse {
-  protocol: DcApiProtocol
-  data: Record<string, unknown>
+export type DcApiResponse =
+  | { protocol: OpenId4VpDcApiProtocol; data: Record<string, unknown> }
+  | { protocol: 'org-iso-mdoc'; data: { response: string } }
+
+/** A presentation that was requested with OpenID4VP, over a link or the Digital Credentials API. */
+export interface OpenId4VpRequest {
+  type: 'presentation'
+  /** The verified request. A request object is one-time, so it is not fetched again on approval. */
+  request: Openid4vpAuthorizationRequest | Openid4vpAuthorizationRequestDcApi
+  clientId: string
+  /** Set when it came over the Digital Credentials API. The client then delivers the response. */
+  dcApi?: { protocol: OpenId4VpDcApiProtocol; origin: string }
+  view: PresentationView
+  /** The authorization that waits for this presentation, when an issuer asked for it before issuing a credential. */
+  authorizationId?: string
+}
+
+/** A presentation that a website requested with the protocol `org-iso-mdoc`. The protocol is what tells it apart. */
+export interface IsoMdocRequest {
+  type: 'presentation'
+  /** The verified request as it was sent, as both sides sign a hash of these texts. */
+  request: IsoMdocRequestData
+  dcApi: { protocol: 'org-iso-mdoc'; origin: string }
+  view: PresentationView
+  authorizationId?: undefined
+}
+
+/** Both are CBOR in base64url. */
+export interface IsoMdocRequestData {
+  deviceRequest: string
+  encryptionInfo: string
 }
 
 export type PendingRequest = { id: string; createdAt: number } & (
@@ -206,17 +247,8 @@ export type PendingRequest = { id: string; createdAt: number } & (
       pkceCodeVerifier?: string
       redirectUri: string
     }
-  | {
-      type: 'presentation'
-      /** The verified request. A request object is one-time, so it is not fetched again on approval. */
-      request: Openid4vpAuthorizationRequest | Openid4vpAuthorizationRequestDcApi
-      clientId: string
-      /** Set when it came over the Digital Credentials API. The client then delivers the response. */
-      dcApi?: { protocol: DcApiProtocol; origin: string }
-      view: PresentationView
-      /** The authorization that waits for this presentation, when an issuer asked for it before issuing a credential. */
-      authorizationId?: string
-    }
+  | OpenId4VpRequest
+  | IsoMdocRequest
 )
 
 /** Persistence for a single user. */
@@ -278,6 +310,8 @@ export interface OfferView {
     display: CredentialDisplay[]
     /** What the issuer says is in the credential. The values are only known once it is issued. */
     claims: ClaimLabel[]
+    /** Set when it is not bound to a key of the wallet. The user has to know that anyone with a copy could use it. */
+    unbound?: boolean
   }[]
   /** What the wallet provider will confirm to the issuer: that this is a wallet of it, and how it stores its keys. */
   attestations: { wallet: boolean; keys: boolean }
@@ -296,7 +330,12 @@ export interface PresentationView {
   /** `false` when the wallet lacks a credential for the request, which can then only be declined. */
   satisfiable: boolean
   /** What can be presented for each credential query, with the credentials the user can choose from. */
-  queries: { queryId: string; options: PresentationOption[] }[]
+  queries: {
+    queryId: string
+    /** Whether several of the options can be shared at once. Otherwise it is one. */
+    multiple: boolean
+    options: PresentationOption[]
+  }[]
   /** The alternatives for each part of the request, as ids of queries. The first is what the verifier prefers. */
   choices: string[][][]
   /** What the user confirms by approving this, such as a payment. */
@@ -312,9 +351,22 @@ export interface PresentationOption {
   /** Exactly what the verifier will learn, including claims that are always disclosed. */
   disclosedClaims: Record<string, unknown>
   claimLabels?: ClaimLabel[]
+  /** Set when it is not bound to a key of the wallet. The verifier then gets a copy that it could use itself. */
+  unbound?: boolean
 }
 
-export type RequestView = OfferView | PresentationView
+/** An issuer that the user named, to pick a credential from. The client then sends an offer for that credential. */
+export interface IssuerView {
+  type: 'issuer'
+  /** Only tells views apart. Nothing is stored for it, so it can't be approved or declined. */
+  id: string
+  issuer: PartyView
+  credentials: Pick<OfferView['credentials'][number], 'configurationId' | 'name' | 'format' | 'display' | 'unbound'>[]
+  /** Those that this wallet would refuse, and why. */
+  unsupported: { configurationId: string; name: string; reason: string }[]
+}
+
+export type RequestView = OfferView | PresentationView | IssuerView
 
 export interface CredentialView {
   id: string
@@ -325,7 +377,10 @@ export interface CredentialView {
   issuerName?: string
   trust: TrustResult
   claims: Record<string, unknown>
+  /** Always 1 when it is not bound to a key, as the only copy of it is never used up. */
   unusedCopies: number
+  /** Set when it is not bound to a key of the wallet, so that anyone with a copy could use it. */
+  unbound?: boolean
   createdAt: number
   display?: CredentialDisplay[]
   claimLabels?: ClaimLabel[]

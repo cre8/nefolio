@@ -13,6 +13,8 @@ import { parseTrustLists } from './trust.ts'
 export interface Env {
   DB: D1Database
   AUTH_SECRET: string
+  /** Not set by default. */
+  KEY_ENCRYPTION_SECRET?: string
   ALLOW_LOCAL_PARTIES: string
   TRUST_LISTS: string
   REQUIRE_TRUSTED_VERIFIERS: string
@@ -47,6 +49,7 @@ const worker = {
     const app = createApp({
       db,
       webUrl,
+      keyEncryptionSecret: env.KEY_ENCRYPTION_SECRET,
       android,
       clientId: env.CLIENT_ID,
       commit: env.COMMIT,

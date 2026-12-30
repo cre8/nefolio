@@ -4,6 +4,7 @@ import {
   DEFAULT_DCQL_QUERY,
   MDOC_DCQL_QUERY,
   PAYMENT,
+  withMultiple,
 } from '@wallet/test-parties'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { createMemoryStores } from './memory.ts'
@@ -112,6 +113,8 @@ describe('issuance', () => {
     await wallet.deleteCredential(credential?.id ?? '')
     expect(await wallet.listCredentials()).toEqual([])
     expect(stores.keyCount()).toBe(0)
+    // OpenID4VCI has no event for deleting a credential that was accepted
+    expect(parties.notifications).toEqual([{ event: 'credential_accepted' }])
   })
 })
 
@@ -188,6 +191,25 @@ describe('renewal', () => {
     await expect(wallet.renewCredential(credential?.id ?? '')).rejects.toThrow('was deleted')
     expect(await wallet.listCredentials()).toEqual([])
     expect(stores.keyCount()).toBe(0)
+    expect(parties.notifications).toEqual([
+      { event: 'credential_accepted' },
+      { event: 'credential_deleted', event_description: 'The user no longer wants the credential' },
+    ])
+  })
+
+  test('reports a failure when the renewed credential could not be saved', async () => {
+    parties.settings.refreshTokens = true
+    await receivePid()
+    const [credential] = await wallet.listCredentials()
+    const { updateCredential } = stores.storage
+    let updates = 0
+    stores.storage.updateCredential = async (id, change) => {
+      if (++updates === 2) throw new Error('Disk full')
+      return updateCredential(id, change)
+    }
+    await expect(wallet.renewCredential(credential?.id ?? '')).rejects.toThrow('Disk full')
+    expect(parties.notifications.at(-1)).toMatchObject({ event: 'credential_failure' })
+    expect(stores.keyCount()).toBe(4)
   })
 
   test('needs a refresh token', async () => {
@@ -353,6 +375,42 @@ describe('deferred issuance', () => {
     expect(stores.keyCount()).toBe(0)
   })
 
+  /** Runs `action` when the issuer has issued a deferred credential, and the wallet didn't save it yet. */
+  const beforeSaving = (action: () => Promise<void>) => {
+    const { fetch } = parties.app
+    parties.app.fetch = async (request, ...rest) => {
+      const response = await fetch(request, ...rest)
+      if (request.url.endsWith('/deferred')) await action()
+      return response
+    }
+  }
+
+  test('does not add a credential that is cancelled while it is checked', async () => {
+    await requestPid(1)
+    const { deferred } = await wallet.checkDeferred()
+    beforeSaving(() => wallet.cancelDeferred(deferred[0]?.id ?? ''))
+    wait(6)
+    expect(await wallet.checkDeferred()).toEqual({ changed: false, deferred: [] })
+    expect(await wallet.listCredentials()).toEqual([])
+    expect(await wallet.listHistory()).toMatchObject([{ status: 'cancelled' }])
+    expect(parties.notifications).toMatchObject([{ event: 'credential_deleted' }])
+    expect(stores.keyCount()).toBe(0)
+  })
+
+  test('does not bring back a credential that is deleted while its deferred renewal is checked', async () => {
+    parties.settings.refreshTokens = true
+    await receivePid()
+    const id = (await wallet.listCredentials())[0]?.id ?? ''
+    parties.settings.deferSeconds = 1
+    await wallet.renewCredential(id)
+    beforeSaving(() => wallet.deleteCredential(id))
+    wait(6)
+    expect(await wallet.checkDeferred()).toEqual({ changed: false, deferred: [] })
+    expect(await wallet.listCredentials()).toEqual([])
+    expect(parties.notifications).toMatchObject([{ event: 'credential_accepted' }, { event: 'credential_deleted' }])
+    expect(stores.keyCount()).toBe(0)
+  })
+
   test('keeps a credential while its renewal is deferred', async () => {
     parties.settings.refreshTokens = true
     await receivePid()
@@ -487,6 +545,7 @@ describe('presentation', () => {
     })
     expect(parties.outcome(id)).toEqual({
       status: 'verified',
+      presentations: [expect.objectContaining({ id: 'pid', claims: disclosed })],
       claims: disclosed,
       encrypted: mode === 'direct_post.jwt',
       holderKey: expect.any(String),
@@ -559,6 +618,125 @@ describe('presentation', () => {
   })
 })
 
+describe.each([
+  ['pid', DEFAULT_DCQL_QUERY],
+  ['pid-mdoc', MDOC_DCQL_QUERY],
+] as const)('several credentials for one query (%s)', (configurationId, single) => {
+  const queryId = single.credentials[0]?.id ?? ''
+  const several = withMultiple(single)
+  const receive = async (options: Parameters<typeof parties.createPresentationRequest>[0] = {}) => {
+    const { id, url } = parties.createPresentationRequest({ dcqlQuery: several, ...options })
+    const request = await wallet.receiveRequest(url)
+    if (request.type !== 'presentation') throw new Error('Not a presentation request')
+    return { id, request, credentialIds: request.queries[0]?.options.map((option) => option.credentialId) ?? [] }
+  }
+  const copies = async () => (await wallet.listCredentials()).map(({ unusedCopies }) => unusedCopies)
+
+  beforeEach(async () => {
+    for (let index = 0; index < 3; index++) await receivePid(configurationId)
+  })
+
+  test.each(['direct_post', 'direct_post.jwt'] as const)('presents those that were selected (%s)', async (mode) => {
+    const { id, request, credentialIds } = await receive({ responseMode: mode })
+    expect(request.queries).toMatchObject([{ queryId, multiple: true, options: [{}, {}, {}] }])
+    const shared = credentialIds.slice(1)
+    await wallet.approve(request.id, { selection: { [queryId]: shared } })
+
+    const outcome = parties.outcome(id)
+    if (outcome.status !== 'verified') throw new Error('Not verified')
+    expect(outcome.presentations).toMatchObject([
+      { id: queryId, claims: { given_name: 'Erika' } },
+      { id: queryId, claims: { given_name: 'Erika' } },
+    ])
+    // Each is signed with a key of its own credential
+    expect(new Set(outcome.presentations.map(({ holderKey }) => holderKey)).size).toBe(2)
+    const unused = (await wallet.listCredentials()).map((credential) => [credential.id, credential.unusedCopies])
+    expect(Object.fromEntries(unused)).toEqual({
+      [credentialIds[0] ?? '']: 3,
+      [shared[0] ?? '']: 2,
+      [shared[1] ?? '']: 2,
+    })
+
+    const entry = (await wallet.listHistory()).find(({ type }) => type === 'presentation')
+    expect(entry?.credentials.map(({ credentialId }) => credentialId)).toEqual(shared)
+    expect(entry?.credentials.every(({ claims }) => claims.length > 0)).toBe(true)
+  })
+
+  test('works over the Digital Credentials API', async () => {
+    const { id, request } = await parties.createDcApiRequest({ dcqlQuery: several, signed: true })
+    const view = await wallet.receiveDcApiRequest({ ...request, origin: 'https://parties.example' })
+    const ids = view.type === 'presentation' && view.queries[0]?.options.map((option) => option.credentialId)
+    const result = await wallet.approve(view.id, { selection: { [queryId]: ids || [] } })
+    if (result.type !== 'presentation' || !result.response) throw new Error('No response')
+    expect(await parties.completeDcApi(id, result.response.data)).toMatchObject({
+      status: 'verified',
+      presentations: [{}, {}, {}],
+    })
+  })
+
+  test('presents one when nothing was selected, or one id as text or in a list', async () => {
+    for (const select of [() => undefined, (id = '') => id, (id = '') => [id]]) {
+      const { id, request, credentialIds } = await receive()
+      const selected = select(credentialIds[2])
+      await wallet.approve(request.id, { selection: selected ? { [queryId]: selected } : undefined })
+      expect(parties.outcome(id)).toMatchObject({ status: 'verified', presentations: [{ id: queryId }] })
+      const [entry] = (await wallet.listHistory()).filter((entry) => entry.id === request.id)
+      expect(entry?.credentials).toMatchObject([{ credentialId: selected ? credentialIds[2] : credentialIds[0] }])
+    }
+  })
+
+  test('refuses a selection that is not valid, and sends nothing', async () => {
+    const { id, request, credentialIds } = await receive()
+    const [first = '', second = ''] = credentialIds
+    for (const [selection, code] of [
+      [{ [queryId]: [] }, 'no_matching_credential'],
+      [{ [queryId]: [first, 'unknown'] }, 'no_matching_credential'],
+      [{ [queryId]: [first, first] }, 'invalid_request'],
+      [{ [queryId]: first, other: second }, 'invalid_request'],
+    ] as const) {
+      const options = { selection: selection as Record<string, string | string[]> }
+      await expect(wallet.approve(request.id, options)).rejects.toMatchObject({ code })
+    }
+    const one = await receive({ dcqlQuery: single })
+    expect(one.request.queries).toMatchObject([{ multiple: false }])
+    await expect(wallet.approve(one.request.id, { selection: { [queryId]: [first, second] } })).rejects.toMatchObject({
+      code: 'invalid_request',
+    })
+
+    expect([parties.outcome(id), parties.outcome(one.id)]).toEqual([{ status: 'pending' }, { status: 'pending' }])
+    expect(await copies()).toEqual([3, 3, 3])
+  })
+
+  test('sends nothing when one of them fails', async () => {
+    const { id, request, credentialIds } = await receive()
+    const options = { selection: { [queryId]: credentialIds } }
+    const { sign } = stores.keys
+    let signatures = 0
+    stores.keys.sign = async (...args) => {
+      if (++signatures === 2) throw new Error('No key')
+      return sign(...args)
+    }
+    await expect(wallet.approve(request.id, options)).rejects.toThrow('No key')
+    expect(signatures).toBe(2)
+    expect(parties.outcome(id)).toEqual({ status: 'pending' })
+    expect((await wallet.listHistory()).filter(({ type }) => type === 'presentation')).toEqual([])
+
+    // It can be tried again
+    await wallet.approve(request.id, options)
+    expect(parties.outcome(id)).toMatchObject({ status: 'verified', presentations: [{}, {}, {}] })
+  })
+
+  test('uses up no copy when one of them was deleted', async () => {
+    const { id, request, credentialIds } = await receive()
+    await wallet.deleteCredential(credentialIds[2] ?? '')
+    await expect(wallet.approve(request.id, { selection: { [queryId]: credentialIds } })).rejects.toMatchObject({
+      code: 'no_matching_credential',
+    })
+    expect(parties.outcome(id)).toEqual({ status: 'pending' })
+    expect(await copies()).toEqual([3, 3])
+  })
+})
+
 describe('transaction data', () => {
   const pid = DEFAULT_DCQL_QUERY.credentials[0]
   const payload = (changes: object) => ({ ...PAYMENT, payload: { ...PAYMENT.payload, ...changes } })
@@ -609,6 +787,33 @@ describe('transaction data', () => {
     )
     await wallet.approve(request.id)
     expect(parties.outcome(id)).toMatchObject({ status: 'verified' })
+  })
+
+  test('is confirmed with one credential, also when the verifier accepts several', async () => {
+    await receivePid()
+    await receivePid()
+    const { credentials } = withMultiple(DEFAULT_DCQL_QUERY)
+    const dcqlQuery = { credentials: [...credentials, { ...credentials[0], id: 'other' }] }
+    const { id, request } = await receive([PAYMENT], dcqlQuery)
+    // A query that has nothing to do with the transaction can still be answered with several
+    expect(request.queries).toMatchObject([
+      { queryId: 'pid', multiple: false },
+      { queryId: 'other', multiple: true },
+    ])
+    const both = request.queries[0]?.options.map(({ credentialId }) => credentialId) ?? []
+    await expect(wallet.approve(request.id, { selection: { pid: both } })).rejects.toMatchObject({
+      code: 'invalid_request',
+    })
+    await wallet.approve(request.id, { selection: { pid: both.slice(1), other: both } })
+    const outcome = parties.outcome(id)
+    if (outcome.status !== 'verified') throw new Error('Not verified')
+    expect(
+      outcome.presentations.map(({ id, keyBinding }) => [id, keyBinding?.transaction_data_hashes !== undefined])
+    ).toEqual([
+      ['pid', true],
+      ['other', false],
+      ['other', false],
+    ])
   })
 
   test('only offers alternatives that can confirm it', async () => {
@@ -699,6 +904,7 @@ describe('mdoc', () => {
     expect(request.queries[0]?.options[0]?.disclosedClaims).toEqual({ [namespace]: disclosed })
     expect(outcome).toEqual({
       status: 'verified',
+      presentations: [expect.objectContaining({ id: 'pid-mdoc', claims: disclosed })],
       claims: disclosed,
       encrypted: options.responseMode === 'direct_post.jwt',
       holderKey: expect.any(String),
@@ -807,7 +1013,7 @@ describe('Digital Credentials API', () => {
     for (const origin of ['null', '', `${baseUrl}/`, 'http://parties.example', 'chrome-extension://abc']) {
       await expect(send({ origin })).rejects.toMatchObject({ code: 'invalid_request' })
     }
-    await expect(send({ protocol: 'org-iso-mdoc' })).rejects.toMatchObject({ code: 'unsupported' })
+    await expect(send({ protocol: 'openid4vci-v1' })).rejects.toMatchObject({ code: 'unsupported' })
     await expect(send({ protocol: 'openid4vp-v1-unsigned' })).rejects.toMatchObject({ code: 'invalid_request' })
     const { request: direct } = await parties.createDcApiRequest({ extraParams: { response_mode: 'direct_post' } })
     await expect(send(direct)).rejects.toMatchObject({ code: 'invalid_request' })

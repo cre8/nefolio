@@ -1,64 +1,63 @@
 # What the wallet supports
 
-✅ works, ⚠️ works in part, ❌ is missing. A request that needs something that is missing is refused with a message, unless
-noted otherwise.
+✅ works, ⚠️ works in part, ❌ is missing, ➖ is not planned. A request that needs something that is missing is refused with
+a message, unless noted otherwise.
 
 ## Receiving credentials (OpenID4VCI 1.0)
 
-|     | Feature                                     | Notes                                                                                                                                        |
-| --- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| ✅  | SD-JWT VC, ISO mdoc                         | `dc+sd-jwt`, also under its former name `vc+sd-jwt`, and `mso_mdoc`                                                                          |
-| ✅  | Pre-authorized code                         | With or without a transaction code                                                                                                           |
-| ✅  | Authorization code                          | PKCE, pushed authorization requests, `scope` or `authorization_details`, see [Signing in at an issuer](protocols.md#signing-in-at-an-issuer) |
-| ✅  | Presentation in place of signing in         | Such as a PID for a driving licence                                                                                                          |
-| ✅  | DPoP                                        | With a new key for each issuance                                                                                                             |
-| ✅  | Proof types `jwt` and `attestation`         |                                                                                                                                              |
-| ✅  | Wallet and key attestations                 | They claim what the issuer asks for, see [Attestations](protocols.md#attestations)                                                           |
-| ✅  | Batches                                     | Up to 5 copies                                                                                                                               |
-| ✅  | Notifications                               | `credential_accepted` and `credential_failure`, see [Notifications](protocols.md#notifications)                                              |
-| ✅  | Refresh tokens                              | Get new copies of a credential, see [Renewing credentials](protocols.md#renewing-credentials)                                                |
-| ✅  | Deferred issuance                           | While the wallet is open, see [Credentials that take longer](protocols.md#credentials-that-take-longer)                                      |
-| ✅  | Encrypted credential requests and responses | `ECDH-ES`, whenever the issuer supports it, see [Encryption](protocols.md#encryption)                                                        |
-| ⚠️  | Used-up copies                              | Renewed when the issuer allows it. Otherwise the copy that was used least is used again, so verifiers could recognize it                     |
-| ❌  | Notification `credential_deleted`           | Deleting a credential works, but the issuer isn't told                                                                                       |
-| ❌  | Starting at the wallet                      | There is no list of issuers: it always begins with an offer                                                                                  |
-| ❌  | Credentials without a key of the wallet     | Refused, as anyone with a copy could use them                                                                                                |
+|     | Feature                                     | Notes                                                                                                                                                |
+| --- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ✅  | SD-JWT VC, ISO mdoc                         | `dc+sd-jwt`, also under its former name `vc+sd-jwt`, and `mso_mdoc`                                                                                  |
+| ✅  | Pre-authorized code                         | With or without a transaction code                                                                                                                   |
+| ✅  | Authorization code                          | PKCE, pushed authorization requests, `scope` or `authorization_details`, see [Signing in at an issuer](protocols.md#signing-in-at-an-issuer)         |
+| ✅  | Presentation in place of signing in         | Such as a PID for a driving licence                                                                                                                  |
+| ✅  | DPoP                                        | With a new key for each issuance                                                                                                                     |
+| ✅  | Proof types `jwt` and `attestation`         |                                                                                                                                                      |
+| ✅  | Wallet and key attestations                 | They claim what the issuer asks for, see [Attestations](protocols.md#attestations)                                                                   |
+| ✅  | Batches                                     | Up to 5 copies                                                                                                                                       |
+| ✅  | Notifications                               | `credential_accepted`, `credential_failure` and `credential_deleted`, see [Notifications](protocols.md#notifications)                                |
+| ✅  | Refresh tokens                              | Get new copies of a credential, see [Renewing credentials](protocols.md#renewing-credentials)                                                        |
+| ✅  | Deferred issuance                           | While the wallet is open, see [Credentials that take longer](protocols.md#credentials-that-take-longer)                                              |
+| ✅  | Encrypted credential requests and responses | `ECDH-ES`, whenever the issuer supports it, see [Encryption](protocols.md#encryption)                                                                |
+| ⚠️  | Used-up copies                              | Renewed when the issuer allows it. Otherwise the copy that was used least is used again, so verifiers could recognize it                             |
+| ✅  | Starting at the wallet                      | Enter the address of an issuer and pick a credential, see [Starting at the wallet](protocols.md#starting-at-the-wallet). There is no list of issuers |
+| ✅  | Credentials without a key of the wallet     | SD-JWT VC only, with a warning, see [Credentials without a key](protocols.md#credentials-without-a-key)                                              |
 
 ## Presenting credentials (OpenID4VP 1.0)
 
-|     | Feature                                         | Notes                                                                                                                                                                    |
-| --- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| ✅  | DCQL                                            | With credential sets, claim sets, values and `trusted_authorities` (`aki`, `etsi_tl`)                                                                                    |
-| ✅  | Selective disclosure                            | You see the exact claims before they are shared                                                                                                                          |
-| ✅  | Response modes `direct_post`, `direct_post.jwt` | And `dc_api`, `dc_api.jwt`                                                                                                                                               |
-| ✅  | Unsigned requests                               | `redirect_uri`. Refused with `REQUIRE_TRUSTED_VERIFIERS=true`                                                                                                            |
-| ✅  | Signed requests                                 | `x509_san_dns` and `x509_hash`. Other client identifier prefixes were not tested                                                                                         |
-| ✅  | Confirmation with the passkey                   | Bound to the request and to what you selected                                                                                                                            |
-| ⚠️  | Digital Credentials API                         | Presentations with OpenID4VP, with the [browser extension](browser-extension.md) or the [Android app](android.md). Not `org-iso-mdoc`, and not for receiving credentials |
-| ⚠️  | Transaction data                                | The four types of TS12, confirmed with an SD-JWT VC, see [Confirming a transaction](protocols.md#confirming-a-transaction)                                               |
-| ❌  | Several credentials for one query               | `multiple` is ignored: one credential is shared                                                                                                                          |
-| ❌  | Presentation Exchange                           | The predecessor of DCQL                                                                                                                                                  |
-| ❌  | Proximity (ISO 18013-5)                         |                                                                                                                                                                          |
+|     | Feature                                         | Notes                                                                                                                                                                                                            |
+| --- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ✅  | DCQL                                            | With credential sets, claim sets, values and `trusted_authorities` (`aki`, `etsi_tl`)                                                                                                                            |
+| ✅  | Several credentials for one query               | `multiple`: you choose which ones, see [Several credentials for one query](protocols.md#several-credentials-for-one-query)                                                                                       |
+| ✅  | Selective disclosure                            | You see the exact claims before they are shared                                                                                                                                                                  |
+| ✅  | Response modes `direct_post`, `direct_post.jwt` | And `dc_api`, `dc_api.jwt`                                                                                                                                                                                       |
+| ✅  | Unsigned requests                               | `redirect_uri`. Refused with `REQUIRE_TRUSTED_VERIFIERS=true`                                                                                                                                                    |
+| ✅  | Signed requests                                 | `x509_san_dns` and `x509_hash`. Other client identifier prefixes were not tested                                                                                                                                 |
+| ✅  | Confirmation with the passkey                   | Bound to the request and to what you selected                                                                                                                                                                    |
+| ⚠️  | Digital Credentials API                         | Presentations with OpenID4VP or [`org-iso-mdoc`](protocols.md#websites-that-ask-for-an-mdoc), with the [browser extension](browser-extension.md) or the [Android app](android.md). Not for receiving credentials |
+| ⚠️  | Transaction data                                | The four types of TS12, confirmed with an SD-JWT VC, see [Confirming a transaction](protocols.md#confirming-a-transaction)                                                                                       |
+| ➖  | Presentation Exchange                           | Not planned, as DCQL replaced it                                                                                                                                                                                 |
+| ❌  | Proximity (ISO 18013-5)                         |                                                                                                                                                                                                                  |
 
 ## Trust and status
 
-|     | Feature                                            | Notes                                                                                  |
-| --- | -------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| ✅  | Trust lists                                        | For issuers, verifiers and the signers of credentials, see [Trust](protocols.md#trust) |
-| ✅  | Registration certificates                          | With a warning when a party asks for or offers more than it registered                 |
-| ✅  | Status of credentials                              | Expired, revoked and suspended                                                         |
-| ❌  | Who signed a trust list                            | Not checked: whoever serves the URL decides who is trusted                             |
-| ❌  | Revoked access certificates and credential signers | Not checked                                                                            |
+|     | Feature                                            | Notes                                                                                                                                                  |
+| --- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| ✅  | Trust lists                                        | For issuers, verifiers and the signers of credentials, see [Trust](protocols.md#trust)                                                                 |
+| ✅  | Registration certificates                          | With a warning when a party asks for or offers more than it registered                                                                                 |
+| ✅  | Status of credentials                              | Expired, revoked and suspended                                                                                                                         |
+| ⚠️  | Who signed a trust list                            | Checked when `TRUST_LISTS` has the fingerprint of the signer. Otherwise whoever serves the URL decides who is trusted, see [Trust](protocols.md#trust) |
+| ⚠️  | Revoked access certificates and credential signers | With the CRL that a certificate names, not with OCSP. For credentials only when they are received or renewed, see [Trust](protocols.md#trust)          |
 
 ## The wallet itself
 
-|     | Feature                                | Notes                                                                            |
-| --- | -------------------------------------- | -------------------------------------------------------------------------------- |
-| ✅  | Web app, Chrome extension, Android app | With the same account and credentials                                            |
-| ✅  | Design of the issuer                   | Logo, background image, colors, and labels in the language of the browser        |
-| ✅  | History                                | What was received, shared, declined, deleted and what failed, without the values |
-| ✅  | Uses of a credential                   | Each credential shows where it was shared                                        |
-| ⚠️  | Sign in with a passkey                 | One for each wallet: there is no backup passkey or other way to recover it       |
-| ✅  | Several clients at once                | Each presentation uses another copy, and only one client renews a credential     |
-| ❌  | Protected keys                         | They are software keys, unprotected in the database                              |
-| ❌  | iPhone app                             |                                                                                  |
+|     | Feature                                | Notes                                                                                                                                        |
+| --- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| ✅  | Web app, Chrome extension, Android app | With the same account and credentials                                                                                                        |
+| ✅  | Design of the issuer                   | Logo, background image, colors, and labels in the language of the browser                                                                    |
+| ✅  | History                                | What was received, shared, declined, deleted and what failed, without the values                                                             |
+| ✅  | Uses of a credential                   | Each credential shows where it was shared                                                                                                    |
+| ✅  | Sign in with a passkey                 | With backup passkeys, each added or removed after a confirmation with another one. There is no other way to recover a wallet                 |
+| ✅  | Several clients at once                | Each presentation uses another copy, and only one client renews a credential                                                                 |
+| ⚠️  | Protected keys                         | Software keys. Encrypted in the database if the server has a [secret for it](deploy.md#encrypt-the-keys), but the server can always use them |
+| ❌  | iPhone app                             |                                                                                                                                              |

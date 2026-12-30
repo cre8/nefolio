@@ -10,7 +10,22 @@ import {
 } from '@wallet/client'
 
 /** Those the server can answer. */
-export const PROTOCOLS = ['openid4vp-v1-signed', 'openid4vp-v1-unsigned'] as const
+const OPENID4VP = ['openid4vp-v1-signed', 'openid4vp-v1-unsigned'] as const
+export const PROTOCOLS = [...OPENID4VP, 'org-iso-mdoc'] as const
+
+/**
+ * The requests of a website to send to the server until it supports one. First those that match what the user picked, and
+ * of those with OpenID4VP first. An older server only knows that, so the others with OpenID4VP come last.
+ */
+export function requestsToTry<Request extends { protocol: string }>(
+  requests: Request[],
+  pickedIndexes = [...requests.keys()]
+): Request[] {
+  const picked = requests.filter((_, index) => pickedIndexes.includes(index))
+  const isOpenId4Vp = ({ protocol }: Request) => OPENID4VP.some((name) => name === protocol)
+  const isIsoMdoc = ({ protocol }: Request) => protocol === 'org-iso-mdoc'
+  return [...new Set([...picked.filter(isOpenId4Vp), ...picked.filter(isIsoMdoc), ...requests.filter(isOpenId4Vp)])]
+}
 
 /** Portraits would only fill the storage of Android. A claim without a value still matches a request for it. */
 function shorten(value: unknown): unknown {

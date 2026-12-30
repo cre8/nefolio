@@ -1,5 +1,19 @@
 # Protocols and trust
 
+## Starting at the wallet
+
+Without an offer, enter the address of an issuer where you can paste a link. That is its credential issuer identifier, such
+as `https://issuer.example/tenant`. The wallet shows who the issuer is and which credentials it has. Pick one, and the
+wallet continues as with an offer without grants, see [Signing in at an issuer](#signing-in-at-an-issuer).
+
+- Credentials that the wallet would refuse are listed with the reason, such as an unknown format. Those that are not
+  tied to a key of the wallet are marked, see [Credentials without a key](#credentials-without-a-key).
+- The issuer has to support the authorization code grant. Otherwise it has to give you an offer.
+- When it has several authorization servers, the wallet uses the first one that supports signing in.
+- The address has to start with `https`, unless `ALLOW_LOCAL_PARTIES` is on.
+
+To try it, enter `http://localhost:3100/issuer`.
+
 ## Signing in at an issuer
 
 For an offer with the authorization code grant, or without any grant, the wallet opens the page of the issuer after the
@@ -17,11 +31,17 @@ Many issuers only accept clients they know. Register these there:
 ## Notifications
 
 When the issuer has a notification endpoint and returned a `notification_id`, the wallet tells it what became of the
-credential: `credential_accepted` once it is saved, or `credential_failure` with the reason when a check or saving it
-failed. The user keeps the credential when the notification fails.
+credential:
 
-Nothing is sent when the user declines an offer, as nothing was issued then, or deletes a credential later, as the
-wallet doesn't keep the access token.
+- `credential_accepted` once it is saved.
+- `credential_failure` with the reason when a check or saving it failed.
+- `credential_deleted` when the user ended the issuance: they deleted the credential while it was being renewed, or
+  cancelled one that takes longer just when the issuer returned it.
+
+The user keeps the credential when the notification fails.
+
+Nothing is sent when the user declines an offer, as nothing was issued then. Deleting an accepted credential later sends
+nothing either, as OpenID4VCI has no event for that: `credential_deleted` is only for an issuance that did not succeed.
 
 ## Renewing credentials
 
@@ -35,7 +55,7 @@ The new copies replace the old ones, and can have other data in them.
 Only one client at a time renews a credential, as an issuer can take a refresh token that is used twice for a stolen one.
 
 The token is bound to the key that the credential was received with (DPoP and wallet attestation), so the wallet keeps that
-key. It is stored unprotected, like the other keys. An issuer can learn from a renewal that the copies were used, but not
+key like the others. The token itself is in the database in the clear. An issuer can learn from a renewal that the copies were used, but not
 where. Credentials from before the wallet kept refresh tokens have to be received again once.
 
 ## Credentials that take longer
@@ -54,6 +74,61 @@ overview is open**, as the server does nothing by itself.
 
 To try it, use `curl "http://localhost:3100/offer?deferred=30"` for a credential that is ready after 30 seconds.
 
+## Credentials without a key
+
+An issuer can leave out `cryptographic_binding_methods_supported` and `proof_types_supported`, for example for a ticket. The
+credential is then not bound to a key of the wallet, so **anyone who gets a copy could use it**, also a verifier it was shared
+with. The wallet accepts such an SD-JWT VC, and warns before it is added, in its details and before it is shared.
+
+- It is requested once and without a proof, also when the issuer supports batches. The one copy is used every time, so
+  verifiers can recognize it. It is only renewed by itself when it expired.
+- What the issuer returns has to fit its metadata. A credential without a key (`cnf`) is refused when one was announced, and
+  one with a key is refused when none was, as the wallet doesn't have that key.
+- A credential that is bound to a key is never renewed with one that is not. Get it again from the issuer instead.
+- An mdoc without a key is refused, as ISO 18013-5 requires one.
+- A verifier only gets it when its query has `require_cryptographic_holder_binding: false`. Otherwise the wallet says that
+  no credential matches. For such a query, credentials with a key are still sent with the proof (key binding JWT).
+- It can't confirm a transaction. A transaction that refers to a query without required binding is refused, as OpenID4VP
+  demands.
+
+The picker of Android doesn't know the difference, so it can also show such a credential to a verifier that requires a key.
+The wallet then doesn't offer it.
+
+To try it, use `curl "http://localhost:3100/offer?unbound"` and `curl "http://localhost:3100/request?unbound"`.
+
+## Several credentials for one query
+
+A verifier can accept more than one credential for a query (`multiple` in DCQL), such as all your diplomas. The wallet then
+lets you choose which ones to share. One is chosen at first, so that you don't share more than needed by accident. You see
+the data of all that you chose, and the confirmation with your passkey is only valid for these. When one of them can't be
+presented, nothing is sent.
+
+The verifier can tell that they are from the same wallet, as they come in one response. Each is a presentation of its own,
+with another copy and key.
+
+To try it, add two credentials and use `curl "http://localhost:3100/request?multiple"`.
+
+## Websites that ask for an mdoc
+
+With the protocol `org-iso-mdoc` of the Digital Credentials API, a website asks for mdocs without OpenID4VP (ISO/IEC
+TS 18013-7:2025 Annex C). The wallet shows the request like any other, and encrypts the response to the key of the website.
+The text of ISO is not public, so this follows [`@owf/mdoc`](https://github.com/openwallet-foundation-labs/identity-common-ts),
+[Multipaz](https://github.com/openwallet-foundation/multipaz) and the
+[Digital Credentials API](https://www.w3.org/TR/digital-credentials/) of W3C:
+
+- **Who asks**: a website can sign the request for each document, or since version 1.1 for all of them at once
+  (`readerAuthAll`). Its certificate is checked like that of any other verifier, see [Trust](#trust). A request with a wrong
+  signature is refused, and so is one where only some documents are signed, or not all by the same reader. Without a
+  signature, it is an unsigned request.
+- **Bound to the website**: the presentation and the encryption depend on the origin that the browser or Android reports.
+- **Data the credential doesn't have**: with version `1.0` the wallet shares what is there, and you see exactly that. Since
+  version `1.1` all of it, or an alternative that the website names, has to be there.
+- **Several documents**: all of them have to be there, unless the request says which ones belong together (`useCases`). Then
+  you choose between the alternatives. What the website calls optional is left out.
+
+A request for transaction data, a zero-knowledge proof or a second layer of encryption is refused. Registration certificates
+are not read from it.
+
 ## Confirming a transaction
 
 A verifier can ask the user to confirm something together with a presentation, such as a payment (`transaction_data`). The
@@ -70,7 +145,8 @@ requires of every wallet:
 
 - **Everything else is refused**, also an unknown parameter in a known type, as OpenID4VP requires.
 - Only an SD-JWT VC can confirm a transaction. It is not defined yet how an mdoc does that.
-- When a transaction refers to several credentials, one of them confirms it.
+- When a transaction refers to several credentials, one of them confirms it. For the same reason, only one can be shared for a
+  query that a transaction refers to, also when the verifier accepts several.
 - The activity keeps what was confirmed, with the amount and the payee.
 
 **Two things differ from TS12**, to make testing easier:
@@ -97,6 +173,25 @@ nobody. The settings of the wallet show what was loaded.
 For parties without a trust list, name the URL of a root certificate (PEM) and what it is for: `access=<url>`,
 `registration=<url>`, `pid=<url>` or `attestation=<url>`.
 
+The signature of a list is always verified, but by default not whose it is, so whoever serves the URL decides who is
+trusted. To only accept a list from who you expect, add the SHA-256 fingerprint of their certificate:
+
+```bash
+TRUST_LISTS="https://lists.example/pid.jwt#sha256=9f86d081…"
+```
+
+- The fingerprint is in hex, with or without colons, or in base64url. `openssl x509 -noout -fingerprint -sha256` prints it,
+  and the settings of the wallet show that of the actual signer when it is another one.
+- It can also be that of an authority in the certificate chain (`x5c`) of the list. Then anyone with a certificate from that
+  authority can sign the list, so only use an authority that is there for this purpose.
+- Before the signer changes, name both with a comma in between: `#sha256=<old>,<new>`.
+- For the URL of a root certificate, it is the fingerprint of that certificate.
+- When a verifier asks for credentials of the issuers on a list (`etsi_tl`), the list can be signed by anyone, unless you
+  configured the same URL with a fingerprint.
+
+The lists of the European Commission are used without a fingerprint: they are signed with certificates that change, which
+are not the same for all lists, and which come without their authority.
+
 - **Issuers and verifiers** are trusted when they identify themselves with an access certificate from an authority on a
   list of WRPAC providers. For a verifier that is the certificate of a signed request, for an issuer that of its signed
   metadata.
@@ -106,13 +201,25 @@ For parties without a trust list, name the URL of a root certificate (PEM) and w
   warning when the party asks for or offers more than it registered. The wallet calls the party what it is called there. They have to be from a registrar on a list of WRPRC
   providers, belong to the access certificate, and not be revoked.
 
+**Revoked certificates**: a party is not trusted when its certificate, or that of an authority between it and the trust
+list, is on the certificate revocation list (CRL) that the certificate names. The CRL has to be signed by who issued the
+certificate, and be up to date. It is loaded once the certificate leads to a trust list, and again after 5 minutes. For a
+CRL that is named with `http`, the wallet tries `https` first, and a wallet that only connects to public addresses uses
+nothing else. When the CRL can't be loaded or used, the party stays trusted, and the wallet says that it could not check
+it, except for a registrar.
+
 None of this blocks a request: the wallet shows the result, and the user decides. With `REQUIRE_TRUSTED_VERIFIERS=true`
 the wallet refuses verifiers that are not trusted. The lists are fetched every 6 hours,
 or after a minute when a certificate is not on them, and used until their `NextUpdate`.
 
-What is not checked: who signed a trust list, so whoever serves the configured URL decides who is trusted. Also not
-whether access certificates and credential signers are revoked, and whether access certificates follow their ETSI
-profile. An authority with certificates that rely on name constraints is not trusted.
+What is not checked:
+
+- Whether access certificates follow their ETSI profile. An authority with certificates that rely on name constraints is
+  not trusted.
+- Certificates that only offer OCSP and no CRL, CRLs that are larger than 512 KB or signed by someone else than the issuer
+  of the certificate, and whether the signer of a trust list was revoked. For the first, the wallet shows no hint.
+- Whether the signer of a credential was revoked after the wallet received it: a credential keeps the trust from when it
+  was issued or renewed.
 
 ## Attestations
 
@@ -128,6 +235,6 @@ An issuer that checks them has to trust the certificate of your server first. Do
 or from `/api/wallet-provider/certificate.pem`. It is created on first use and kept in the database.
 
 The attestations say what the issuer wants to hear: the first `key_storage` and `user_authentication` level it accepts,
-although the keys are unprotected software keys. The status list they refer to never revokes anything. Issuers that only
+although the keys are software keys that the server can use by itself. The status list they refer to never revokes anything. Issuers that only
 support `attest_jwt_client_auth_dpop` don't get a wallet attestation, and the wallet doesn't check that an access token is
 bound to its DPoP key.

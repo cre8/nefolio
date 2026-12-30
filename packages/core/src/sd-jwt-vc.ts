@@ -77,6 +77,7 @@ export class SdJwtVcFormat implements CredentialFormat {
     return {
       type: payload.vct,
       claims: payload as Record<string, unknown>,
+      bound: payload.cnf !== undefined,
       holderJwk: (payload.cnf as { jwk?: Jwk } | undefined)?.jwk,
       x5c,
     }
@@ -100,6 +101,7 @@ export class SdJwtVcFormat implements CredentialFormat {
   }
 
   async present(compact: string, queries: ClaimQuery[], binding?: PresentationBinding): Promise<string> {
+    if (binding?.type === 'org-iso-mdoc') throw new Error('An SD-JWT VC can not answer a request for mdocs')
     const instance = new SdJwtVcInstance({
       hasher: this.hasher,
       kbSignAlg: 'ES256',

@@ -2,7 +2,8 @@
  * Runs in the page itself, to answer its calls to the Digital Credentials API. Everything here can be seen and changed by
  * the page, so nothing depends on it: `content.js` passes the call on, and `background.js` adds which website it is from.
  */
-const PROTOCOLS = ['openid4vp-v1-signed', 'openid4vp-v1-unsigned']
+const OPENID4VP = ['openid4vp-v1-signed', 'openid4vp-v1-unsigned']
+const PROTOCOLS = [...OPENID4VP, 'org-iso-mdoc']
 const WALLET_LINK = /^\s*(openid4vp|openid-credential-offer|haip|haip-vp|haip-vci|eudi-openid4vp):/i
 
 const { CredentialsContainer, DOMException } = window
@@ -47,9 +48,12 @@ if (CredentialsContainer) {
   CredentialsContainer.prototype.get = function get(/** @type {any} */ options) {
     const callNative = () => native.call(this, options)
     const requests = options?.digital?.requests
-    const request = Array.isArray(requests)
-      ? requests.find((request) => PROTOCOLS.includes(request?.protocol) && typeof request.data === 'object')
-      : undefined
+    const find = (/** @type {string[]} */ protocols) =>
+      Array.isArray(requests)
+        ? requests.find((request) => protocols.includes(request?.protocol) && typeof request.data === 'object')
+        : undefined
+    // With OpenID4VP a website can ask for every format and say more about itself, and older wallets only know that
+    const request = find(OPENID4VP) ?? find(PROTOCOLS)
     // Passkeys, passwords, and what this wallet can't answer
     if (!request) return callNative()
 

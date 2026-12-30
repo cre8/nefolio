@@ -1,6 +1,7 @@
 import { base64url } from '@owf/identity-common'
 import type { Jwk } from '@owf/jose'
 import { CompactEncrypt, compactDecrypt, exportJWK, generateKeyPair, importJWK, type JWK } from 'jose'
+import { sealHpke } from './hpke.ts'
 import type { WalletCrypto } from './types.ts'
 
 const ES256 = { name: 'ECDSA', hash: 'SHA-256' }
@@ -42,6 +43,8 @@ export const webCrypto: WalletCrypto = {
     })
     return { jwe: await encrypt.encrypt(key), encryptionJwk: publicJwk }
   },
+
+  sealHpke,
 
   async createDecryptionKey() {
     const { publicKey, privateKey } = await generateKeyPair('ECDH-ES')

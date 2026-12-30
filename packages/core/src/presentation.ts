@@ -12,14 +12,18 @@ import { DcqlQuery } from 'dcql'
 import type { WalletFetch } from './callbacks.ts'
 import type { ClaimQuery } from './disclosure.ts'
 import { WalletError, withErrorCode } from './error.ts'
-import type { CredentialFormats, CredentialInfo } from './format.ts'
+import type { CredentialFormats, CredentialInfo, PresentationBinding } from './format.ts'
+import { createIsoMdocResponse, type DocumentQueries, readDeviceRequest, verifyIsoMdocRequest } from './iso-mdoc.ts'
 import { checkRegistration, registeredName } from './registration.ts'
 import { choicesFor, readTransactions, transactionClaims } from './transaction.ts'
 import type {
   CredentialCopy,
-  DcApiProtocol,
   DcApiRequest,
   DcApiResponse,
+  IsoMdocRequest,
+  OpenId4VpDcApiProtocol,
+  OpenId4VpRequest,
+  PartyView,
   PendingRequest,
   PresentationOption,
   PresentationView,
@@ -30,11 +34,12 @@ import type {
 } from './types.ts'
 
 export interface PresentationSelection {
-  selection?: Record<string, string>
+  /** The credential for each query, or a list of them where the view says `multiple`. */
+  selection?: Record<string, string | string[]>
   choices?: number[]
 }
 
-const DC_API_PROTOCOLS: DcApiProtocol[] = ['openid4vp-v1-signed', 'openid4vp-v1-unsigned']
+const OPENID4VP_PROTOCOLS: OpenId4VpDcApiProtocol[] = ['openid4vp-v1-signed', 'openid4vp-v1-unsigned']
 
 /** What came of an answer: where the verifier wants the user to go, or what the client has to deliver to it. */
 interface Submission {
@@ -42,7 +47,12 @@ interface Submission {
   response?: DcApiResponse
 }
 
+type Base = Pick<PendingRequest, 'id' | 'createdAt'>
 type PresentationRequest = Extract<PendingRequest, { type: 'presentation' }>
+
+/** Requests that were saved before there was a second protocol are all for OpenID4VP. */
+const isIsoMdoc = (pending: PresentationRequest): pending is Base & IsoMdocRequest =>
+  pending.dcApi?.protocol === 'org-iso-mdoc'
 
 const ENCRYPTION_ALGORITHMS = ['ECDH-ES']
 
@@ -55,8 +65,14 @@ export const userClaims = ({ format, claims }: Pick<StoredCredential, 'format' |
     ? claims
     : Object.fromEntries(Object.entries(claims).filter(([name]) => !TECHNICAL_CLAIMS.has(name)))
 
+/** Whether anyone with a copy of the credential could use it, as it is not bound to a key of the wallet. */
+export const isUnbound = ({ copies }: Pick<StoredCredential, 'copies'>) =>
+  copies.some(({ keyId }) => keyId === undefined)
+
 interface Match {
   queryId: string
+  /** Whether the verifier accepts more than one credential for it (OpenID4VP 1.0 Section 6.1). */
+  multiple: boolean
   options: { credential: StoredCredential; claims: ClaimQuery[] }[]
 }
 
@@ -98,7 +114,7 @@ export async function matchCredentials(
           : credentialQuery
       ) as typeof query.credentials,
     },
-    credentials.map(({ format, type, claims }, index) => {
+    credentials.map(({ format, type, claims, copies }, index) => {
       const [first, ...rest] = acceptedBy[index] ?? []
       const authority = first === undefined ? undefined : { type: 'aki' as const, values: [first, ...rest] as never }
       return format === 'mso_mdoc'
@@ -113,7 +129,8 @@ export async function matchCredentials(
             credential_format: format,
             vct: type,
             claims: claims as never,
-            cryptographic_holder_binding: true,
+            // A query requires it unless it says otherwise (OpenID4VP 1.0 Section 6.1)
+            cryptographic_holder_binding: !isUnbound({ copies }),
             authority,
           }
     })
@@ -133,6 +150,7 @@ export async function matchCredentials(
     const claims = (credentialQuery.claims ?? []) as ClaimQuery[]
     return {
       queryId,
+      multiple: credentialQuery.multiple,
       options: match.valid_credentials.map((valid) => ({
         credential: credentials[valid.input_credential_index] as StoredCredential,
         // The first claim set that matches is the one the verifier prefers (OpenID4VP 1.0 Section 6.4.1)
@@ -145,10 +163,50 @@ export async function matchCredentials(
   return { queries, choices }
 }
 
+/**
+ * The same for a request of the protocol `org-iso-mdoc`, which is only for mdocs. An element that a credential doesn't have
+ * is replaced by the first of its alternatives that the credential has all of.
+ */
+export function matchDocuments(
+  { queries, choices }: DocumentQueries,
+  credentials: StoredCredential[],
+  authoritiesOf: (credential: StoredCredential) => (string | undefined)[] = () => []
+): Matches | undefined {
+  const has = ({ claims }: StoredCredential, path: ClaimQuery['path']) => {
+    const [namespace, element] = path.map(String)
+    const elements = Object.hasOwn(claims, namespace ?? '') ? (claims[namespace ?? ''] as Record<string, unknown>) : {}
+    return Object.hasOwn(elements, element ?? '')
+  }
+
+  const matches = queries.map(({ id, docType, elements, partial, issuers }): Match => {
+    const options = credentials.flatMap((credential) => {
+      if (credential.format !== 'mso_mdoc' || credential.type !== docType || isUnbound(credential)) return []
+      if (issuers && !authoritiesOf(credential).some((authority) => authority && issuers.includes(authority))) return []
+      const found = elements.flatMap(({ path, alternatives }) => {
+        const paths = [[path], ...alternatives].find((paths) => paths.every((path) => has(credential, path)))
+        return paths ? [paths] : []
+      })
+      if (found.length === 0 || (!partial && found.length < elements.length)) return []
+      const claims = new Map(found.flat().map((path) => [JSON.stringify(path), { path }]))
+      return [{ credential, claims: [...claims.values()] }]
+    })
+    return { queryId: id, multiple: false, options }
+  })
+
+  const canAnswer = (id: string) => matches.some(({ queryId, options }) => queryId === id && options.length > 0)
+  const possible = choices.map((alternatives) => alternatives.filter((ids) => ids.every(canAnswer)))
+  if (possible.some((alternatives) => alternatives.length === 0)) return undefined
+  const used = new Set(possible.flat(2))
+  return { queries: matches.filter(({ queryId }) => used.has(queryId)), choices: possible }
+}
+
 const cannotUse = (queryId: string) =>
   new WalletError('no_matching_credential', `The selected credential can't be used for '${queryId}'`)
 
-/** What the user agreed to: by default the first alternative for each choice, with the first credential of each query. */
+/**
+ * What the user agreed to: by default the first alternative for each choice, with the first credential of each query. A
+ * query is in it once for each credential that is selected for it.
+ */
 export function selectedOptions(
   view: PresentationView,
   { selection = {}, choices = [] }: PresentationSelection = {}
@@ -158,12 +216,26 @@ export function selectedOptions(
     if (!chosen) throw new WalletError('invalid_request', 'The request does not have this choice')
     return chosen
   })
-  return [...new Set(queryIds)].map((queryId) => {
-    const options = view.queries.find((query) => query.queryId === queryId)?.options ?? []
-    const credentialId = selection[queryId] ?? options[0]?.credentialId
-    const option = options.find((option) => option.credentialId === credentialId)
-    if (!option) throw cannotUse(queryId)
-    return { queryId, option }
+  const unknown = Object.keys(selection).find((id) => !view.queries.some(({ queryId }) => queryId === id))
+  if (unknown !== undefined) throw new WalletError('invalid_request', `The request does not ask for '${unknown}'`)
+
+  return [...new Set(queryIds)].flatMap((queryId) => {
+    const { options = [], multiple = false } = view.queries.find((query) => query.queryId === queryId) ?? {}
+    // The verifier chooses the id, so it can be the name of something that every object has
+    const selected = Object.hasOwn(selection, queryId) ? selection[queryId] : options[0]?.credentialId
+    const credentialIds = [selected ?? []].flat()
+    if (credentialIds.length === 0) throw cannotUse(queryId)
+    if (credentialIds.length > 1 && !multiple) {
+      throw new WalletError('invalid_request', `Only one credential can be shared for '${queryId}'`)
+    }
+    if (new Set(credentialIds).size < credentialIds.length) {
+      throw new WalletError('invalid_request', `A credential was selected twice for '${queryId}'`)
+    }
+    return credentialIds.map((credentialId) => {
+      const option = options.find((option) => option.credentialId === credentialId)
+      if (!option) throw cannotUse(queryId)
+      return { queryId, option }
+    })
   })
 }
 
@@ -183,7 +255,7 @@ export class PresentationFlow {
     this.options = options
   }
 
-  async receive(input: string, base: { id: string; createdAt: number }): Promise<PresentationRequest> {
+  async receive(input: string, base: Base): Promise<Base & OpenId4VpRequest> {
     const { client } = this.options
     const resolved = await withErrorCode('invalid_request', 'The presentation request is not valid', async () =>
       client.resolveOpenid4vpAuthorizationRequest({
@@ -199,13 +271,13 @@ export class PresentationFlow {
   }
 
   /** The same for a request that a website passed to the Digital Credentials API (OpenID4VP 1.0 Appendix A). */
-  async receiveDcApi(
-    { protocol: name, data, origin }: DcApiRequest,
-    base: { id: string; createdAt: number }
-  ): Promise<PresentationRequest> {
-    const protocol = DC_API_PROTOCOLS.find((protocol) => protocol === name)
-    if (!protocol) throw new WalletError('unsupported', `The protocol '${name}' is not supported`)
+  async receiveDcApi({ protocol: name, data, origin }: DcApiRequest, base: Base): Promise<PresentationRequest> {
+    const protocol = OPENID4VP_PROTOCOLS.find((protocol) => protocol === name)
+    if (!protocol && name !== 'org-iso-mdoc') {
+      throw new WalletError('unsupported', `The protocol '${name}' is not supported`)
+    }
     if (!isWebOrigin(origin)) throw new WalletError('invalid_request', 'The origin of the website is not valid')
+    if (!protocol) return this.receiveIsoMdoc(data, origin, base)
     // Otherwise an unsigned request could pass as a signed one, or the other way around
     if ((protocol === 'openid4vp-v1-signed') !== (typeof data.request === 'string')) {
       throw new WalletError('invalid_request', `The request is not one of the protocol '${protocol}'`)
@@ -228,10 +300,34 @@ export class PresentationFlow {
     }
   }
 
+  private async receiveIsoMdoc(
+    data: Record<string, unknown>,
+    origin: string,
+    base: Base
+  ): Promise<PresentationRequest> {
+    const { request, signers } = await verifyIsoMdocRequest(data, { origin, crypto: this.options.crypto })
+    const matches = await this.matchDocuments(request.deviceRequest)
+    // Such as when the alternatives make it more than the two `age_over_NN` that can be shared at once
+    const view = await withErrorCode('unsupported', 'The wallet can not answer the request', () =>
+      this.createView(base.id, {
+        matches,
+        verifier: { identifier: `origin:${origin}`, signed: signers.length > 0 },
+        signers,
+      })
+    )
+    return {
+      ...base,
+      type: 'presentation',
+      request,
+      dcApi: { protocol: 'org-iso-mdoc', origin },
+      view: { ...view, website: origin },
+    }
+  }
+
   private async toPending(
     resolved: ResolvedOpenid4vpAuthorizationRequest,
-    base: { id: string; createdAt: number }
-  ): Promise<PresentationRequest> {
+    base: Base
+  ): Promise<Base & OpenId4VpRequest> {
     const request = resolved.authorizationRequestPayload
     if (isOpenid4vpAuthorizationRequestIae(request)) {
       throw new WalletError('unsupported', `The response mode '${request.response_mode}' is not supported`)
@@ -244,28 +340,45 @@ export class PresentationFlow {
       // Metadata can come from `client_metadata_uri`, and the response is encrypted with it
       request: { ...request, client_metadata: resolved.client.clientMetadata },
       clientId: resolved.client.effective,
-      view: await this.createView(base.id, resolved),
+      view: await this.createOpenId4VpView(base.id, resolved),
     }
   }
 
+  private matchDcql(dcqlQuery: unknown): Promise<Matches | undefined> {
+    return this.match((credentials, chainOf) =>
+      matchCredentials(dcqlQuery, credentials, async (credential, authority) => {
+        const x5c = chainOf(credential)
+        if (!x5c.length) return false
+        if (authority.type === 'aki') {
+          const identifiers = authoritiesOf(x5c)
+          return authority.values.some((value) => identifiers.includes(hex.encode(base64url.decode(value))))
+        }
+        if (authority.type !== 'etsi_tl') return false
+        for (const url of authority.values) if (await this.options.trust.isListed?.({ url, x5c })) return true
+        return false
+      })
+    )
+  }
+
+  private matchDocuments(deviceRequest: string): Promise<Matches | undefined> {
+    return this.match(async (credentials, chainOf) =>
+      matchDocuments(readDeviceRequest(deviceRequest), credentials, (credential) => authoritiesOf(chainOf(credential)))
+    )
+  }
+
   /** Those that are still valid first, and of those the newest. */
-  private async match(dcqlQuery: unknown): Promise<Matches | undefined> {
-    const { formats, storage, trust } = this.options
+  private async match(
+    find: (
+      credentials: StoredCredential[],
+      chainOf: (credential: StoredCredential) => string[]
+    ) => Promise<Matches | undefined>
+  ): Promise<Matches | undefined> {
+    const { formats, storage } = this.options
     const credentials = await storage.listCredentials()
     const infos = new Map<string, CredentialInfo>(
       credentials.map(({ id, format, copies }) => [id, formats[format].inspect(copies[0]?.encoded ?? '')])
     )
-    const matches = await matchCredentials(dcqlQuery, credentials, async ({ id }, authority) => {
-      const { x5c } = infos.get(id) ?? {}
-      if (!x5c?.length) return false
-      if (authority.type === 'aki') {
-        const identifiers = x5c.map((certificate) => parseCertificate(certificate).authorityKeyIdentifier)
-        return authority.values.some((value) => identifiers.includes(hex.encode(base64url.decode(value))))
-      }
-      if (authority.type !== 'etsi_tl') return false
-      for (const url of authority.values) if (await trust.isListed?.({ url, x5c })) return true
-      return false
-    })
+    const matches = await find(credentials, ({ id }) => infos.get(id)?.x5c ?? [])
 
     const isExpired = ({ id }: StoredCredential) =>
       Number((infos.get(id)?.validUntil?.getTime() ?? Infinity) < Date.now())
@@ -275,45 +388,82 @@ export class PresentationFlow {
     return matches
   }
 
-  private async createView(id: string, resolved: ResolvedOpenid4vpAuthorizationRequest): Promise<PresentationView> {
+  private async createOpenId4VpView(
+    id: string,
+    resolved: ResolvedOpenid4vpAuthorizationRequest
+  ): Promise<PresentationView> {
     const { client, dcql, jar } = resolved
     const matches = await withErrorCode('invalid_request', 'The DCQL query is not valid', async () =>
-      this.match(dcql?.query)
+      this.matchDcql(dcql?.query)
     )
-    const transactions = transactionsOf(resolved.authorizationRequestPayload)
-    const { trust, crypto, fetch } = this.options
     const x5c = 'x5c' in client ? client.x5c : undefined
-    const trustResult = await trust.evaluate({ role: 'access', x5c })
+    const name = client.clientMetadata?.client_name
+    return this.createView(id, {
+      matches,
+      transactions: transactionsOf(resolved.authorizationRequestPayload),
+      verifier: {
+        identifier: client.effective,
+        name: typeof name === 'string' ? name : undefined,
+        signed: jar?.signer !== undefined,
+      },
+      signers: x5c ? [x5c] : [],
+      checkRegistration: () =>
+        checkRegistration({
+          info: resolved.authorizationRequestPayload.verifier_info,
+          x5c,
+          findUnregistered: ({ credentials }) => checkOverAsking(dcql?.query, credentials).issues,
+          trust: this.options.trust,
+          crypto: this.options.crypto,
+          fetch: this.options.fetch,
+        }),
+    })
+  }
+
+  private async createView(
+    id: string,
+    {
+      matches,
+      transactions = [],
+      verifier,
+      signers,
+      checkRegistration,
+    }: {
+      matches: Matches | undefined
+      transactions?: ReturnType<typeof transactionsOf>
+      verifier: Pick<PartyView, 'identifier' | 'name' | 'signed'>
+      /** The certificate chains of those that signed the request. One that is trusted is enough. */
+      signers: string[][]
+      checkRegistration?: () => Promise<PartyView['registration']>
+    }
+  ): Promise<PresentationView> {
+    const { trust } = this.options
+    let trustResult = await trust.evaluate({ role: 'access', x5c: signers[0] })
+    for (const x5c of signers.slice(1)) {
+      if (!trustResult.trusted) trustResult = await trust.evaluate({ role: 'access', x5c })
+    }
     if (this.options.requireTrustedVerifiers && !trustResult.trusted) {
       throw new WalletError(
         'untrusted',
         `The verifier is not trusted, so the request was refused. ${trustResult.reason}`
       )
     }
-    const name = client.clientMetadata?.client_name
-    const registration = await checkRegistration({
-      info: resolved.authorizationRequestPayload.verifier_info,
-      x5c,
-      findUnregistered: ({ credentials }) => checkOverAsking(dcql?.query, credentials).issues,
-      trust,
-      crypto,
-      fetch,
-    })
+    const registration = await checkRegistration?.()
 
     return {
       type: 'presentation',
       id,
       verifier: {
-        identifier: client.effective,
-        name: registeredName(registration) ?? trustResult.name ?? (typeof name === 'string' ? name : undefined),
-        signed: jar?.signer !== undefined,
+        ...verifier,
+        name: registeredName(registration) ?? trustResult.name ?? verifier.name,
         trust: trustResult,
         registration,
       },
       satisfiable: matches !== undefined,
       queries: await Promise.all(
-        (matches?.queries ?? []).map(async ({ queryId, options }) => ({
+        (matches?.queries ?? []).map(async ({ queryId, multiple, options }) => ({
           queryId,
+          // Only one credential may confirm a transaction (Section 5.1), and the user has to know which one it is
+          multiple: multiple && !transactions.some(({ queryIds }) => queryIds.includes(queryId)),
           options: await Promise.all(options.map((option) => this.createOption(option))),
         }))
       ),
@@ -332,47 +482,80 @@ export class PresentationFlow {
       name: credential.name,
       format,
       claimLabels: credential.claimLabels,
+      unbound: isUnbound(credential) || undefined,
       disclosedClaims: userClaims({ format, claims: await handler.claims(presentation) }),
     }
   }
 
   /**
-   * `choices` is the alternative to present for each of the choices of the view, and `selection` the credential for each
-   * query. By default that is the first.
+   * `choices` is the alternative to present for each of the choices of the view, and `selection` the credentials for each
+   * query. By default that is the first. Nothing is sent unless all of them can be presented.
    */
-  async approve(pending: PresentationRequest, { selection, choices }: PresentationSelection = {}): Promise<Submission> {
-    const { formats } = this.options
-    const matches = await this.match(pending.request.dcql_query)
-    if (!matches) throw new WalletError('no_matching_credential', 'No credential matches the request')
+  async approve(pending: PresentationRequest, selection: PresentationSelection = {}): Promise<Submission> {
+    const selected = selectedOptions(pending.view, selection)
+    if (isIsoMdoc(pending)) {
+      const { request, dcApi } = pending
+      const matches = await this.matchDocuments(request.deviceRequest)
+      const presentations = await this.present(matches, selected, (_, keyId) => ({
+        type: 'org-iso-mdoc',
+        keyId,
+        origin: dcApi.origin,
+        encryptionInfo: request.encryptionInfo,
+      }))
+      const data = await createIsoMdocResponse(
+        presentations.map(({ presentation }) => presentation),
+        request,
+        { origin: dcApi.origin, crypto: this.options.crypto }
+      )
+      return { response: { protocol: dcApi.protocol, data } }
+    }
 
-    const selected = selectedOptions(pending.view, { selection, choices })
+    const { request, clientId, dcApi } = pending
+    const matches = await this.matchDcql(request.dcql_query)
     const claimsToSign = await transactionClaims(
-      transactionsOf(pending.request),
+      transactionsOf(request),
       selected.map(({ queryId }) => queryId),
-      { crypto: this.options.crypto, responseMode: pending.request.response_mode ?? 'fragment' }
+      { crypto: this.options.crypto, responseMode: request.response_mode ?? 'fragment' }
     )
-    const vpToken: Record<string, [string]> = {}
-    for (const { queryId, option: shown } of selected) {
+    const presentations = await this.present(matches, selected, (queryId, keyId) => ({
+      type: 'openid4vp',
+      keyId,
+      clientId,
+      nonce: request.nonce,
+      responseUri: isOpenid4vpAuthorizationRequestDcApi(request) ? undefined : request.response_uri,
+      origin: dcApi?.origin,
+      encryptionJwk: encryptionJwk(request),
+      claims: claimsToSign.get(queryId),
+    }))
+    const vpToken = new Map<string, string[]>()
+    for (const { queryId, presentation } of presentations) {
+      vpToken.set(queryId, [...(vpToken.get(queryId) ?? []), presentation])
+    }
+    return this.submit(pending, { vp_token: Object.fromEntries(vpToken) })
+  }
+
+  private async present(
+    matches: Matches | undefined,
+    selected: ReturnType<typeof selectedOptions>,
+    bindingFor: (queryId: string, keyId: string) => PresentationBinding
+  ): Promise<{ queryId: string; presentation: string }[]> {
+    if (!matches) throw new WalletError('no_matching_credential', 'No credential matches the request')
+    // All of them are looked up before the first copy is taken, so that none is used up when one is gone
+    const toPresent = selected.map(({ queryId, option: shown }) => {
       const options = matches.queries.find((query) => query.queryId === queryId)?.options ?? []
       const option = options.find(({ credential }) => credential.id === shown.credentialId)
       if (!option) throw cannotUse(queryId)
-
-      const { credential, claims } = option
+      return { queryId, ...option }
+    })
+    const presentations: { queryId: string; presentation: string }[] = []
+    for (const { queryId, credential, claims } of toPresent) {
       const copy = await this.takeCopy(credential)
-      vpToken[queryId] = [
-        await formats[credential.format].present(copy.encoded, claims, {
-          keyId: copy.keyId,
-          clientId: pending.clientId,
-          nonce: pending.request.nonce,
-          responseUri: isOpenid4vpAuthorizationRequestDcApi(pending.request) ? undefined : pending.request.response_uri,
-          origin: pending.dcApi?.origin,
-          encryptionJwk: encryptionJwk(pending.request),
-          claims: claimsToSign.get(queryId),
-        }),
-      ]
+      // Also for a verifier that doesn't require it, which OpenID4VP allows (Appendix B.3): it protects the user
+      const binding = copy.keyId === undefined ? undefined : bindingFor(queryId, copy.keyId)
+      const presentation = await this.options.formats[credential.format].present(copy.encoded, claims, binding)
+      presentations.push({ queryId, presentation })
     }
-
-    return this.submit(pending, { vp_token: vpToken })
+    return presentations
   }
 
   /**
@@ -390,7 +573,7 @@ export class PresentationFlow {
       }
     })
     // It can have been deleted or renewed since it was read, and then have other data in it
-    if (!taken || !credential.copies.some(({ keyId }) => keyId === taken?.keyId)) {
+    if (!taken || !credential.copies.some(({ encoded }) => encoded === taken?.encoded)) {
       throw new WalletError('request_not_found', 'The credential just changed. Try it again')
     }
     return taken
@@ -398,13 +581,13 @@ export class PresentationFlow {
 
   async decline(pending: PresentationRequest): Promise<void> {
     // The client cancels the call of the website. An error would tell it more than that, see the privacy considerations
-    if (pending.dcApi) return
+    if (isIsoMdoc(pending) || pending.dcApi) return
     await this.submit(pending, { error: 'access_denied', error_description: 'The user declined the request' })
   }
 
   private async submit(
-    { request, dcApi }: PresentationRequest,
-    payload: { vp_token: Record<string, [string]> } | { error: string; error_description: string }
+    { request, dcApi }: OpenId4VpRequest,
+    payload: { vp_token: Record<string, string[]> } | { error: string; error_description: string }
   ): Promise<Submission> {
     const { client, crypto } = this.options
     return withErrorCode('verifier_error', 'The response could not be sent to the verifier', async () => {
@@ -457,14 +640,17 @@ export class PresentationFlow {
   }
 }
 
+/** The key identifiers (hex) of the authorities in a certificate chain. */
+const authoritiesOf = (x5c: string[]) => x5c.map((certificate) => parseCertificate(certificate).authorityKeyIdentifier)
+
 const transactionsOf = ({ transaction_data, dcql_query }: { transaction_data?: string[]; dcql_query?: unknown }) =>
   readTransactions(transaction_data, (dcql_query as DcqlQuery.Input | undefined)?.credentials ?? [])
 
-const isEncrypted = ({ response_mode: mode }: PresentationRequest['request']) =>
+const isEncrypted = ({ response_mode: mode }: OpenId4VpRequest['request']) =>
   mode === 'direct_post.jwt' || mode === 'dc_api.jwt'
 
 /** The key of the verifier the response is encrypted to, or `undefined` when the response is not encrypted. */
-function encryptionJwk(request: PresentationRequest['request']) {
+function encryptionJwk(request: OpenId4VpRequest['request']) {
   const jwks = request.client_metadata?.jwks
   if (!isEncrypted(request) || !jwks) return undefined
   return extractEncryptionJwkFromJwks(jwks, { supportedAlgValues: ENCRYPTION_ALGORITHMS })

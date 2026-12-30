@@ -125,7 +125,7 @@ const invalid = (problem: string) => new WalletError('invalid_request', `The tra
 /** Reads the `transaction_data` of a request, and refuses what the wallet can't show or confirm. */
 export function readTransactions(
   transactionData: string[] = [],
-  queries: { id: string; format: string }[]
+  queries: { id: string; format: string; require_cryptographic_holder_binding?: boolean }[]
 ): TransactionData[] {
   return parseTransactionData({ transactionData }).map(({ transactionData: decoded, encoded }) => {
     const { type } = decoded
@@ -146,10 +146,15 @@ export function readTransactions(
       return query
     })
     // How an mdoc confirms something is up to its document type, and there is none yet that defines it
-    const queryIds = referenced.filter(({ format }) => format === 'dc+sd-jwt').map(({ id }) => id)
-    if (queryIds.length === 0) {
+    const confirming = referenced.filter(({ format }) => format === 'dc+sd-jwt')
+    if (confirming.length === 0) {
       throw new WalletError('unsupported', 'The wallet can only confirm a transaction with an SD-JWT VC')
     }
+    // The key of the credential signs the transaction, so it has to be required (OpenID4VP 1.0 Appendix B.3)
+    if (confirming.some((query) => query.require_cryptographic_holder_binding === false)) {
+      throw invalid('It has to be confirmed with a key, but the request accepts a credential without one')
+    }
+    const queryIds = confirming.map(({ id }) => id)
     return { encoded, transaction: { type: data.type, payload: data.payload } as Transaction, queryIds }
   })
 }
@@ -168,7 +173,8 @@ export function choicesFor(transactions: TransactionData[], choices: string[][][
 
 /**
  * What the key binding JWT of each presentation has to contain. A transaction is confirmed with one credential, also when
- * it refers to several (OpenID4VP 1.0 Section 5.1).
+ * it refers to several (OpenID4VP 1.0 Section 5.1). So a query that is for a transaction is never answered with several
+ * credentials, also when it has `multiple`.
  */
 export async function transactionClaims(
   transactions: TransactionData[],
