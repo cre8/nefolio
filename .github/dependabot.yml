@@ -1,0 +1,61 @@
+# Opens pull requests for updates every Monday. A merge to `main` deploys, so nothing is merged by itself
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Berlin
+    # Most malicious releases are found within days. Security updates don't wait
+    cooldown:
+      default-days: 5
+    open-pull-requests-limit: 10
+    groups:
+      # Below 1.0, so each minor version can break something. They have to match each other
+      identity:
+        patterns: ["@openid4vc/*", "@owf/*", "@sd-jwt/*", "dcql"]
+      # The server and both clients have to use the same version
+      better-auth:
+        patterns: ["better-auth", "@better-auth/*"]
+      minor-and-patch:
+        update-types: [minor, patch]
+        exclude-patterns: ["@openid4vc/*", "@owf/*", "@sd-jwt/*", "dcql", "better-auth", "@better-auth/*"]
+    ignore:
+      # The Expo SDK decides which versions work together: update them with `npx expo install --fix`.
+      # Security updates still come
+      - dependency-name: expo
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "expo-*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "@expo/metro-runtime"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: react-native
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: react-native-safe-area-context
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: react-native-svg
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: react-native-web
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: react
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: react-dom
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      # Has to match the version of Node.js that is used
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Berlin
+    cooldown:
+      default-days: 5
+    groups:
+      actions:
+        patterns: ["*"]
