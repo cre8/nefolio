@@ -3,7 +3,9 @@
  * the page, so nothing depends on it: `content.js` passes the call on, and `background.js` adds which website it is from.
  */
 const OPENID4VP = ['openid4vp-v1-signed', 'openid4vp-v1-unsigned']
-const PROTOCOLS = [...OPENID4VP, 'org-iso-mdoc']
+const PRESENTATION = [...OPENID4VP, 'org-iso-mdoc']
+const ISSUANCE = ['openid4vci-v1']
+const PROTOCOLS = [...PRESENTATION, ...ISSUANCE]
 const WALLET_LINK = /^\s*(openid4vp|openid-credential-offer|haip|haip-vp|haip-vci|eudi-openid4vp):/i
 
 const { CredentialsContainer, DOMException } = window
@@ -42,42 +44,68 @@ function toCredential(/** @type {{ protocol: string, data: object }} */ { protoc
   })
 }
 
-if (CredentialsContainer) {
-  const native = CredentialsContainer.prototype.get
+/** The first of the requests with one of the protocols, which can also be missing or not be a list. */
+const find = (/** @type {any} */ requests, /** @type {string[]} */ protocols) =>
+  Array.isArray(requests)
+    ? requests.find((request) => protocols.includes(request?.protocol) && typeof request.data === 'object')
+    : undefined
 
-  CredentialsContainer.prototype.get = function get(/** @type {any} */ options) {
-    const callNative = () => native.call(this, options)
+/**
+ * Has the wallet answer the request, or Chrome when the user prefers that.
+ *
+ * @param {{ protocol: string, data: object }} request
+ * @param {{ signal?: AbortSignal, hasNative: boolean, callNative: () => any, refused: string }} options
+ */
+function ask(request, { signal, hasNative, callNative, refused }) {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted()
+    const callId = crypto.randomUUID()
+    const abort = () => {
+      calls.delete(callId)
+      send({ type: 'abort', callId })
+      reject(signal?.reason)
+    }
+    signal?.addEventListener('abort', abort, { once: true })
+    calls.set(callId, ({ native, response }) => {
+      calls.delete(callId)
+      signal?.removeEventListener('abort', abort)
+      if (native) resolve(callNative())
+      else if (response) resolve(toCredential(response))
+      else reject(new DOMException(refused, 'NotAllowedError'))
+    })
+    const data = JSON.parse(JSON.stringify(request.data))
+    send({ type: 'dc-api', callId, protocol: request.protocol, data, hasNative })
+  })
+}
+
+if (CredentialsContainer) {
+  const { get, create } = CredentialsContainer.prototype
+  const { DigitalCredential } = /** @type {any} */ (window)
+  const allows = DigitalCredential.userAgentAllowsProtocol
+  /** Chrome could present credentials before it could issue them. */
+  const issuesNatively = hasNative && ISSUANCE.some((protocol) => allows?.call(DigitalCredential, protocol))
+  if (hasNative) {
+    DigitalCredential.userAgentAllowsProtocol = (/** @type {string} */ protocol) =>
+      PROTOCOLS.includes(protocol) || (allows?.call(DigitalCredential, protocol) ?? false)
+  }
+
+  CredentialsContainer.prototype.get = function (/** @type {any} */ options) {
+    const callNative = () => get.call(this, options)
     const requests = options?.digital?.requests
-    const find = (/** @type {string[]} */ protocols) =>
-      Array.isArray(requests)
-        ? requests.find((request) => protocols.includes(request?.protocol) && typeof request.data === 'object')
-        : undefined
     // With OpenID4VP a website can ask for every format and say more about itself, and older wallets only know that
-    const request = find(OPENID4VP) ?? find(PROTOCOLS)
+    const request = find(requests, OPENID4VP) ?? find(requests, PRESENTATION)
     // Passkeys, passwords, and what this wallet can't answer
     if (!request) return callNative()
+    const refused = 'The user did not share a credential.'
+    return ask(request, { signal: options.signal, hasNative, callNative, refused })
+  }
 
-    return new Promise((resolve, reject) => {
-      /** @type {AbortSignal | undefined} */
-      const signal = options.signal
-      signal?.throwIfAborted()
-      const callId = crypto.randomUUID()
-      const abort = () => {
-        calls.delete(callId)
-        send({ type: 'abort', callId })
-        reject(signal?.reason)
-      }
-      signal?.addEventListener('abort', abort, { once: true })
-      calls.set(callId, ({ native, response }) => {
-        calls.delete(callId)
-        signal?.removeEventListener('abort', abort)
-        if (native) resolve(callNative())
-        else if (response) resolve(toCredential(response))
-        else reject(new DOMException('The user did not share a credential.', 'NotAllowedError'))
-      })
-      const data = JSON.parse(JSON.stringify(request.data))
-      send({ type: 'dc-api', callId, protocol: request.protocol, data, hasNative })
-    })
+  CredentialsContainer.prototype.create = function (/** @type {any} */ options) {
+    const callNative = () => create.call(this, options)
+    const request = find(options?.digital?.requests, ISSUANCE)
+    if (!request) return callNative()
+    const refused = 'The user did not add the credential.'
+    return ask(request, { signal: options.signal, hasNative: issuesNatively, callNative, refused })
   }
 }
 

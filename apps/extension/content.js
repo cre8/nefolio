@@ -43,7 +43,7 @@ window.addEventListener('message', async ({ source, data: message }) => {
   if (type !== 'dc-api') return
   if (!isActive()) return reply(callId, { native: true })
 
-  const choice = message.hasNative ? await chooseWallet(callId) : 'test-wallet'
+  const choice = message.hasNative ? await chooseWallet(callId, message.protocol === 'openid4vci-v1') : 'test-wallet'
   if (choice === 'native') return reply(callId, { native: true })
   if (choice === 'cancel') return reply(callId)
   const { protocol, data } = message
@@ -84,9 +84,10 @@ const STYLE = `
  * before it opens its own dialog.
  *
  * @param {string} callId
+ * @param {boolean} isOffer
  * @returns {Promise<string>}
  */
-function chooseWallet(callId) {
+function chooseWallet(callId, isOffer) {
   choosing.close()
   return new Promise((resolve) => {
     const host = document.createElement('div')
@@ -99,7 +100,9 @@ function chooseWallet(callId) {
     title.id = 'title'
     dialog.setAttribute('aria-labelledby', title.id)
     const text = document.createElement('p')
-    text.textContent = `${window.location.host} asks for data from your wallet.`
+    text.textContent = isOffer
+      ? `${window.location.host} offers a credential for your wallet.`
+      : `${window.location.host} asks for data from your wallet.`
     dialog.append(title, text)
     for (const [value, label, className] of [
       ['test-wallet', 'Nefolio', 'main'],

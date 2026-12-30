@@ -68,6 +68,18 @@ test.each(['authorization_code', 'none'] as const)(
   }
 )
 
+test('tells the website that passed on the offer once the user signed in', async () => {
+  const offer = parties.createDcApiOffer({ grant: 'authorization_code' })
+  const { id } = await wallet.receiveDcApiRequest({ ...offer, origin: 'https://shop.example' })
+  const result = await wallet.approve(id)
+  if (result.type !== 'authorization') throw new Error('The user does not have to sign in')
+  expect(result).not.toHaveProperty('response')
+  expect(await wallet.completeAuthorization(await parties.signIn(result.url))).toMatchObject({
+    credentials: [{ name: 'Test PID' }],
+    response: { protocol: 'openid4vci-v1', data: {} },
+  })
+})
+
 test('sends the request in the URL when the issuer does not take it before', async () => {
   parties.settings.pushedAuthorizationRequests = false
   const url = await authorize()

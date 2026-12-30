@@ -997,7 +997,7 @@ export async function createTestParties(options: TestPartiesOptions) {
 
   const outcome = (id: string): PresentationOutcome => sessions.get(id)?.outcome ?? { status: 'pending' }
 
-  function createOffer(options: OfferOptions = {}): string {
+  function createOfferObject(options: OfferOptions) {
     const { txCode, configurationId = 'pid', grant = 'pre-authorized_code', deferSeconds } = options
     const code = randomId()
     if (grant === 'pre-authorized_code') codes.set(code, { txCode, configurationId, deferSeconds })
@@ -1012,13 +1012,21 @@ export async function createTestParties(options: TestPartiesOptions) {
       authorization_code: { authorization_code: { issuer_state: code } },
       none: undefined,
     }
-    const offer = {
+    return {
       credential_issuer: issuerUrl,
       credential_configuration_ids: [configurationId],
       grants: grants[grant],
     }
-    return `openid-credential-offer://?credential_offer=${encodeURIComponent(JSON.stringify(offer))}`
   }
+
+  const createOffer = (options: OfferOptions = {}): string =>
+    `openid-credential-offer://?credential_offer=${encodeURIComponent(JSON.stringify(createOfferObject(options)))}`
+
+  /** What a website passes to `navigator.credentials.create`. */
+  const createDcApiOffer = (options: OfferOptions = {}) => ({
+    protocol: 'openid4vci-v1',
+    data: createOfferObject(options),
+  })
 
   const clientMetadata = {
     client_name: 'Test Verifier',
@@ -1163,6 +1171,7 @@ export async function createTestParties(options: TestPartiesOptions) {
     app,
     signIn,
     createOffer,
+    createDcApiOffer,
     createPresentationRequest,
     createDcApiRequest,
     createIsoMdocDcApiRequest,

@@ -28,14 +28,16 @@ It opens the wallet in a small window, where you see and confirm the request as 
 - **Digital Credentials API**: presentations with `openid4vp-v1-signed`, `openid4vp-v1-unsigned` and
   [`org-iso-mdoc`](protocols.md#websites-that-ask-for-an-mdoc). When a website offers several, the extension takes the first
   one with OpenID4VP, and `org-iso-mdoc` only without one, also when you only have a credential for that. When Chrome has the
-  API itself, you first choose between this wallet and Chrome. Anything else, such as credential issuance, passkeys and calls
-  from a frame, goes to Chrome.
+  API itself, you first choose between this wallet and Chrome. Anything else, such as passkeys and calls from a frame, goes to
+  Chrome.
+- **Receiving credentials**: a website can also pass a credential offer to `navigator.credentials.create`, with
+  [`openid4vci-v1`](protocols.md#websites-that-offer-a-credential). It hears back once the credential is in the wallet.
 
 ## Settings and limits
 
 Click its icon to turn it off, or to use another wallet than `https://nefolio.eudi-wallet.dev`, such as
 `http://localhost:5173`. While it is on, it runs on every website. The website of a request comes from Chrome, so a page can't
 claim to be another one, and a presentation is bound to it. An unsigned request has no certificate, so a wallet with
-`REQUIRE_TRUSTED_VERIFIERS=true` refuses it. A wallet on an older server refuses `org-iso-mdoc` with a message.
+`REQUIRE_TRUSTED_VERIFIERS=true` refuses it. A wallet on an older server refuses `org-iso-mdoc` and `openid4vci-v1` with a message.
 
 It tests a website and the protocol, but not how a browser or phone finds and selects a wallet.
