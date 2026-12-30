@@ -156,6 +156,20 @@ describe('trust lists', () => {
     expect(requested).toHaveLength(6)
   })
 
+  test('are fetched again when a user asks for it, at most once a minute', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    offline = true
+    await trust.states()
+    offline = false
+    expect((await trust.check())[0]).toMatchObject({ error: 'Offline' })
+    expect(requested).toHaveLength(3)
+    vi.setSystemTime(Date.now() + 61 * 1000)
+    const [state] = await trust.check()
+    expect(state?.error).toBeUndefined()
+    expect(state?.list).toMatchObject({ role: 'pid' })
+    expect(requested).toHaveLength(6)
+  })
+
   test('are fetched again for a certificate that is not on them, at most once a minute', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     await trust.states()
