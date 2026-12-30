@@ -1,23 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { claimsTitle, partyName, subjectOf, timeOf, titleOf, unwrap } from '@wallet/client'
+import { claimsTitle, partyName, subjectOf, timeOf, titleOf, unwrap, usesOf } from '@wallet/client'
 import type { HistoryEntry } from '@wallet/core'
 import { ArrowDownLeft, ArrowUpRight, ChevronRight, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { api } from './api.ts'
-import { useCredentialNames } from './credentials.tsx'
+import { useCredentialNames } from './credential-list.ts'
 import { Transactions } from './transactions.tsx'
 import { Button, ClaimNames, ErrorMessage, Panel, Party, Sheet } from './ui.tsx'
 
 const ICONS = { issuance: ArrowDownLeft, presentation: ArrowUpRight, deletion: Trash2 }
 
+/** How many uses of a credential are shown before the user asks for all. */
+const RECENT_USES = 3
+
+const useHistory = () =>
+  useQuery({ queryKey: ['history'], queryFn: () => unwrap(api.history.$get()) as Promise<HistoryEntry[]> })
+
 export function Activity() {
-  const [openId, setOpenId] = useState<string>()
   const credentialName = useCredentialNames()
-  const { data, error } = useQuery({
-    queryKey: ['history'],
-    queryFn: () => unwrap(api.history.$get()) as Promise<HistoryEntry[]>,
-  })
-  const open = data?.find(({ id }) => id === openId)
+  const { data, error } = useHistory()
 
   return (
     <>
@@ -25,12 +26,51 @@ export function Activity() {
       {data?.length === 0 && (
         <p className="py-6 text-center text-muted">Nothing yet. What you receive and share will be listed here.</p>
       )}
+      <Entries
+        entries={data}
+        namesOf={({ credentials }) =>
+          credentials.map(({ credentialId, name }) => (credentialId && credentialName(credentialId)) ?? name)
+        }
+      />
+    </>
+  )
+}
+
+/** Where a credential was used, for the sheet of that credential. */
+export function CredentialUses({ credentialId }: { credentialId: string }) {
+  const [all, setAll] = useState(false)
+  const { data, error } = useHistory()
+  const uses = data && usesOf(data, credentialId)
+
+  return (
+    <section className="space-y-2">
+      <h3 className="font-semibold">Where you used it</h3>
+      <ErrorMessage error={error} />
+      {uses?.length === 0 && <p className="text-muted text-sm">No uses in your activity yet.</p>}
+      <Entries entries={all ? uses : uses?.slice(0, RECENT_USES)} />
+      {uses && !all && uses.length > RECENT_USES && (
+        <Button variant="secondary" onClick={() => setAll(true)}>
+          Show all {uses.length}
+        </Button>
+      )}
+    </section>
+  )
+}
+
+function Entries(props: {
+  entries?: HistoryEntry[]
+  /** The names of the credentials, where it isn't clear which ones it is about. */
+  namesOf?: (entry: HistoryEntry) => string[]
+}) {
+  const { entries = [], namesOf = () => [] } = props
+  const [openId, setOpenId] = useState<string>()
+  const open = entries.find(({ id }) => id === openId)
+
+  return (
+    <>
       <ul className="space-y-2">
-        {data?.map((entry) => {
+        {entries.map((entry) => {
           const Icon = ICONS[entry.type]
-          const names = entry.credentials.map(
-            ({ credentialId, name }) => (credentialId && credentialName(credentialId)) ?? name
-          )
           return (
             <li key={entry.id}>
               <button
@@ -46,7 +86,7 @@ export function Activity() {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-semibold">{partyName(entry.party)}</span>
                   <span className="block truncate text-sm">
-                    {[titleOf(entry), subjectOf(entry, names)].join(' · ')}
+                    {[titleOf(entry), subjectOf(entry, namesOf(entry))].filter(Boolean).join(' · ')}
                   </span>
                   <span className="block text-muted text-sm">{timeOf(entry)}</span>
                 </span>
