@@ -26,7 +26,8 @@ jobs:
       - run: pnpm build
       - run: pnpm --filter @wallet/web cf:deploy --dry-run
 
-  # The two images for docs/docker.md, once the tests passed. A pull request only builds them. Nothing is deployed by itself
+  # The two images for docs/docker.md, once the tests passed. A pull request only builds them.
+  # Publishing deploys nefolio.eudi-wallet.dev, which looks for new images every hour
   images:
     needs: check
     runs-on: ubuntu-latest
