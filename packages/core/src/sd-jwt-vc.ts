@@ -77,6 +77,7 @@ export class SdJwtVcFormat implements CredentialFormat {
     return {
       type: payload.vct,
       claims: payload as Record<string, unknown>,
+      bound: payload.cnf !== undefined,
       holderJwk: (payload.cnf as { jwk?: Jwk } | undefined)?.jwk,
       x5c,
     }

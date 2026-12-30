@@ -8,6 +8,7 @@ import {
   OVERASKING_DCQL_QUERY,
   PAYMENT,
   withMultiple,
+  withoutHolderBinding,
 } from './index.ts'
 
 const port = Number(process.env.TEST_PARTIES_PORT ?? 3100)
@@ -36,7 +37,10 @@ parties.app
         txCode: c.req.query('tx_code'),
         deferSeconds: c.req.query('deferred') === undefined ? undefined : Number(c.req.query('deferred')) || 15,
         grant: c.req.query('signin') === undefined ? undefined : 'authorization_code',
-        configurationId: configurationId(isMdoc(c.req.query('format')), c.req.query('attested') !== undefined),
+        configurationId:
+          c.req.query('unbound') !== undefined
+            ? 'pid-unbound'
+            : configurationId(isMdoc(c.req.query('format')), c.req.query('attested') !== undefined),
       })
     )
   )
@@ -46,10 +50,11 @@ parties.app
       : c.req.query('overask') !== undefined
         ? OVERASKING_DCQL_QUERY
         : DEFAULT_DCQL_QUERY
+    const accepted = c.req.query('unbound') !== undefined ? withoutHolderBinding(dcqlQuery) : dcqlQuery
     return c.text(
       parties.createPresentationRequest({
         signed: c.req.query('signed') !== undefined,
-        dcqlQuery: c.req.query('multiple') !== undefined ? withMultiple(dcqlQuery) : dcqlQuery,
+        dcqlQuery: c.req.query('multiple') !== undefined ? withMultiple(accepted) : accepted,
         transactionData: c.req.query('payment') !== undefined ? [PAYMENT] : undefined,
       }).url
     )
@@ -78,6 +83,8 @@ parties.app
         <p>
           <a href="${parties.createOffer()}">Get a PID</a> ·
           <a href="${parties.createPresentationRequest({ signed: true }).url}">Show a PID</a> ·
+          <a href="${parties.createOffer({ configurationId: 'pid-unbound' })}">Get a PID without a key</a> ·
+          <a href="${parties.createPresentationRequest({ signed: true, dcqlQuery: withoutHolderBinding(DEFAULT_DCQL_QUERY) }).url}">Show a PID, also without a key</a> ·
           <a href="${parties.createPresentationRequest({ signed: true, dcqlQuery: withMultiple(DEFAULT_DCQL_QUERY) }).url}">Show several PIDs</a> ·
           <a href="${parties.createPresentationRequest({ signed: true, transactionData: [PAYMENT] }).url}">Confirm a payment</a>
         </p>
@@ -110,10 +117,10 @@ parties.app
 
 serve({ fetch: parties.app.fetch, port }, () => {
   console.log(
-    `Credential offer:      curl http://localhost:${port}/offer   (?tx_code=1234 for a code, ?signin to sign in at the issuer, ?attested to require a key attestation, ?deferred=60 to issue it a minute later)`
+    `Credential offer:      curl http://localhost:${port}/offer   (?tx_code=1234 for a code, ?signin to sign in at the issuer, ?attested to require a key attestation, ?unbound for a credential without a key, ?deferred=60 to issue it a minute later)`
   )
   console.log(
-    `Presentation request:  curl http://localhost:${port}/request   (?signed for a signed request, ?signed&overask to ask for more than registered, ?signed&payment to confirm a payment, ?multiple to allow several credentials)`
+    `Presentation request:  curl http://localhost:${port}/request   (?signed for a signed request, ?signed&overask to ask for more than registered, ?signed&payment to confirm a payment, ?multiple to allow several credentials, ?unbound to accept credentials without a key)`
   )
   console.log(`Website that asks for them:  http://localhost:${port}/`)
   console.log('Add format=mdoc to either for an mdoc instead of an SD-JWT VC')

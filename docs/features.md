@@ -21,7 +21,7 @@ noted otherwise.
 | ✅  | Encrypted credential requests and responses | `ECDH-ES`, whenever the issuer supports it, see [Encryption](protocols.md#encryption)                                                                |
 | ⚠️  | Used-up copies                              | Renewed when the issuer allows it. Otherwise the copy that was used least is used again, so verifiers could recognize it                             |
 | ✅  | Starting at the wallet                      | Enter the address of an issuer and pick a credential, see [Starting at the wallet](protocols.md#starting-at-the-wallet). There is no list of issuers |
-| ❌  | Credentials without a key of the wallet     | Refused, as anyone with a copy could use them                                                                                                        |
+| ✅  | Credentials without a key of the wallet     | SD-JWT VC only, with a warning, see [Credentials without a key](protocols.md#credentials-without-a-key)                                              |
 
 ## Presenting credentials (OpenID4VP 1.0)
 

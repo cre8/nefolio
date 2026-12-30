@@ -6,7 +6,8 @@ Without an offer, enter the address of an issuer where you can paste a link. Tha
 as `https://issuer.example/tenant`. The wallet shows who the issuer is and which credentials it has. Pick one, and the
 wallet continues as with an offer without grants, see [Signing in at an issuer](#signing-in-at-an-issuer).
 
-- Credentials that the wallet would refuse are listed with the reason, such as an unknown format or no key of the wallet.
+- Credentials that the wallet would refuse are listed with the reason, such as an unknown format. Those that are not
+  tied to a key of the wallet are marked, see [Credentials without a key](#credentials-without-a-key).
 - The issuer has to support the authorization code grant. Otherwise it has to give you an offer.
 - When it has several authorization servers, the wallet uses the first one that supports signing in.
 - The address has to start with `https`, unless `ALLOW_LOCAL_PARTIES` is on.
@@ -72,6 +73,28 @@ overview is open**, as the server does nothing by itself.
 - A renewal can be deferred as well. The credential stays usable until the new one is there.
 
 To try it, use `curl "http://localhost:3100/offer?deferred=30"` for a credential that is ready after 30 seconds.
+
+## Credentials without a key
+
+An issuer can leave out `cryptographic_binding_methods_supported` and `proof_types_supported`, for example for a ticket. The
+credential is then not bound to a key of the wallet, so **anyone who gets a copy could use it**, also a verifier it was shared
+with. The wallet accepts such an SD-JWT VC, and warns before it is added, in its details and before it is shared.
+
+- It is requested once and without a proof, also when the issuer supports batches. The one copy is used every time, so
+  verifiers can recognize it. It is only renewed by itself when it expired.
+- What the issuer returns has to fit its metadata. A credential without a key (`cnf`) is refused when one was announced, and
+  one with a key is refused when none was, as the wallet doesn't have that key.
+- A credential that is bound to a key is never renewed with one that is not. Get it again from the issuer instead.
+- An mdoc without a key is refused, as ISO 18013-5 requires one.
+- A verifier only gets it when its query has `require_cryptographic_holder_binding: false`. Otherwise the wallet says that
+  no credential matches. For such a query, credentials with a key are still sent with the proof (key binding JWT).
+- It can't confirm a transaction. A transaction that refers to a query without required binding is refused, as OpenID4VP
+  demands.
+
+The picker of Android doesn't know the difference, so it can also show such a credential to a verifier that requires a key.
+The wallet then doesn't offer it.
+
+To try it, use `curl "http://localhost:3100/offer?unbound"` and `curl "http://localhost:3100/request?unbound"`.
 
 ## Several credentials for one query
 

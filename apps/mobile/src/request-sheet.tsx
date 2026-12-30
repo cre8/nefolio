@@ -42,6 +42,7 @@ import {
   Row,
   Sheet,
   Text,
+  UnboundMessage,
 } from './ui.tsx'
 
 export type Selection = Required<PresentationSelection>
@@ -142,7 +143,7 @@ function Offer(props: { request: OfferView; txCode: string; onTxCode: (code: str
 
   return (
     <>
-      {request.credentials.map(({ configurationId, name, format, display, claims }) => (
+      {request.credentials.map(({ configurationId, name, format, display, claims, unbound }) => (
         <Fragment key={configurationId}>
           <CredentialCard
             images={{ type: 'requests', id: request.id }}
@@ -151,6 +152,7 @@ function Offer(props: { request: OfferView; txCode: string; onTxCode: (code: str
             display={display}
             issuer={partyName(request.issuer)}
           />
+          <UnboundMessage unbound={unbound} />
           <Panel>
             <Text weight="600">Data in this credential</Text>
             <ClaimNames format={format} claims={claims} />
@@ -309,6 +311,7 @@ function Presentation(props: {
                 {selected.length > 1 && <Text weight="600">From {numbered(option)}</Text>}
                 <Claims format={option.format} claims={option.disclosedClaims} labels={option.claimLabels} />
                 <ProblemMessage problem={problem(option.credentialId)} />
+                <UnboundMessage unbound={option.unbound} sharing />
               </Fragment>
             ))}
           </Panel>

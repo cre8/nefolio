@@ -8,7 +8,7 @@ import type { CredentialFormats } from './format.ts'
 import { describeClaims, offered, presented, stored } from './history.ts'
 import { IssuanceFlow, type ReceivedCredentials } from './issuance.ts'
 import { MdocFormat } from './mdoc.ts'
-import { PresentationFlow, type PresentationSelection, selectedOptions, userClaims } from './presentation.ts'
+import { isUnbound, PresentationFlow, type PresentationSelection, selectedOptions, userClaims } from './presentation.ts'
 import { SdJwtVcFormat } from './sd-jwt-vc.ts'
 import { noTrustAnchors } from './trust.ts'
 import type {
@@ -456,7 +456,8 @@ export class Wallet {
       ...credential,
       claims: userClaims({ format: credential.format, claims }),
       renewable: refresh !== undefined,
-      unusedCopies: copies.filter(({ uses }) => uses === 0).length,
+      unusedCopies: copies.filter(({ uses, keyId }) => uses === 0 || keyId === undefined).length,
+      unbound: isUnbound({ copies }) || undefined,
       validUntil: this.formats[credential.format].inspect(copies[0]?.encoded ?? '').validUntil?.getTime(),
     }
   }
