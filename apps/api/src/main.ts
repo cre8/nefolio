@@ -48,5 +48,7 @@ const root = new URL('../../web/dist', import.meta.url).pathname
 app.use('*', serveStatic({ root }))
 // Where issuers return the user to
 app.get('/callback', serveStatic({ root, path: 'index.html' }))
+// The download page
+app.get('/get', serveStatic({ root, path: 'index.html' }))
 
 serve({ fetch: app.fetch, port: env.PORT }, () => console.log(`Wallet API on http://localhost:${env.PORT}`))

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { unwrap } from '@wallet/client'
 import type { InferResponseType } from 'hono/client'
-import { ChevronRight, CircleAlert, Download, LogOut, RefreshCw } from 'lucide-react'
+import { ChevronRight, CircleAlert, Download, LogOut, MonitorSmartphone, RefreshCw } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { api, auth } from './api.ts'
 import { Button, ErrorMessage, INPUT, Panel, Sheet } from './ui.tsx'
@@ -147,6 +147,19 @@ export function Settings() {
         >
           <Download size={18} />
           Download certificate
+        </a>
+      </Panel>
+      <Panel>
+        <h3 className="font-semibold">On your other devices</h3>
+        <p className="mt-1 text-muted text-sm">
+          The Android app and the browser extension open wallet links and answer the Digital Credentials API.
+        </p>
+        <a
+          href="/get"
+          className="mt-3 inline-flex min-h-11 items-center gap-2 font-semibold underline underline-offset-4"
+        >
+          <MonitorSmartphone size={18} />
+          Get the app and the extension
         </a>
       </Panel>
       <Panel>

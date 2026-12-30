@@ -11,6 +11,17 @@ a website can't do on a phone:
 
 ## Install it
 
+Open <https://nefolio.eudi-wallet.dev/get> on the phone, download the app and open the file. Android asks whether you allow
+installing apps from there. The app doesn't update by itself: install the latest build over it. Its settings show which build
+it is.
+
+The workflow **Android app** publishes each build as a [release](https://github.com/cre8/nefolio/releases), together with the
+browser extension. It runs when the app, the extension or `core` changes on `main`.
+
+## Build your own
+
+You need this for a wallet on your own server, as the published app only uses `https://nefolio.eudi-wallet.dev`.
+
 Android only gives an app the passkeys of a website that lists the key the app is signed with. So you need a key of your
 own, once:
 
@@ -26,10 +37,10 @@ own, once:
    `ANDROID_KEYSTORE_BASE64`, with the output of `base64 < nefolio.keystore`, and `ANDROID_KEYSTORE_PASSWORD`.
 3. Run the workflow **CI** on `main`. It deploys the server with the fingerprint of the key, which is then in
    `https://<your wallet>/.well-known/assetlinks.json`.
-4. Run the workflow **Android app** on `main`. Download `nefolio` from its page, unzip it, and open the APK on the
-   phone. Android asks whether you allow installing apps from there.
+4. Run the workflow **Android app** on `main`. It publishes the APK as a release of your repository. The page `/get` links to
+   the releases of this one, which is set in `apps/web/src/get.tsx`.
 
-The app uses `https://nefolio.eudi-wallet.dev`. For another server, set `EXPO_PUBLIC_WALLET_URL` for the build. A server
+Set `EXPO_PUBLIC_WALLET_URL` to your server for the build. A server
 that isn't deployed by the workflow needs the fingerprint as `ANDROID_CERT_SHA256`.
 
 ## Develop it

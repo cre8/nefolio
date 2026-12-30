@@ -7,6 +7,7 @@ import { api, auth } from './api.ts'
 import { Credentials } from './credentials.tsx'
 import { DeferredCredentials } from './deferred.tsx'
 import { finishExtensionRequest, onExtensionRequest } from './extension.ts'
+import { GetPage } from './get.tsx'
 import { Activity } from './history.tsx'
 import { PasteLink, Scanner } from './receive-request.tsx'
 import { AuthorizationResponse, RequestSheet } from './request-sheet.tsx'
@@ -23,7 +24,10 @@ const TABS = [
   { id: 'settings', label: 'Settings', Icon: SettingsIcon },
 ] as const
 
-export function App() {
+/** The download page is for everyone, also without a wallet. */
+export const App = () => (/^\/get\/?$/.test(window.location.pathname) ? <GetPage /> : <Wallet />)
+
+function Wallet() {
   const session = auth.useSession()
 
   if (session.isPending) return null

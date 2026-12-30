@@ -19,6 +19,8 @@ A cloud wallet to test EUDI issuers and verifiers with. It is built on the packa
 
 The main things that are missing are proximity and an iPhone app. [What the wallet supports](docs/features.md) has the full list of what works and what doesn't.
 
+Open it at <https://nefolio.eudi-wallet.dev>, or [get the app and the extension](https://nefolio.eudi-wallet.dev/get).
+
 ## Run it
 
 Needs Node.js 22.18 or later and pnpm.
