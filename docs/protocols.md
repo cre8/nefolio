@@ -1,5 +1,18 @@
 # Protocols and trust
 
+## Starting at the wallet
+
+Without an offer, enter the address of an issuer where you can paste a link. That is its credential issuer identifier, such
+as `https://issuer.example/tenant`. The wallet shows who the issuer is and which credentials it has. Pick one, and the
+wallet continues as with an offer without grants, see [Signing in at an issuer](#signing-in-at-an-issuer).
+
+- Credentials that the wallet would refuse are listed with the reason, such as an unknown format or no key of the wallet.
+- The issuer has to support the authorization code grant. Otherwise it has to give you an offer.
+- When it has several authorization servers, the wallet uses the first one that supports signing in.
+- The address has to start with `https`, unless `ALLOW_LOCAL_PARTIES` is on.
+
+To try it, enter `http://localhost:3100/issuer`.
+
 ## Signing in at an issuer
 
 For an offer with the authorization code grant, or without any grant, the wallet opens the page of the issuer after the
@@ -17,11 +30,17 @@ Many issuers only accept clients they know. Register these there:
 ## Notifications
 
 When the issuer has a notification endpoint and returned a `notification_id`, the wallet tells it what became of the
-credential: `credential_accepted` once it is saved, or `credential_failure` with the reason when a check or saving it
-failed. The user keeps the credential when the notification fails.
+credential:
 
-Nothing is sent when the user declines an offer, as nothing was issued then, or deletes a credential later, as the
-wallet doesn't keep the access token.
+- `credential_accepted` once it is saved.
+- `credential_failure` with the reason when a check or saving it failed.
+- `credential_deleted` when the user ended the issuance: they deleted the credential while it was being renewed, or
+  cancelled one that takes longer just when the issuer returned it.
+
+The user keeps the credential when the notification fails.
+
+Nothing is sent when the user declines an offer, as nothing was issued then. Deleting an accepted credential later sends
+nothing either, as OpenID4VCI has no event for that: `credential_deleted` is only for an issuance that did not succeed.
 
 ## Renewing credentials
 
