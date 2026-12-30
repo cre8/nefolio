@@ -48,7 +48,7 @@ The test parties have their own trust lists, which `.env.example` refers to. The
 To test with other parties, set `TRUST_LISTS` to theirs or remove it, and turn off `ALLOW_LOCAL_PARTIES`. The wallet then only connects to public addresses over
 https.
 
-See [Test it against others](docs/testing.md) for the EUDI playground and Wallet QA.
+See [Testing](docs/testing.md#against-others) for the EUDI playground and Wallet QA.
 
 To run it as one server, `pnpm build`, set `WEB_URL` to the public origin, and run `pnpm --filter @wallet/api start`.
 Passkeys and the camera need https, except on localhost.
@@ -68,7 +68,7 @@ prepares a new one.
 - [Browser extension](docs/browser-extension.md): installation, what it opens, limits
 - [Protocols and trust](docs/protocols.md): signing in at an issuer, trust lists, attestations
 - [Protocol log](docs/protocol-log.md): what was exchanged with an issuer or a verifier, and what is hidden
-- [Test it against others](docs/testing.md): the EUDI playground and Wallet QA
+- [Testing](docs/testing.md): the web app in a browser, and the wallet against the EUDI playground and Wallet QA
 - [Architecture](docs/architecture.md): structure, API for clients, development
 
 ## Why Nefolio?

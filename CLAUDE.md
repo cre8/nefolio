@@ -2,7 +2,8 @@
 
 A cloud wallet to test EUDI issuers and verifiers with. @docs/architecture.md has the structure and the rules for the code.
 
-Before you finish a change, run what CI runs: `pnpm style:check`, `pnpm types:check` and `pnpm test`.
+Before you finish a change, run what CI runs: `pnpm style:check`, `pnpm types:check` and `pnpm test`. After a change
+to the web app or to what it gets from the server, also run `pnpm test:browser`, see docs/testing.md.
 
 A merge to `main` deploys the server: CI publishes the images, and <https://nefolio.eudi-wallet.dev> takes them within about an
 hour, see docs/docker.md. So say in the pull request when it changes the database, as that needs a backup before the merge. A
@@ -16,6 +17,7 @@ files in parallel `isolation: "worktree"`, and split the work so that they don't
 - **Setup**: if `node_modules` is missing, run `pnpm setup:worktree`. It installs the dependencies and copies
   `apps/api/.env`. Sessions do this by themselves, subagents have to run it.
 - **Ports**: `pnpm dev` picks free ports and prints them. Read them from its output, and don't assume 5173, 3000 or 3100.
+  `pnpm test:browser` has its own, and doesn't need `pnpm dev`.
 - **Database**: each worktree has its own `apps/api/wallet.db`, which starts empty.
 - **Sign-in**: cookies on `localhost` don't depend on the port, so signing in to one worktree signs you out of another in the
   same browser. Use separate browser profiles.
