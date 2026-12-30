@@ -596,6 +596,54 @@ test('answers the Digital Credentials API once the user confirmed it', async () 
   expect(await parties.completeDcApi(id, body.response.data)).toMatchObject({ status: 'verified' })
 })
 
+test('answers a website with the protocol org-iso-mdoc, with what the user confirmed', async () => {
+  const offer = await call('alice', 'POST', '/api/requests', {
+    input: parties.createOffer({ configurationId: 'pid-mdoc' }),
+  })
+  await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})
+  const origin = 'https://shop.example'
+  const receive = async () => {
+    const { id, request } = await parties.createIsoMdocDcApiRequest({
+      origin,
+      signed: 'each',
+      documents: [{ elements: ['given_name'] }, { elements: ['family_name'] }],
+      version: '1.1',
+      useCases: [{ mandatory: true, documentSets: [[0], [1]] }],
+    })
+    const { status, body } = await call('alice', 'POST', '/api/requests/dc-api', { ...request, origin })
+    expect(status).toBe(201)
+    return { id, view: body }
+  }
+  const { id, view } = await receive()
+  const other = await receive()
+  const path = `/api/requests/${view.id}`
+  const confirm = async (requestId: string, selection: object) =>
+    passkeys.alice.confirm((await call('alice', 'POST', `/api/requests/${requestId}/confirmation`, selection)).body)
+  const refused = { status: 403, body: { error: 'not_confirmed' } }
+
+  expect(await call('alice', 'POST', `${path}/approve`, {})).toMatchObject(refused)
+  const forOther = await confirm(other.view.id, { choices: [1] })
+  expect(await call('alice', 'POST', `${path}/approve`, { choices: [1], confirmation: forOther })).toMatchObject(
+    refused
+  )
+  const forFirst = await confirm(view.id, { choices: [0] })
+  expect(await call('alice', 'POST', `${path}/approve`, { choices: [1], confirmation: forFirst })).toMatchObject(
+    refused
+  )
+
+  const { body } = await share('alice', view.id, { choices: [1] })
+  expect(body.response.protocol).toBe('org-iso-mdoc')
+  expect(await parties.completeDcApi(id, body.response.data)).toMatchObject({
+    status: 'verified',
+    claims: { family_name: 'Mustermann' },
+  })
+  const { request } = await parties.createIsoMdocDcApiRequest({ origin })
+  const send = (deviceRequest: string) =>
+    call('alice', 'POST', '/api/requests/dc-api', { ...request, data: { ...request.data, deviceRequest }, origin })
+  expect(await send('AAAA')).toMatchObject({ status: 400, body: { error: 'invalid_request' } })
+  expect(await send('A'.repeat(100_001))).toMatchObject({ status: 400 })
+})
+
 test('accepts the passkey in the Android app, and in no other app', async () => {
   const origin = `android:apk-key-hash:${Buffer.alloc(32, 0xfb).toString('base64url')}`
   const links = await call(undefined, 'GET', '/.well-known/assetlinks.json')

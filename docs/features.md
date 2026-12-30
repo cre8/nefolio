@@ -1,7 +1,7 @@
 # What the wallet supports
 
-✅ works, ⚠️ works in part, ❌ is missing. A request that needs something that is missing is refused with a message, unless
-noted otherwise.
+✅ works, ⚠️ works in part, ❌ is missing, ➖ is not planned. A request that needs something that is missing is refused with
+a message, unless noted otherwise.
 
 ## Receiving credentials (OpenID4VCI 1.0)
 
@@ -25,19 +25,19 @@ noted otherwise.
 
 ## Presenting credentials (OpenID4VP 1.0)
 
-|     | Feature                                         | Notes                                                                                                                                                                    |
-| --- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| ✅  | DCQL                                            | With credential sets, claim sets, values and `trusted_authorities` (`aki`, `etsi_tl`)                                                                                    |
-| ✅  | Several credentials for one query               | `multiple`: you choose which ones, see [Several credentials for one query](protocols.md#several-credentials-for-one-query)                                               |
-| ✅  | Selective disclosure                            | You see the exact claims before they are shared                                                                                                                          |
-| ✅  | Response modes `direct_post`, `direct_post.jwt` | And `dc_api`, `dc_api.jwt`                                                                                                                                               |
-| ✅  | Unsigned requests                               | `redirect_uri`. Refused with `REQUIRE_TRUSTED_VERIFIERS=true`                                                                                                            |
-| ✅  | Signed requests                                 | `x509_san_dns` and `x509_hash`. Other client identifier prefixes were not tested                                                                                         |
-| ✅  | Confirmation with the passkey                   | Bound to the request and to what you selected                                                                                                                            |
-| ⚠️  | Digital Credentials API                         | Presentations with OpenID4VP, with the [browser extension](browser-extension.md) or the [Android app](android.md). Not `org-iso-mdoc`, and not for receiving credentials |
-| ⚠️  | Transaction data                                | The four types of TS12, confirmed with an SD-JWT VC, see [Confirming a transaction](protocols.md#confirming-a-transaction)                                               |
-| ❌  | Presentation Exchange                           | The predecessor of DCQL                                                                                                                                                  |
-| ❌  | Proximity (ISO 18013-5)                         |                                                                                                                                                                          |
+|     | Feature                                         | Notes                                                                                                                                                                                                            |
+| --- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ✅  | DCQL                                            | With credential sets, claim sets, values and `trusted_authorities` (`aki`, `etsi_tl`)                                                                                                                            |
+| ✅  | Several credentials for one query               | `multiple`: you choose which ones, see [Several credentials for one query](protocols.md#several-credentials-for-one-query)                                                                                       |
+| ✅  | Selective disclosure                            | You see the exact claims before they are shared                                                                                                                                                                  |
+| ✅  | Response modes `direct_post`, `direct_post.jwt` | And `dc_api`, `dc_api.jwt`                                                                                                                                                                                       |
+| ✅  | Unsigned requests                               | `redirect_uri`. Refused with `REQUIRE_TRUSTED_VERIFIERS=true`                                                                                                                                                    |
+| ✅  | Signed requests                                 | `x509_san_dns` and `x509_hash`. Other client identifier prefixes were not tested                                                                                                                                 |
+| ✅  | Confirmation with the passkey                   | Bound to the request and to what you selected                                                                                                                                                                    |
+| ⚠️  | Digital Credentials API                         | Presentations with OpenID4VP or [`org-iso-mdoc`](protocols.md#websites-that-ask-for-an-mdoc), with the [browser extension](browser-extension.md) or the [Android app](android.md). Not for receiving credentials |
+| ⚠️  | Transaction data                                | The four types of TS12, confirmed with an SD-JWT VC, see [Confirming a transaction](protocols.md#confirming-a-transaction)                                                                                       |
+| ➖  | Presentation Exchange                           | Not planned, as DCQL replaced it                                                                                                                                                                                 |
+| ❌  | Proximity (ISO 18013-5)                         |                                                                                                                                                                                                                  |
 
 ## Trust and status
 

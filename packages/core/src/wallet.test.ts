@@ -1013,7 +1013,7 @@ describe('Digital Credentials API', () => {
     for (const origin of ['null', '', `${baseUrl}/`, 'http://parties.example', 'chrome-extension://abc']) {
       await expect(send({ origin })).rejects.toMatchObject({ code: 'invalid_request' })
     }
-    await expect(send({ protocol: 'org-iso-mdoc' })).rejects.toMatchObject({ code: 'unsupported' })
+    await expect(send({ protocol: 'openid4vci-v1' })).rejects.toMatchObject({ code: 'unsupported' })
     await expect(send({ protocol: 'openid4vp-v1-unsigned' })).rejects.toMatchObject({ code: 'invalid_request' })
     const { request: direct } = await parties.createDcApiRequest({ extraParams: { response_mode: 'direct_post' } })
     await expect(send(direct)).rejects.toMatchObject({ code: 'invalid_request' })

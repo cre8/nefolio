@@ -23,17 +23,24 @@ const PID_ELEMENTS: Record<string, unknown> = {
   portrait: base64url.decode(PORTRAIT.replaceAll('+', '-').replaceAll('/', '_')),
 }
 
-type CborMap = Map<unknown, unknown>
-const cbor = (value: unknown) => new Uint8Array(encode(value))
-const parse = <T>(bytes: Uint8Array) => decode<T>(bytes, { preferMap: true })
+export type CborMap = Map<unknown, unknown>
+export const cbor = (value: unknown) => new Uint8Array(encode(value))
+export const parse = <T>(bytes: Uint8Array) => decode<T>(bytes, { preferMap: true })
 /** `#6.24(bstr .cbor value)`: CBOR in a byte string, so that its exact bytes can be signed or hashed. */
-const embedded = (value: unknown) => new Tag(24, cbor(value))
-const sha256 = async (bytes: Uint8Array) => new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)))
-const isEqual = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((byte, index) => byte === b[index])
+export const embedded = (value: unknown) => new Tag(24, cbor(value))
+export const sha256 = async (bytes: Uint8Array) =>
+  new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)))
+export const isEqual = (a: Uint8Array, b: Uint8Array) =>
+  a.length === b.length && a.every((byte, index) => byte === b[index])
 const timestamp = (date: Date) => new Tag(0, date.toISOString().replace(/\.\d+Z$/, 'Z'))
 
 const signatureInput = (protectedHeader: Uint8Array, payload: Uint8Array) =>
   new Uint8Array(cbor(['Signature1', protectedHeader, new Uint8Array(), payload]))
+
+export const sign = async (key: CryptoKey, protectedHeader: Uint8Array, payload: Uint8Array) =>
+  new Uint8Array(await crypto.subtle.sign(ES256, key, signatureInput(protectedHeader, payload)))
+
+export type MdocIssuer = Awaited<ReturnType<typeof createMdocIssuer>>
 
 export async function createMdocIssuer(authority: Authority) {
   const keys = await generateKeyPair('ES256', { extractable: true })
@@ -93,14 +100,10 @@ export async function createMdocIssuer(authority: Authority) {
       )
     )
     const protectedHeader = cbor(new Map([[1, -7]]))
-    const signature = await crypto.subtle.sign(
-      ES256,
-      invalidSignature ? wrongKey : keys.privateKey,
-      signatureInput(protectedHeader, payload)
-    )
+    const signature = await sign(invalidSignature ? wrongKey : keys.privateKey, protectedHeader, payload)
     const issuerSigned = new Map<string, unknown>([
       ['nameSpaces', new Map([[MDOC_NAMESPACE, items]])],
-      ['issuerAuth', [protectedHeader, new Map([[33, certificate]]), payload, new Uint8Array(signature)]],
+      ['issuerAuth', [protectedHeader, new Map([[33, certificate]]), payload, signature]],
     ])
     return base64url.encode(cbor(issuerSigned))
   }
@@ -115,27 +118,41 @@ export interface MdocSession {
   /** Set for the Digital Credentials API. */
   origin?: string
   encryptionJwk?: JWK
-  issuerCertificate: Uint8Array
-  issuerKey: CryptoKey
+  issuer: Pick<MdocIssuer, 'certificate' | 'publicKey'>
 }
 
 type CoseSign1 = [Uint8Array, CborMap, Uint8Array | null, Uint8Array]
 
-/** Verifies a `DeviceResponse` with one document (ISO/IEC 18013-5 9.1, OpenID4VP 1.0 Appendix B.2). */
+/** Verifies a `DeviceResponse` with one document, for OpenID4VP 1.0 (Appendix B.2). */
 export async function verifyDeviceResponse(encoded: string, session: MdocSession) {
-  const response = parse<CborMap>(base64url.decode(encoded))
-  if (response.get('version') !== '1.0' || response.get('status') !== 0) throw new Error('Wrong version or status')
-  const [document, ...others] = response.get('documents') as CborMap[]
+  const documents = await verifyDocuments(base64url.decode(encoded), await sessionTranscript(session), session.issuer)
+  const [document, ...others] = documents
   if (!document || others.length > 0) throw new Error('Expected one document')
+  return document
+}
+
+/** Verifies all documents of a `DeviceResponse` (ISO/IEC 18013-5 9.1). */
+export async function verifyDocuments(
+  deviceResponse: Uint8Array,
+  transcript: unknown[],
+  issuer: MdocSession['issuer']
+) {
+  const response = parse<CborMap>(deviceResponse)
+  if (response.get('version') !== '1.0' || response.get('status') !== 0) throw new Error('Wrong version or status')
+  const documents = (response.get('documents') ?? []) as CborMap[]
+  return Promise.all(documents.map((document) => verifyDocument(document, transcript, issuer)))
+}
+
+async function verifyDocument(document: CborMap, transcript: unknown[], issuer: MdocSession['issuer']) {
   const docType = document.get('docType')
   const issuerSigned = document.get('issuerSigned') as CborMap
   const deviceSigned = document.get('deviceSigned') as CborMap
 
   const [protectedHeader, unprotected, payload, signature] = issuerSigned.get('issuerAuth') as CoseSign1
-  if (!payload || !isEqual(unprotected.get(33) as Uint8Array, session.issuerCertificate)) {
+  if (!payload || !isEqual(unprotected.get(33) as Uint8Array, issuer.certificate)) {
     throw new Error('Unknown issuer')
   }
-  if (!(await verify(session.issuerKey, signature, signatureInput(protectedHeader, payload)))) {
+  if (!(await verify(issuer.publicKey, signature, signatureInput(protectedHeader, payload)))) {
     throw new Error('Wrong issuer signature')
   }
   const mso = parse<CborMap>(parse<Tag>(payload).contents as Uint8Array)
@@ -163,7 +180,7 @@ export async function verifyDeviceResponse(encoded: string, session: MdocSession
     y: base64url.encode(deviceKey.get(-3) as Uint8Array),
   }
   const deviceAuthentication = cbor(
-    embedded(['DeviceAuthentication', await sessionTranscript(session), docType, deviceSigned.get('nameSpaces')])
+    embedded(['DeviceAuthentication', transcript, docType, deviceSigned.get('nameSpaces')])
   )
   const [deviceHeader, , detached, deviceSignature] = (deviceSigned.get('deviceAuth') as CborMap).get(
     'deviceSignature'

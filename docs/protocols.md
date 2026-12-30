@@ -108,6 +108,27 @@ with another copy and key.
 
 To try it, add two credentials and use `curl "http://localhost:3100/request?multiple"`.
 
+## Websites that ask for an mdoc
+
+With the protocol `org-iso-mdoc` of the Digital Credentials API, a website asks for mdocs without OpenID4VP (ISO/IEC
+TS 18013-7:2025 Annex C). The wallet shows the request like any other, and encrypts the response to the key of the website.
+The text of ISO is not public, so this follows [`@owf/mdoc`](https://github.com/openwallet-foundation-labs/identity-common-ts),
+[Multipaz](https://github.com/openwallet-foundation/multipaz) and the
+[Digital Credentials API](https://www.w3.org/TR/digital-credentials/) of W3C:
+
+- **Who asks**: a website can sign the request for each document, or since version 1.1 for all of them at once
+  (`readerAuthAll`). Its certificate is checked like that of any other verifier, see [Trust](#trust). A request with a wrong
+  signature is refused, and so is one where only some documents are signed, or not all by the same reader. Without a
+  signature, it is an unsigned request.
+- **Bound to the website**: the presentation and the encryption depend on the origin that the browser or Android reports.
+- **Data the credential doesn't have**: with version `1.0` the wallet shares what is there, and you see exactly that. Since
+  version `1.1` all of it, or an alternative that the website names, has to be there.
+- **Several documents**: all of them have to be there, unless the request says which ones belong together (`useCases`). Then
+  you choose between the alternatives. What the website calls optional is left out.
+
+A request for transaction data, a zero-knowledge proof or a second layer of encryption is refused. Registration certificates
+are not read from it.
+
 ## Confirming a transaction
 
 A verifier can ask the user to confirm something together with a presentation, such as a payment (`transaction_data`). The

@@ -6,8 +6,10 @@ a website can't do on a phone:
 - **Links**: it opens when you tap `openid4vp://`, `openid-credential-offer://`, `haip://`, `haip-vp://`, `haip-vci://` and
   `eudi-openid4vp://`
 - **Digital Credentials API**: Android offers the credentials of the wallet when a website asks for one with
-  `openid4vp-v1-signed` or `openid4vp-v1-unsigned`. For this, the names, claims and values of your credentials are also stored
-  on the phone, until you sign out. Portraits and other long values are left out
+  `openid4vp-v1-signed`, `openid4vp-v1-unsigned` or [`org-iso-mdoc`](protocols.md#websites-that-ask-for-an-mdoc). Android
+  matches the request with your credentials itself. For this, the names, claims and values of your credentials are also
+  stored on the phone, until you sign out. Portraits and other long values are left out. `org-iso-mdoc` was not tested on a
+  phone yet
 
 ## Install it
 
