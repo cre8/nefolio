@@ -135,6 +135,8 @@ test('trusts the parties on the trust lists, and keeps the lists in the database
     { list: { role: 'access', entities: ['Test Access Authority'] } },
     { list: { role: 'registration', entities: ['Test Registrar'] } },
   ])
+  expect(await call(undefined, 'POST', '/api/trust-lists/check')).toMatchObject({ status: 401 })
+  expect((await call('alice', 'POST', '/api/trust-lists/check')).body).toHaveLength(3)
 })
 
 test('reads the setting for the trust lists', () => {

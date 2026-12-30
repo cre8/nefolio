@@ -1,4 +1,4 @@
-import { Wallet, WalletError, type WalletErrorCode, type WalletOptions } from '@wallet/core'
+import { type TrustListState, Wallet, WalletError, type WalletErrorCode, type WalletOptions } from '@wallet/core'
 import { webCrypto } from '@wallet/core/webcrypto'
 import { Hono } from 'hono'
 import { createMiddleware } from 'hono/factory'
@@ -74,6 +74,20 @@ function imageResponse(image: Response | undefined): Response {
   })
 }
 
+/** Without the certificates, which are large and which clients have no use for. */
+const trustListView = ({ url, checkedAt, error, list }: TrustListState) => ({
+  url,
+  checkedAt,
+  error,
+  list: list && {
+    role: list.role,
+    operator: list.operator,
+    territory: list.territory,
+    nextUpdate: list.nextUpdate,
+    entities: [...new Set(list.anchors.map(({ name }) => name))],
+  },
+})
+
 export interface AppOptions {
   db: Database
   auth: Auth
@@ -141,22 +155,8 @@ export function createApp(options: AppOptions) {
       await c.var.wallet.deleteHistoryEntry(c.req.param('id'))
       return c.body(null, 204)
     })
-    .get('/trust-lists', async (c) =>
-      c.json(
-        (await trust.states()).map(({ url, checkedAt, error, list }) => ({
-          url,
-          checkedAt,
-          error,
-          list: list && {
-            role: list.role,
-            operator: list.operator,
-            territory: list.territory,
-            nextUpdate: list.nextUpdate,
-            entities: [...new Set(list.anchors.map(({ name }) => name))],
-          },
-        }))
-      )
-    )
+    .get('/trust-lists', async (c) => c.json((await trust.states()).map(trustListView)))
+    .post('/trust-lists/check', async (c) => c.json((await trust.check()).map(trustListView)))
     // A request is received, shown to the user, and then approved or declined. How it arrived, and how the
     // response is delivered, is up to the client: a scanned QR code, or the Digital Credentials API.
     .post('/requests', json(zReceive), async (c) =>

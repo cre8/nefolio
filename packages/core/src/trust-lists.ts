@@ -140,6 +140,11 @@ export class TrustLists implements TrustPolicy {
     )
   }
 
+  /** Fetches the lists again before they are due, when a user asks for it. At most once a minute, as all users share them. */
+  async check(): Promise<TrustListState[]> {
+    return this.states(MINUTE_MS)
+  }
+
   private async refresh(url: string, maxAge: number): Promise<TrustListState> {
     const { cache } = this.options
     const cached = await cache.get(url)

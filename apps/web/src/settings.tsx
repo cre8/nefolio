@@ -1,8 +1,10 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { unwrap } from '@wallet/client'
-import { Download, LogOut } from 'lucide-react'
+import type { InferResponseType } from 'hono/client'
+import { ChevronRight, CircleAlert, Download, LogOut, RefreshCw } from 'lucide-react'
+import { type ReactNode, useState } from 'react'
 import { api, auth } from './api.ts'
-import { Button, ErrorMessage, Panel } from './ui.tsx'
+import { Button, ErrorMessage, INPUT, Panel, Sheet } from './ui.tsx'
 
 const ROLES = {
   pid: 'PID providers',
@@ -11,11 +13,17 @@ const ROLES = {
   registration: 'Registrars',
 }
 
+type TrustList = InferResponseType<(typeof api)['trust-lists']['$get'], 200>[number]
+
+const trustListTitle = ({ list }: TrustList) => (list ? ROLES[list.role] : 'Not loaded')
+
 function TrustLists() {
+  const [openUrl, setOpenUrl] = useState<string>()
   const { data, error } = useQuery({
     queryKey: ['trust-lists'],
     queryFn: () => unwrap(api['trust-lists'].$get()),
   })
+  const open = data?.find(({ url }) => url === openUrl)
 
   return (
     <Panel>
@@ -25,24 +33,102 @@ function TrustLists() {
       </p>
       <ErrorMessage error={error} />
       {data?.length === 0 && <p className="mt-3 text-sm">None, so nobody is trusted.</p>}
-      <ul className="mt-3 divide-y divide-line text-sm">
-        {data?.map(({ url, list, error }) => (
-          <li key={url} className="space-y-1 py-3 last:pb-0">
-            <p className="font-medium">{list ? ROLES[list.role] : 'Not loaded'}</p>
-            {list && (
-              <p className="break-words text-muted">
-                {list.operator}, valid until {new Date(list.nextUpdate).toLocaleDateString()}
-              </p>
-            )}
-            {list && <p className="break-words">{list.entities.join(', ') || 'Nobody is on this list'}</p>}
-            {error && <p className="break-words rounded-lg bg-warn px-3 py-2 text-on-warn">{error}</p>}
-            <p className="break-all text-muted text-xs">{url}</p>
-          </li>
-        ))}
+      <ul className="mt-2 divide-y divide-line">
+        {data?.map((trustList) => {
+          const { url, list, error } = trustList
+          return (
+            <li key={url}>
+              <button
+                type="button"
+                onClick={() => setOpenUrl(url)}
+                className="flex min-h-11 w-full items-center gap-3 py-3 text-left hover:opacity-80"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{trustListTitle(trustList)}</span>
+                  <span className="block truncate text-muted text-sm">
+                    {list ? `${list.entities.length} trusted · ${list.operator}` : url}
+                  </span>
+                </span>
+                {error && <CircleAlert size={20} aria-label="Has a problem" className="shrink-0" />}
+                <ChevronRight size={20} className="shrink-0 text-muted" />
+              </button>
+            </li>
+          )
+        })}
       </ul>
+      {open && <TrustListSheet trustList={open} onClose={() => setOpenUrl(undefined)} />}
     </Panel>
   )
 }
+
+/** With fewer entries they are all in view, and a search would only be in the way. */
+const SEARCH_FROM = 8
+
+function TrustListSheet({ trustList, onClose }: { trustList: TrustList; onClose: () => void }) {
+  const { url, checkedAt, list, error } = trustList
+  const [search, setSearch] = useState('')
+  const queryClient = useQueryClient()
+  const check = useMutation({
+    mutationFn: () => unwrap(api['trust-lists'].check.$post()),
+    onSuccess: (lists) => queryClient.setQueryData(['trust-lists'], lists),
+  })
+  const entities = list?.entities.filter((name) => name.toLowerCase().includes(search.trim().toLowerCase()))
+
+  return (
+    <Sheet title={trustListTitle(trustList)} onClose={onClose}>
+      {error && <p className="break-words rounded-2xl bg-warn p-4 text-on-warn text-sm">{error}</p>}
+      <ErrorMessage error={check.error} />
+      <Panel>
+        <dl className="space-y-3 text-sm">
+          {list && (
+            <>
+              <Detail label="Published by">{list.operator}</Detail>
+              <Detail label="Valid until">{new Date(list.nextUpdate).toLocaleDateString()}</Detail>
+            </>
+          )}
+          <Detail label="Last checked">{new Date(checkedAt).toLocaleString()}</Detail>
+          <Detail label="Source">{url}</Detail>
+        </dl>
+      </Panel>
+      {list && (
+        <Panel>
+          <h3 className="font-semibold">Trusted ({list.entities.length})</h3>
+          {list.entities.length >= SEARCH_FROM && (
+            <input
+              type="search"
+              aria-label="Search this list"
+              placeholder="Search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              className={`mt-3 ${INPUT}`}
+            />
+          )}
+          <ul className="mt-2 divide-y divide-line text-sm">
+            {entities?.map((name) => (
+              <li key={name} className="break-words py-2.5 last:pb-0">
+                {name}
+              </li>
+            ))}
+          </ul>
+          {entities?.length === 0 && (
+            <p className="text-muted text-sm">{search ? 'Nobody with this name' : 'Nobody is on this list'}</p>
+          )}
+        </Panel>
+      )}
+      <Button variant="secondary" onClick={() => check.mutate()} disabled={check.isPending}>
+        <RefreshCw size={18} className={check.isPending ? 'animate-spin' : ''} />
+        {check.isPending ? 'Checking…' : 'Check all lists again'}
+      </Button>
+    </Sheet>
+  )
+}
+
+const Detail = ({ label, children }: { label: string; children: ReactNode }) => (
+  <div>
+    <dt className="text-muted">{label}</dt>
+    <dd className="break-words font-medium">{children}</dd>
+  </div>
+)
 
 export function Settings() {
   return (
