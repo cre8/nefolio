@@ -10,10 +10,17 @@ It is still **for testing only**: the keys are in software, and nobody audited i
 
 ## Start it
 
+CI publishes both images for `main`, so this only needs two files and not the repository:
+
 ```bash
-scripts/docker-env.sh
-docker compose up -d --build
+mkdir -p nefolio/scripts && cd nefolio
+curl -fsSO https://raw.githubusercontent.com/cre8/nefolio/main/compose.yaml
+curl -fsS https://raw.githubusercontent.com/cre8/nefolio/main/scripts/docker-env.sh -o scripts/docker-env.sh
+sh scripts/docker-env.sh
+docker compose up -d
 ```
+
+To build the images from your own code, run `docker compose up -d --build` in a clone of the repository instead.
 
 Open <http://localhost:8480>. The script writes new secrets to `.env`. **Keep a copy of that file in a safe place**: without
 the two `KEY_ENCRYPTION_SECRET` all keys are lost, and they can't be replaced.
@@ -27,8 +34,8 @@ Passkeys need HTTPS. Point a domain to the server, create the settings with it, 
 certificate from Let's Encrypt:
 
 ```bash
-scripts/docker-env.sh https://wallet.example
-docker compose --profile https up -d --build
+sh scripts/docker-env.sh https://wallet.example
+docker compose --profile https up -d
 ```
 
 If you have a proxy already, leave out `--profile https` and forward to `127.0.0.1:8480`. Passkeys are bound to the domain, so
@@ -37,9 +44,16 @@ it can't be changed later on.
 ## Update and back up
 
 ```bash
-git pull
-COMMIT=$(git rev-parse HEAD) docker compose up -d --build
+docker compose pull
+docker compose up -d
 ```
+
+A merge to `main` publishes new images once the tests passed, but no server takes them by itself. Now and then `compose.yaml`
+changes too, for example for a new setting, so download it again when something is missing. For another version, set
+`NEFOLIO_VERSION` in `.env` to the commit, such as `1a2b3c4`, as the settings of the wallet show it. Don't go back to a
+version from before a change to the database, as it is only ever migrated forward.
+
+With your own code, it is `git pull` and `COMMIT=$(git rev-parse HEAD) docker compose up -d --build`.
 
 Back up the volumes `nefolio_wallet-data` and `nefolio_signer-data` at the same time, while the containers are stopped, and
 keep `.env` somewhere else than the backups. `docker compose down -v` **deletes both volumes**, and with them all wallets.

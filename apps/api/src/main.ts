@@ -12,6 +12,7 @@ import { openDatabase } from './db.ts'
 import { checkHasNoKeys, createRemoteSigners } from './remote-signer.ts'
 import { createSafeFetch } from './safe-fetch.ts'
 import { parseTrustLists } from './trust.ts'
+import { readPage } from './web-app.ts'
 
 const env = z
   .object({
@@ -85,10 +86,11 @@ const app = createApp({
 
 // The built web app, when there is one. In development Vite serves it
 const root = new URL('../../web/dist', import.meta.url).pathname
+const page = readPage(root, env.SENTRY_DSN)
+if (page) {
+  // `/callback` is where issuers return the user to, and `/get` the download page. The service worker loads `/index.html`
+  app.on('GET', ['/', '/index.html', '/callback', '/get'], (c) => c.html(page))
+}
 app.use('*', serveStatic({ root }))
-// Where issuers return the user to
-app.get('/callback', serveStatic({ root, path: 'index.html' }))
-// The download page
-app.get('/get', serveStatic({ root, path: 'index.html' }))
 
 serve({ fetch: app.fetch, port: env.PORT }, () => console.log(`Wallet API on http://localhost:${env.PORT}`))

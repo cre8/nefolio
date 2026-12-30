@@ -23,5 +23,6 @@ SIGNER_KEY_ENCRYPTION_SECRET=$(secret)
 # TRUST_LISTS=
 # CATALOGS=
 # REQUIRE_TRUSTED_VERIFIERS=true
+# SENTRY_DSN=
 END
 echo "Created .env. Keep a copy of it in a safe place"

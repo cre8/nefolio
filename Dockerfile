@@ -9,12 +9,17 @@ RUN corepack enable
 FROM base AS source
 COPY . .
 
-FROM source AS web
+# The files are the same for every processor, so this doesn't have to be emulated
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS web
+WORKDIR /app
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack enable
+COPY . .
 RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
   pnpm install --frozen-lockfile --filter @wallet/web...
-# The settings show the commit, and errors are reported to the DSN if there is one
-ARG COMMIT="" SENTRY_DSN=""
-RUN COMMIT="$COMMIT" SENTRY_DSN="$SENTRY_DSN" pnpm build
+# The settings show the commit. There is no SENTRY_DSN here, as the image is public: the server gives it to the web app
+ARG COMMIT=""
+RUN COMMIT="$COMMIT" pnpm build
 
 FROM source AS server
 RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \

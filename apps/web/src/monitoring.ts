@@ -1,8 +1,9 @@
 import * as Sentry from '@sentry/react'
 import { isMistake, MONITORING_OPTIONS } from '@wallet/monitoring'
 
-// Set by `vite.config.ts`. Without it nothing is sent
-const dsn = import.meta.env.VITE_SENTRY_DSN
+// Set by the server in `web-app.ts` of the API, or by `vite.config.ts` for a build of your own. Without it nothing is sent
+const dsn =
+  document.querySelector<HTMLMetaElement>('meta[name="sentry-dsn"]')?.content || import.meta.env.VITE_SENTRY_DSN
 if (dsn) {
   Sentry.init({
     ...MONITORING_OPTIONS,
