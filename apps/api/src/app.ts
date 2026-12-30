@@ -20,6 +20,7 @@ import { CLIENT_ADDRESS_HEADER } from './client-address.ts'
 import { createDatabaseCheck } from './health.ts'
 import { createKeyVault, KeyVaultError } from './key-vault.ts'
 import { listPasskeys } from './passkeys.ts'
+import { createProtocolLog, type ProtocolLogStore } from './protocol-log.ts'
 import { createProvider } from './provider.ts'
 import { createRateLimits, type RateLimits, TooManyRequestsError } from './rate-limits.ts'
 import type { Database } from './schema.ts'
@@ -183,6 +184,7 @@ export function createApp(options: AppOptions) {
   type Variables = {
     wallet: Wallet
     storage: WalletStorage
+    protocolLog: ProtocolLogStore
     signer: UserSigner
     user: { id: string; name: string }
     sessions: ReturnType<typeof createSessions>
@@ -208,6 +210,8 @@ export function createApp(options: AppOptions) {
     c.set('sessions', createSessions({ db, userId: session.user.id, currentId: session.session.id }))
     const { storage } = createStores(db, session.user.id, vault, deleteKey)
     c.set('storage', storage)
+    const log = createProtocolLog(db, session.user.id)
+    c.set('protocolLog', log)
     c.set(
       'wallet',
       new Wallet({
@@ -221,17 +225,14 @@ export function createApp(options: AppOptions) {
         clientId: clientId || undefined,
         redirectUri: `${webUrl}/callback`,
         statusLists,
+        log,
       })
     )
     await next()
   })
 
   /** What an issuer has. It is the same for each user. */
-  const describeWith = (wallet: Wallet) => async (issuer: string) => {
-    const view = await wallet.receiveRequest(issuer)
-    if (view.type !== 'issuer') throw new WalletError('invalid_request', 'This is not the address of an issuer')
-    return view
-  }
+  const describeWith = (wallet: Wallet) => (issuer: string) => wallet.describeIssuer(issuer)
 
   const wallet = new Hono<{ Variables: Variables }>()
     .use(withWallet)
@@ -259,6 +260,22 @@ export function createApp(options: AppOptions) {
     .get('/history', async (c) => c.json(await c.var.wallet.listHistory()))
     .delete('/history/:id', async (c) => {
       await c.var.wallet.deleteHistoryEntry(c.req.param('id'))
+      return c.body(null, 204)
+    })
+    // Requests that failed before they got an entry in the history
+    .get('/protocol-logs', async (c) => c.json(await c.var.protocolLog.listFailed()))
+    .get('/protocol-logs/:id', async (c) => c.json(await c.var.protocolLog.get(c.req.param('id'))))
+    // For a bug report. A link in the web app downloads it
+    .get('/protocol-logs/:id/export', async (c) => {
+      const log = await c.var.protocolLog.get(c.req.param('id'))
+      const content = { wallet: 'Nefolio', commit: options.commit, exportedAt: new Date().toISOString(), log }
+      return c.body(JSON.stringify(content, null, 2), 200, {
+        'Content-Type': 'application/json',
+        'Content-Disposition': 'attachment; filename="protocol-log.json"',
+      })
+    })
+    .delete('/protocol-logs/:id', async (c) => {
+      await c.var.protocolLog.delete(c.req.param('id'))
       return c.body(null, 204)
     })
     .get('/sessions', async (c) => c.json(await c.var.sessions.list()))
@@ -327,7 +344,7 @@ export function createApp(options: AppOptions) {
     new Hono()
       .onError((error, c) => {
         if (error instanceof WalletError) {
-          return c.json({ error: error.code, message: error.message }, ERROR_STATUS[error.code])
+          return c.json({ error: error.code, message: error.message, log: error.logId }, ERROR_STATUS[error.code])
         }
         if (error instanceof TooManyRequestsError) {
           c.header('Retry-After', String(error.retryAfter))

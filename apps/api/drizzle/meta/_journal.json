@@ -50,6 +50,13 @@
       "when": 1798627917999,
       "tag": "0006_concurrency",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1798670708119,
+      "tag": "0007_protocol_log",
+      "breakpoints": true
     }
   ]
 }

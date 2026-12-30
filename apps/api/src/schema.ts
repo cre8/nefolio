@@ -1,4 +1,12 @@
-import type { DeferredCredential, HistoryEntry, PendingRequest, StoredCredential, TrustListState } from '@wallet/core'
+import type {
+  DeferredCredential,
+  HistoryEntry,
+  LogAction,
+  LogPart,
+  PendingRequest,
+  StoredCredential,
+  TrustListState,
+} from '@wallet/core'
 import type { WalletProviderIdentity } from '@wallet/core/provider'
 import { type BaseSQLiteDatabase, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import type { EncryptedValue } from './key-vault.ts'
@@ -158,6 +166,27 @@ export const historyEntry = sqliteTable(
     createdAt: integer('created_at').notNull(),
   },
   (table) => [primaryKey({ columns: [table.userId, table.id] })]
+)
+
+/** What was exchanged for a request, one row for each time that the client called the wallet for it. */
+export const protocolLog = sqliteTable(
+  'protocol_log',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    userId: userId(),
+    /** Of the request, which is also that of its history entry. */
+    logId: text('log_id').notNull(),
+    action: text('action').$type<LogAction>().notNull(),
+    data: text('data', { mode: 'json' }).$type<LogPart>().notNull(),
+    size: integer('size').notNull(),
+    /** Set when it failed. So that failures can be listed without reading all of `data`. */
+    failure: text('failure', { mode: 'json' }).$type<Pick<LogPart, 'flow' | 'party'> & { message: string }>(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    index('protocol_log_user_id').on(table.userId, table.logId),
+    index('protocol_log_created_at').on(table.createdAt),
+  ]
 )
 
 /** The wallet provider of this server. It has one row, which is created when it is first needed. */
