@@ -15,6 +15,7 @@ import { api } from './api.ts'
 import { StoredCredentialCard } from './credential-card.tsx'
 import { useCredentialList } from './credential-list.ts'
 import { CredentialUses } from './history.tsx'
+import { RequestError } from './protocol-log.tsx'
 import { Button, Claims, ErrorMessage, Panel, ProblemMessage, Sheet, UnboundMessage } from './ui.tsx'
 
 // Under the key of the credentials, so it is also fetched again when those change
@@ -168,7 +169,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
       {description && <p className="text-muted">{description}</p>}
       <ProblemMessage problem={problem} />
       <UnboundMessage unbound={credential.unbound} />
-      <ErrorMessage error={remove.error ?? renew.error ?? checkStatus.error} />
+      <RequestError error={remove.error ?? renew.error ?? checkStatus.error} />
       <Panel>
         <Claims format={credential.format} claims={credential.claims} labels={credential.claimLabels} />
       </Panel>

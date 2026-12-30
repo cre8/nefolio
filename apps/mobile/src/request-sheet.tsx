@@ -28,13 +28,13 @@ import { api, confirmPresentation } from './api.ts'
 import { CredentialCard, StoredCredentialCard } from './credential-card.tsx'
 import { useCredentialNames } from './credential-list.ts'
 import { useProblems } from './credentials.tsx'
+import { RequestError } from './protocol-log.tsx'
 import { useColors } from './theme.ts'
 import { Transactions } from './transactions.tsx'
 import {
   Button,
   ClaimNames,
   Claims,
-  ErrorMessage,
   Field,
   Panel,
   Party,
@@ -104,7 +104,7 @@ export function RequestSheet(props: {
       busy={pending}
       footer={
         <>
-          <ErrorMessage error={approve.error ?? decline.error} />
+          <RequestError error={approve.error ?? decline.error} />
           <Row>
             <Button variant="secondary" disabled={pending} onPress={() => decline.mutate()}>
               Decline
@@ -342,7 +342,7 @@ export function AuthorizationResponse({ url, onClose }: { url: string; onClose: 
     <Sheet title={error ? 'Not added' : 'Adding to your wallet'} onClose={onClose} busy={!error}>
       {error ? (
         <>
-          <ErrorMessage error={error} />
+          <RequestError error={error} />
           <Text color="muted">Start again with the offer or the address of the issuer.</Text>
         </>
       ) : (

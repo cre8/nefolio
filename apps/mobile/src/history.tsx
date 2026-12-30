@@ -1,13 +1,29 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { claimsTitle, type HistoryEntry, partyName, subjectOf, timeOf, titleOf, unwrap, usesOf } from '@wallet/client'
+import {
+  type ActivityItem,
+  claimsTitle,
+  failureParty,
+  failureTitle,
+  type HistoryEntry,
+  hasLog,
+  mergeActivity,
+  partyName,
+  subjectOf,
+  timeOf,
+  titleOf,
+  unwrap,
+  usesOf,
+} from '@wallet/client'
 import ArrowDownLeft from 'lucide-react-native/icons/arrow-down-left'
 import ArrowUpRight from 'lucide-react-native/icons/arrow-up-right'
 import ChevronRight from 'lucide-react-native/icons/chevron-right'
+import CircleAlert from 'lucide-react-native/icons/circle-alert'
 import Trash2 from 'lucide-react-native/icons/trash-2'
 import { useState } from 'react'
 import { Pressable, StyleSheet, View } from 'react-native'
 import { api } from './api.ts'
 import { useCredentialNames } from './credential-list.ts'
+import { LogButton, LogSheet, useFailedRequests } from './protocol-log.tsx'
 import { useColors } from './theme.ts'
 import { Transactions } from './transactions.tsx'
 import { Button, ClaimNames, ErrorMessage, Panel, Party, Row, Sheet, Text } from './ui.tsx'
@@ -23,17 +39,19 @@ const useHistory = () =>
 export function Activity() {
   const credentialName = useCredentialNames()
   const { data, error } = useHistory()
+  const { data: failed } = useFailedRequests()
+  const items = data && mergeActivity(data, failed)
 
   return (
     <View style={styles.list}>
       <ErrorMessage error={error} />
-      {data?.length === 0 && (
+      {items?.length === 0 && (
         <Text color="muted" center>
           Nothing yet. What you receive and share will be listed here.
         </Text>
       )}
       <Entries
-        entries={data}
+        items={items}
         namesOf={({ credentials }) =>
           credentials.map(({ credentialId, name }) => (credentialId && credentialName(credentialId)) ?? name)
         }
@@ -46,7 +64,7 @@ export function Activity() {
 export function CredentialUses({ credentialId }: { credentialId: string }) {
   const [all, setAll] = useState(false)
   const { data, error } = useHistory()
-  const uses = data && usesOf(data, credentialId)
+  const uses = data && mergeActivity(usesOf(data, credentialId))
 
   return (
     <View style={styles.list}>
@@ -59,7 +77,7 @@ export function CredentialUses({ credentialId }: { credentialId: string }) {
           No uses in your activity yet.
         </Text>
       )}
-      <Entries entries={all ? uses : uses?.slice(0, RECENT_USES)} />
+      <Entries items={all ? uses : uses?.slice(0, RECENT_USES)} />
       {uses && !all && uses.length > RECENT_USES && (
         <Row>
           <Button variant="secondary" onPress={() => setAll(true)}>
@@ -72,25 +90,25 @@ export function CredentialUses({ credentialId }: { credentialId: string }) {
 }
 
 function Entries(props: {
-  entries?: HistoryEntry[]
+  items?: ActivityItem[]
   /** The names of the credentials, where it isn't clear which ones it is about. */
   namesOf?: (entry: HistoryEntry) => string[]
 }) {
-  const { entries = [], namesOf = () => [] } = props
+  const { items = [], namesOf = () => [] } = props
   const colors = useColors()
   const [openId, setOpenId] = useState<string>()
-  const open = entries.find(({ id }) => id === openId)
+  const open = items.find((item) => idOf(item) === openId)
 
   return (
     <>
-      {entries.map((entry) => {
-        const Icon = ICONS[entry.type]
-        const failed = entry.status === 'failed'
+      {items.map((item) => {
+        const { Icon, failed, party, text, createdAt } = describe(item, namesOf)
+        const id = idOf(item)
         return (
           <Pressable
-            key={entry.id}
+            key={id}
             accessibilityRole="button"
-            onPress={() => setOpenId(entry.id)}
+            onPress={() => setOpenId(id)}
             style={[styles.entry, { backgroundColor: colors.surface }]}
           >
             <View style={[styles.icon, { backgroundColor: failed ? colors.bad : colors.ground }]}>
@@ -98,22 +116,41 @@ function Entries(props: {
             </View>
             <View style={styles.text}>
               <Text weight="600" numberOfLines={1}>
-                {partyName(entry.party)}
+                {party}
               </Text>
               <Text size="sm" numberOfLines={1}>
-                {[titleOf(entry), subjectOf(entry, namesOf(entry))].filter(Boolean).join(' · ')}
+                {text}
               </Text>
               <Text size="sm" color="muted">
-                {timeOf(entry)}
+                {timeOf({ createdAt })}
               </Text>
             </View>
             <ChevronRight size={20} color={colors.muted} />
           </Pressable>
         )
       })}
-      {open && <Entry entry={open} onClose={() => setOpenId(undefined)} />}
+      {open?.type === 'entry' && <Entry entry={open.entry} onClose={() => setOpenId(undefined)} />}
+      {open?.type === 'failure' && <LogSheet id={open.failure.id} removable onClose={() => setOpenId(undefined)} />}
     </>
   )
+}
+
+const idOf = (item: ActivityItem) => (item.type === 'entry' ? item.entry : item.failure).id
+
+function describe(item: ActivityItem, namesOf: (entry: HistoryEntry) => string[]) {
+  if (item.type === 'failure') {
+    const { failure } = item
+    const text = `${failureTitle(failure)} · ${failure.message}`
+    return { Icon: CircleAlert, failed: true, party: failureParty(failure), text, createdAt: failure.createdAt }
+  }
+  const { entry } = item
+  return {
+    Icon: ICONS[entry.type],
+    failed: entry.status === 'failed',
+    party: partyName(entry.party),
+    text: [titleOf(entry), subjectOf(entry, namesOf(entry))].filter(Boolean).join(' · '),
+    createdAt: entry.createdAt,
+  }
 }
 
 function Entry({ entry, onClose }: { entry: HistoryEntry; onClose: () => void }) {
@@ -186,6 +223,7 @@ function Entry({ entry, onClose }: { entry: HistoryEntry; onClose: () => void })
           Your activity has which data it was, but not the values.
         </Text>
       )}
+      {hasLog(entry) && <LogButton id={entry.id} />}
       {!confirming && (
         <Row>
           <Button variant="secondary" icon={Trash2} onPress={() => setConfirming(true)}>

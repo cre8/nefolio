@@ -60,7 +60,7 @@ export const usesOf = (entries: HistoryEntry[], credentialId: string) =>
       credentials.some((credential) => credential.credentialId === credentialId)
   )
 
-export const timeOf = ({ createdAt }: HistoryEntry) =>
+export const timeOf = ({ createdAt }: Pick<HistoryEntry, 'createdAt'>) =>
   new Date(createdAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
 
 /** What the claims of an entry are. */

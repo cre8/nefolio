@@ -19,6 +19,7 @@ import { api } from './api.ts'
 import { CARD_HEADER, StoredCredentialCard } from './credential-card.tsx'
 import { useCredentialList } from './credential-list.ts'
 import { CredentialUses } from './history.tsx'
+import { RequestError } from './protocol-log.tsx'
 import { useColors } from './theme.ts'
 import { Button, Claims, ErrorMessage, Panel, ProblemMessage, Row, Sheet, Text, UnboundMessage } from './ui.tsx'
 
@@ -172,7 +173,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
       {description && <Text color="muted">{description}</Text>}
       <ProblemMessage problem={problem} />
       <UnboundMessage unbound={credential.unbound} />
-      <ErrorMessage error={remove.error ?? renew.error ?? checkStatus.error} />
+      <RequestError error={remove.error ?? renew.error ?? checkStatus.error} />
       <Panel>
         <Claims format={credential.format} claims={credential.claims} labels={credential.claimLabels} />
       </Panel>

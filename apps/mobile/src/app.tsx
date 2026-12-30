@@ -19,13 +19,14 @@ import { Activity } from './history.tsx'
 import { IssuerSheet } from './issuer-sheet.tsx'
 import { type IncomingLink, useIncomingLink } from './links.ts'
 import { reportError } from './monitoring.ts'
+import { RequestError } from './protocol-log.tsx'
 import { queryClient } from './query-client.ts'
 import { PasteLink, Scanner } from './receive-request.tsx'
 import { AuthorizationResponse, RequestSheet } from './request-sheet.tsx'
 import { Settings } from './settings.tsx'
 import { SignIn } from './sign-in.tsx'
 import { useColors } from './theme.ts'
-import { ErrorMessage, IconButton, Text } from './ui.tsx'
+import { IconButton, Text } from './ui.tsx'
 import { UpdateNotice } from './update.tsx'
 
 const TABS = [
@@ -178,7 +179,7 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
       {/* What was scanned or opened, as there is no sheet for it then */}
       {!sheet && !request && receive.error && (
         <View style={styles.error}>
-          <ErrorMessage error={receive.error} />
+          <RequestError error={receive.error} />
         </View>
       )}
       <View

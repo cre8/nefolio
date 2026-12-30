@@ -27,12 +27,12 @@ import { CredentialCard, StoredCredentialCard } from './credential-card.tsx'
 import { useCredentialNames } from './credential-list.ts'
 import { useProblems } from './credentials.tsx'
 import { answerExtensionRequest, finishExtensionRequest } from './extension.ts'
+import { RequestError } from './protocol-log.tsx'
 import { Transactions } from './transactions.tsx'
 import {
   Button,
   ClaimNames,
   Claims,
-  ErrorMessage,
   Field,
   INPUT,
   LinkButton,
@@ -102,7 +102,7 @@ export function RequestSheet(props: {
       busy={pending}
       footer={
         <div className="space-y-3">
-          <ErrorMessage error={approve.error ?? decline.error} />
+          <RequestError error={approve.error ?? decline.error} />
           <div className="flex gap-3">
             <Button variant="secondary" disabled={pending} onClick={() => decline.mutate()}>
               Decline
@@ -362,7 +362,7 @@ export function AuthorizationResponse({ url, onClose }: { url: string; onClose: 
     <Sheet title={error ? 'Not added' : 'Adding to your wallet'} onClose={onClose} busy={!error}>
       {error ? (
         <>
-          <ErrorMessage error={error} />
+          <RequestError error={error} />
           <p className="text-muted">Start again with the offer or the address of the issuer.</p>
         </>
       ) : (

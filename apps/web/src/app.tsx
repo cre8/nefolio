@@ -11,11 +11,12 @@ import { finishExtensionRequest, onExtensionRequest } from './extension.ts'
 import { GetPage } from './get.tsx'
 import { Activity } from './history.tsx'
 import { IssuerSheet } from './issuer-sheet.tsx'
+import { RequestError } from './protocol-log.tsx'
 import { PasteLink, Scanner } from './receive-request.tsx'
 import { AuthorizationResponse, RequestSheet } from './request-sheet.tsx'
 import { Settings } from './settings.tsx'
 import { SignIn } from './sign-in.tsx'
-import { ErrorMessage, IconButton } from './ui.tsx'
+import { IconButton } from './ui.tsx'
 
 /** Set when an issuer returns the user after they signed in there. */
 let authorizationResponse = window.location.pathname === '/callback' ? window.location.href : undefined
@@ -109,7 +110,7 @@ function Home({ name }: { name: string }) {
         {/* What was scanned, as the scanner is closed by then */}
         {!sheet && !request && receive.error && (
           <div className="px-5 pb-3">
-            <ErrorMessage error={receive.error} />
+            <RequestError error={receive.error} />
           </div>
         )}
         <nav className="flex rounded-t-3xl bg-surface px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgb(0_0_0/0.08)]">

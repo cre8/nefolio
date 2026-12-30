@@ -1,10 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { claimsTitle, partyName, subjectOf, timeOf, titleOf, unwrap, usesOf } from '@wallet/client'
+import {
+  type ActivityItem,
+  claimsTitle,
+  failureParty,
+  failureTitle,
+  hasLog,
+  mergeActivity,
+  partyName,
+  subjectOf,
+  timeOf,
+  titleOf,
+  unwrap,
+  usesOf,
+} from '@wallet/client'
 import type { HistoryEntry } from '@wallet/core'
-import { ArrowDownLeft, ArrowUpRight, ChevronRight, Trash2 } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, ChevronRight, CircleAlert, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { api } from './api.ts'
 import { useCredentialNames } from './credential-list.ts'
+import { LogButton, LogSheet, useFailedRequests } from './protocol-log.tsx'
 import { Transactions } from './transactions.tsx'
 import { Button, ClaimNames, ErrorMessage, Panel, Party, Sheet } from './ui.tsx'
 
@@ -19,15 +33,17 @@ const useHistory = () =>
 export function Activity() {
   const credentialName = useCredentialNames()
   const { data, error } = useHistory()
+  const { data: failed } = useFailedRequests()
+  const items = data && mergeActivity(data, failed)
 
   return (
     <>
       <ErrorMessage error={error} />
-      {data?.length === 0 && (
+      {items?.length === 0 && (
         <p className="py-6 text-center text-muted">Nothing yet. What you receive and share will be listed here.</p>
       )}
       <Entries
-        entries={data}
+        items={items}
         namesOf={({ credentials }) =>
           credentials.map(({ credentialId, name }) => (credentialId && credentialName(credentialId)) ?? name)
         }
@@ -40,14 +56,14 @@ export function Activity() {
 export function CredentialUses({ credentialId }: { credentialId: string }) {
   const [all, setAll] = useState(false)
   const { data, error } = useHistory()
-  const uses = data && usesOf(data, credentialId)
+  const uses = data && mergeActivity(usesOf(data, credentialId))
 
   return (
     <section className="space-y-2">
       <h3 className="font-semibold">Where you used it</h3>
       <ErrorMessage error={error} />
       {uses?.length === 0 && <p className="text-muted text-sm">No uses in your activity yet.</p>}
-      <Entries entries={all ? uses : uses?.slice(0, RECENT_USES)} />
+      <Entries items={all ? uses : uses?.slice(0, RECENT_USES)} />
       {uses && !all && uses.length > RECENT_USES && (
         <Button variant="secondary" onClick={() => setAll(true)}>
           Show all {uses.length}
@@ -58,37 +74,36 @@ export function CredentialUses({ credentialId }: { credentialId: string }) {
 }
 
 function Entries(props: {
-  entries?: HistoryEntry[]
+  items?: ActivityItem[]
   /** The names of the credentials, where it isn't clear which ones it is about. */
   namesOf?: (entry: HistoryEntry) => string[]
 }) {
-  const { entries = [], namesOf = () => [] } = props
+  const { items = [], namesOf = () => [] } = props
   const [openId, setOpenId] = useState<string>()
-  const open = entries.find(({ id }) => id === openId)
+  const open = items.find((item) => idOf(item) === openId)
 
   return (
     <>
       <ul className="space-y-2">
-        {entries.map((entry) => {
-          const Icon = ICONS[entry.type]
+        {items.map((item) => {
+          const { Icon, failed, party, text, createdAt } = describe(item, namesOf)
+          const id = idOf(item)
           return (
-            <li key={entry.id}>
+            <li key={id}>
               <button
                 type="button"
-                onClick={() => setOpenId(entry.id)}
+                onClick={() => setOpenId(id)}
                 className="flex w-full items-center gap-3 rounded-2xl bg-surface p-4 text-left hover:opacity-80"
               >
                 <span
-                  className={`grid size-10 shrink-0 place-items-center rounded-full ${entry.status === 'failed' ? 'bg-bad text-on-bad' : 'bg-ground'}`}
+                  className={`grid size-10 shrink-0 place-items-center rounded-full ${failed ? 'bg-bad text-on-bad' : 'bg-ground'}`}
                 >
                   <Icon size={20} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-semibold">{partyName(entry.party)}</span>
-                  <span className="block truncate text-sm">
-                    {[titleOf(entry), subjectOf(entry, namesOf(entry))].filter(Boolean).join(' · ')}
-                  </span>
-                  <span className="block text-muted text-sm">{timeOf(entry)}</span>
+                  <span className="block truncate font-semibold">{party}</span>
+                  <span className="block truncate text-sm">{text}</span>
+                  <span className="block text-muted text-sm">{timeOf({ createdAt })}</span>
                 </span>
                 <ChevronRight size={20} className="shrink-0 text-muted" />
               </button>
@@ -96,9 +111,28 @@ function Entries(props: {
           )
         })}
       </ul>
-      {open && <Entry entry={open} onClose={() => setOpenId(undefined)} />}
+      {open?.type === 'entry' && <Entry entry={open.entry} onClose={() => setOpenId(undefined)} />}
+      {open?.type === 'failure' && <LogSheet id={open.failure.id} removable onClose={() => setOpenId(undefined)} />}
     </>
   )
+}
+
+const idOf = (item: ActivityItem) => (item.type === 'entry' ? item.entry : item.failure).id
+
+function describe(item: ActivityItem, namesOf: (entry: HistoryEntry) => string[]) {
+  if (item.type === 'failure') {
+    const { failure } = item
+    const text = `${failureTitle(failure)} · ${failure.message}`
+    return { Icon: CircleAlert, failed: true, party: failureParty(failure), text, createdAt: failure.createdAt }
+  }
+  const { entry } = item
+  return {
+    Icon: ICONS[entry.type],
+    failed: entry.status === 'failed',
+    party: partyName(entry.party),
+    text: [titleOf(entry), subjectOf(entry, namesOf(entry))].filter(Boolean).join(' · '),
+    createdAt: entry.createdAt,
+  }
 }
 
 function Entry({ entry, onClose }: { entry: HistoryEntry; onClose: () => void }) {
@@ -163,6 +197,7 @@ function Entry({ entry, onClose }: { entry: HistoryEntry; onClose: () => void })
       {entry.type === 'presentation' && (
         <p className="text-center text-muted text-sm">Your activity has which data it was, but not the values.</p>
       )}
+      {hasLog(entry) && <LogButton id={entry.id} />}
       {!confirming && (
         <Button variant="secondary" onClick={() => setConfirming(true)}>
           <Trash2 size={18} />

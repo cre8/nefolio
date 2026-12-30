@@ -4,9 +4,10 @@ import { type PresentationView, unwrap } from '@wallet/client'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { api } from './api.ts'
 import { requestsToTry, selectPicked } from './dc-api-credential.ts'
+import { RequestError } from './protocol-log.tsx'
 import { queryClient } from './query-client.ts'
 import { RequestSheet } from './request-sheet.tsx'
-import { ErrorMessage, Sheet, SheetContext, Text } from './ui.tsx'
+import { Sheet, SheetContext, Text } from './ui.tsx'
 
 /** Shown over the browser, after the user picked a credential of this wallet in the picker of Android. */
 export const DcApiScreen = ({ request }: { request: DcApiRequest }) => (
@@ -51,7 +52,7 @@ function Request({ request }: { request: DcApiRequest }) {
   if (!data) {
     return (
       <Sheet title={error ? "This didn't work" : 'Share your data?'} onClose={close}>
-        {error ? <ErrorMessage error={error} /> : <Text color="muted">One moment…</Text>}
+        {error ? <RequestError error={error} /> : <Text color="muted">One moment…</Text>}
       </Sheet>
     )
   }

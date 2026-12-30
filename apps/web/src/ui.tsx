@@ -29,8 +29,11 @@ export function Button({
   return <button type="button" {...props} className={`${BUTTON_BASE} ${BUTTON[variant]} disabled:opacity-50`} />
 }
 
-export const LinkButton = (props: Omit<ComponentProps<'a'>, 'className'>) => (
-  <a {...props} className={`${BUTTON_BASE} ${BUTTON.primary}`} />
+export const LinkButton = ({
+  variant = 'primary',
+  ...props
+}: Omit<ComponentProps<'a'>, 'className'> & { variant?: keyof typeof BUTTON }) => (
+  <a {...props} className={`${BUTTON_BASE} ${BUTTON[variant]}`} />
 )
 
 export const IconButton = ({ label, ...props }: Omit<ComponentProps<'button'>, 'className'> & { label: string }) => (
