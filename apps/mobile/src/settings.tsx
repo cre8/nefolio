@@ -36,7 +36,8 @@ export function Settings() {
       <Panel>
         <Text weight="600">For testing only</Text>
         <Text size="sm" color="muted">
-          The server keeps the keys of this wallet without protection. Don't add real credentials.
+          The server keeps the keys of this wallet in software, and can use them without you. Don't add real
+          credentials.
         </Text>
       </Panel>
       <Row>

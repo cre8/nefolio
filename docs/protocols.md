@@ -54,7 +54,7 @@ The new copies replace the old ones, and can have other data in them.
 Only one client at a time renews a credential, as an issuer can take a refresh token that is used twice for a stolen one.
 
 The token is bound to the key that the credential was received with (DPoP and wallet attestation), so the wallet keeps that
-key. It is stored unprotected, like the other keys. An issuer can learn from a renewal that the copies were used, but not
+key like the others. The token itself is in the database in the clear. An issuer can learn from a renewal that the copies were used, but not
 where. Credentials from before the wallet kept refresh tokens have to be received again once.
 
 ## Credentials that take longer
@@ -178,6 +178,6 @@ An issuer that checks them has to trust the certificate of your server first. Do
 or from `/api/wallet-provider/certificate.pem`. It is created on first use and kept in the database.
 
 The attestations say what the issuer wants to hear: the first `key_storage` and `user_authentication` level it accepts,
-although the keys are unprotected software keys. The status list they refer to never revokes anything. Issuers that only
+although the keys are software keys that the server can use by itself. The status list they refer to never revokes anything. Issuers that only
 support `attest_jwt_client_auth_dpop` don't get a wallet attestation, and the wallet doesn't check that an access token is
 bound to its DPoP key.

@@ -51,13 +51,13 @@ noted otherwise.
 
 ## The wallet itself
 
-|     | Feature                                | Notes                                                                            |
-| --- | -------------------------------------- | -------------------------------------------------------------------------------- |
-| ✅  | Web app, Chrome extension, Android app | With the same account and credentials                                            |
-| ✅  | Design of the issuer                   | Logo, background image, colors, and labels in the language of the browser        |
-| ✅  | History                                | What was received, shared, declined, deleted and what failed, without the values |
-| ✅  | Uses of a credential                   | Each credential shows where it was shared                                        |
-| ⚠️  | Sign in with a passkey                 | One for each wallet: there is no backup passkey or other way to recover it       |
-| ✅  | Several clients at once                | Each presentation uses another copy, and only one client renews a credential     |
-| ❌  | Protected keys                         | They are software keys, unprotected in the database                              |
-| ❌  | iPhone app                             |                                                                                  |
+|     | Feature                                | Notes                                                                                                                                        |
+| --- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| ✅  | Web app, Chrome extension, Android app | With the same account and credentials                                                                                                        |
+| ✅  | Design of the issuer                   | Logo, background image, colors, and labels in the language of the browser                                                                    |
+| ✅  | History                                | What was received, shared, declined, deleted and what failed, without the values                                                             |
+| ✅  | Uses of a credential                   | Each credential shows where it was shared                                                                                                    |
+| ✅  | Sign in with a passkey                 | With backup passkeys, each added or removed after a confirmation with another one. There is no other way to recover a wallet                 |
+| ✅  | Several clients at once                | Each presentation uses another copy, and only one client renews a credential                                                                 |
+| ⚠️  | Protected keys                         | Software keys. Encrypted in the database if the server has a [secret for it](deploy.md#encrypt-the-keys), but the server can always use them |
+| ❌  | iPhone app                             |                                                                                                                                              |

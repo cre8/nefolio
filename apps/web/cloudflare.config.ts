@@ -19,6 +19,9 @@ export default defineConfig({
       // To deploy to another account, replace the id with that of your database, see docs/deploy.md
       DB: bindings.d1({ id: 'f7fe5efc-a954-4adc-b8cc-dcab45ce993f', name: 'nefolio' }),
       AUTH_SECRET: bindings.secret(),
+      // Optional, and a deployment fails when a secret that is listed here isn't set. So it is only listed for `cf dev`. One
+      // that is set for the Worker is kept and works without this, see docs/deploy.md
+      ...(process.env.KEY_ENCRYPTION_SECRET ? { KEY_ENCRYPTION_SECRET: bindings.secret() } : {}),
       // URLs with spaces between them, or `none`. When empty, the test lists of the European Commission
       TRUST_LISTS: bindings.text(process.env.TRUST_LISTS ?? ''),
       // Refuse verifiers that are not on a trust list, instead of leaving it to the user

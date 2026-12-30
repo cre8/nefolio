@@ -6,6 +6,7 @@ import { createAndroidApp } from './android.ts'
 import { createApp } from './app.ts'
 import { type Auth, createAuth } from './auth.ts'
 import { openDatabase } from './db.ts'
+import { createKeyVault } from './key-vault.ts'
 import {
   credential,
   type Database,
@@ -57,7 +58,7 @@ beforeEach(async () => {
       api: {
         getSession: async ({ headers }: { headers: Headers }) => {
           const id = headers.get('x-user')
-          return id ? { user: { id }, session: { id: `${id}-1` } } : null
+          return id ? { user: { id, name: id }, session: { id: `${id}-1` } } : null
         },
       },
       handler: async () => Response.json({ handled: true }),
@@ -380,8 +381,8 @@ test('uses another copy for each presentation, also at once', async () => {
 test('changes a credential in one step, and reserves something for one client', async () => {
   const offer = await call('alice', 'POST', '/api/requests', { input: parties.createOffer() })
   await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})
-  const { storage } = createStores(db, 'alice')
-  const { storage: other } = createStores(db, 'bob')
+  const { storage } = createStores(db, 'alice', createKeyVault(db, undefined))
+  const { storage: other } = createStores(db, 'bob', createKeyVault(db, undefined))
   const [{ id } = { id: '' }] = await storage.listCredentials()
 
   await Promise.all(
