@@ -13,6 +13,7 @@ const parties = await createTestParties({
     return [await response.text()]
   },
 })
+parties.settings.refreshTokens = true
 
 const isMdoc = (format: string | undefined) => format === 'mdoc'
 const configurationId = (mdoc: boolean, attested: boolean): ConfigurationId =>

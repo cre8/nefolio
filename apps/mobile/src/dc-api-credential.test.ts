@@ -12,6 +12,7 @@ const credential: CredentialView = {
   claims: { birthdate: '1984-08-12', address: { locality: 'Köln' }, picture: 'x'.repeat(1000), nationalities: ['DE'] },
   claimLabels: [{ path: ['address', 'locality'], names: [{ name: 'City' }] }],
   unusedCopies: 1,
+  renewable: false,
   createdAt: 0,
 }
 

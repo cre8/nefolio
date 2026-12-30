@@ -23,6 +23,19 @@ failed. The user keeps the credential when the notification fails.
 Nothing is sent when the user declines an offer, as nothing was issued then, or deletes a credential later, as the
 wallet doesn't keep the access token.
 
+## Renewing credentials
+
+When the issuer returns a refresh token, the wallet can get new copies of the credential without an offer or signing in.
+The new copies replace the old ones, and can have other data in them.
+
+- **By itself**, when the overview is open and the credential expired or has no unused copy left. Each time that is tried
+  once. When it fails, the credential stays as it is.
+- **By hand**, with **Renew** in the details of the credential, which also shows why it failed.
+
+The token is bound to the key that the credential was received with (DPoP and wallet attestation), so the wallet keeps that
+key. It is stored unprotected, like the other keys. An issuer can learn from a renewal that the copies were used, but not
+where. Credentials from before the wallet kept refresh tokens have to be received again once.
+
 ## Trust
 
 The setting `TRUST_LISTS` has the URLs of Lists of Trusted Entities (ETSI TS 119 602), signed as a compact JWS, with

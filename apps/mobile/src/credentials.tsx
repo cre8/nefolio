@@ -6,11 +6,13 @@ import {
   FORMAT_NAMES,
   type Problem,
   problemOf,
+  takeDueForRenewal,
   unwrap,
 } from '@wallet/client'
 import ChevronDown from 'lucide-react-native/icons/chevron-down'
+import RefreshCw from 'lucide-react-native/icons/refresh-cw'
 import Trash2 from 'lucide-react-native/icons/trash-2'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Pressable, StyleSheet, View } from 'react-native'
 import { api } from './api.ts'
 import { CARD_HEADER, StoredCredentialCard } from './credential-card.tsx'
@@ -43,11 +45,27 @@ export function useProblems(): (id: string) => Problem | undefined {
   return (id) => problemOf(credentials.find((credential) => credential.id === id)?.validUntil, statuses[id])
 }
 
+/** Renews credentials that need it, when their issuer allows that. The user can still do it when this fails. */
+function useAutomaticRenewal(credentials: CredentialView[] = []) {
+  const queryClient = useQueryClient()
+  useEffect(() => {
+    const due = takeDueForRenewal(credentials)
+    if (due.length === 0) return
+    Promise.allSettled(due.map(({ id }) => unwrap(api.credentials[':id'].renew.$post({ param: { id } })))).then(
+      (results) => {
+        for (const result of results) if (result.status === 'rejected') console.warn('Not renewed:', result.reason)
+        return queryClient.invalidateQueries({ queryKey: ['credentials'] })
+      }
+    )
+  }, [credentials, queryClient])
+}
+
 export function Credentials() {
   const colors = useColors()
   const [openId, setOpenId] = useState<string>()
   const { data, error, isPending } = useCredentialList()
   const problem = useProblems()
+  useAutomaticRenewal(data)
   const open = data?.find(({ id }) => id === openId)
 
   if (isPending) return <View style={[styles.placeholder, { backgroundColor: colors.line }]} />
@@ -99,11 +117,16 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
     },
   })
 
+  const renew = useMutation({
+    mutationFn: () => unwrap(api.credentials[':id'].renew.$post({ param: { id: credential.id } })),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['credentials'] }),
+  })
+
   return (
     <Sheet
       title={name}
       onClose={onClose}
-      busy={remove.isPending}
+      busy={remove.isPending || renew.isPending}
       footer={
         confirming && (
           <>
@@ -125,7 +148,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
       <StoredCredentialCard credential={credential} problem={problem} />
       {description && <Text color="muted">{description}</Text>}
       <ProblemMessage problem={problem} />
-      <ErrorMessage error={remove.error} />
+      <ErrorMessage error={remove.error ?? renew.error} />
       <Panel>
         <Claims format={credential.format} claims={credential.claims} labels={credential.claimLabels} />
       </Panel>
@@ -151,6 +174,8 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
               credential.validUntil ? new Date(credential.validUntil).toLocaleString('en-GB') : 'No limit',
             ],
             ['Added', new Date(credential.createdAt).toLocaleString('en-GB')],
+            ['Renewed', credential.renewedAt ? new Date(credential.renewedAt).toLocaleString('en-GB') : 'Never'],
+            ['Can be renewed', credential.renewable ? 'Yes' : 'No'],
           ].map(([label, value]) => (
             <View key={label}>
               <Text size="sm" color="muted">
@@ -162,6 +187,13 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
             </View>
           ))}
       </Panel>
+      {!confirming && credential.renewable && (
+        <Row>
+          <Button variant="secondary" icon={RefreshCw} onPress={() => renew.mutate()} disabled={renew.isPending}>
+            {renew.isPending ? 'Renewing…' : 'Renew'}
+          </Button>
+        </Row>
+      )}
       {!confirming && (
         <Row>
           <Button variant="secondary" icon={Trash2} onPress={() => setConfirming(true)}>

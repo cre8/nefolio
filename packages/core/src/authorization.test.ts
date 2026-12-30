@@ -86,7 +86,10 @@ test.each(['pid', 'pid-mdoc'] as const)(
   'uses authorization details and identifiers for %s',
   async (configurationId) => {
     parties.settings.scopes = false
+    parties.settings.refreshTokens = true
     await wallet.completeAuthorization(await parties.signIn(await authorize({ configurationId })))
+    const [credential] = await wallet.listCredentials()
+    await wallet.renewCredential(credential?.id ?? '')
     expect(await wallet.listCredentials()).toHaveLength(1)
   }
 )

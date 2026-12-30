@@ -104,6 +104,74 @@ describe('issuance', () => {
   })
 })
 
+describe('renewal', () => {
+  const verify = async () => {
+    const { url } = await parties.createPresentationRequest()
+    return wallet.approve((await wallet.receiveRequest(url)).id)
+  }
+
+  test('gets new copies, more than once', async () => {
+    parties.settings.refreshTokens = true
+    await receivePid()
+    const [received] = await wallet.listCredentials()
+    expect(received).toMatchObject({ renewable: true, unusedCopies: 3 })
+    // The token is a secret of the server
+    expect(received).not.toHaveProperty('refresh')
+    // One is for the renewal
+    expect(stores.keyCount()).toBe(4)
+
+    for (let round = 0; round < 2; round++) {
+      await verify()
+      expect(await wallet.listCredentials()).toMatchObject([{ unusedCopies: 2 }])
+      const renewed = await wallet.renewCredential(received?.id ?? '')
+      expect(renewed).toMatchObject({ id: received?.id, createdAt: received?.createdAt, unusedCopies: 3 })
+      expect(renewed.renewedAt).toBeGreaterThan(0)
+    }
+    await verify()
+    expect(stores.keyCount()).toBe(4)
+    expect((await wallet.listHistory()).filter(({ renewed }) => renewed)).toHaveLength(2)
+    expect(parties.notifications.map(({ event }) => event)).toEqual(Array(3).fill('credential_accepted'))
+
+    await wallet.deleteCredential(received?.id ?? '')
+    expect(stores.keyCount()).toBe(0)
+  })
+
+  test('keeps the credential when the new one is not valid, and can be tried again', async () => {
+    parties.settings.refreshTokens = true
+    await receivePid()
+    const [before] = await wallet.listCredentials()
+    parties.faults.invalidSignature = true
+    await expect(wallet.renewCredential(before?.id ?? '')).rejects.toMatchObject({ code: 'issuer_error' })
+    expect(await wallet.listCredentials()).toEqual([before])
+    expect(stores.keyCount()).toBe(4)
+    expect(parties.notifications.at(-1)).toMatchObject({ event: 'credential_failure' })
+
+    // The issuer replaced the refresh token already
+    parties.faults.invalidSignature = false
+    await wallet.renewCredential(before?.id ?? '')
+    await verify()
+  })
+
+  test('says when the issuer does not allow it any more', async () => {
+    parties.settings.refreshTokens = true
+    await receivePid()
+    const [credential] = await wallet.listCredentials()
+    parties.settings.refreshTokens = false
+    await expect(wallet.renewCredential(credential?.id ?? '')).rejects.toThrow(
+      'does not renew this credential any more'
+    )
+    await verify()
+  })
+
+  test('needs a refresh token', async () => {
+    await receivePid()
+    const [credential] = await wallet.listCredentials()
+    expect(credential).toMatchObject({ renewable: false })
+    await expect(wallet.renewCredential(credential?.id ?? '')).rejects.toMatchObject({ code: 'unsupported' })
+    await expect(wallet.renewCredential('other')).rejects.toMatchObject({ code: 'request_not_found' })
+  })
+})
+
 describe('attestations', () => {
   const setUp = async ({ trusted = true, withProvider = true } = {}) => {
     const identity = await createWalletProviderIdentity()

@@ -5,7 +5,7 @@ import { createCallbacks, randomId, type WalletFetch } from './callbacks.ts'
 import { WalletError } from './error.ts'
 import type { CredentialFormats } from './format.ts'
 import { describeClaims, offered, presented, stored } from './history.ts'
-import { IssuanceFlow } from './issuance.ts'
+import { IssuanceFlow, keyIdsOf } from './issuance.ts'
 import { MdocFormat } from './mdoc.ts'
 import { PresentationFlow, type PresentationSelection, selectedOptions, userClaims } from './presentation.ts'
 import { SdJwtVcFormat } from './sd-jwt-vc.ts'
@@ -323,11 +323,32 @@ export class Wallet {
     return response.ok ? (response as unknown as Response) : undefined
   }
 
-  async deleteCredential(id: string): Promise<void> {
+  /** Gets new copies of a credential from its issuer, which can also have other data in them. */
+  async renewCredential(id: string): Promise<CredentialView> {
     const credential = (await this.storage.listCredentials()).find((credential) => credential.id === id)
+    if (!credential) throw new WalletError('request_not_found', 'The credential does not exist')
+    const renewed = await this.issuance.renew(credential)
+    const view = this.toView(renewed)
+    await this.log({
+      id: await randomId(this.crypto),
+      type: 'issuance',
+      renewed: true,
+      status: 'completed',
+      party: { identifier: view.credentialIssuer, name: view.issuerName, trust: view.trust },
+      credentials: [{ ...stored(view), claims: describeClaims(view.claims, view.claimLabels) }],
+    })
+    return view
+  }
+
+  async deleteCredential(id: string): Promise<void> {
+    const credentials = await this.storage.listCredentials()
+    const credential = credentials.find((credential) => credential.id === id)
     if (!credential) return
     await this.storage.deleteCredential(id)
-    await Promise.all(credential.copies.map(({ keyId }) => this.keys.delete(keyId)))
+    // Credentials of the same offer are renewed with the same key
+    const needed = new Set(credentials.filter((other) => other !== credential).flatMap(keyIdsOf))
+    const unneeded = keyIdsOf(credential).filter((keyId) => !needed.has(keyId))
+    await Promise.all(unneeded.map((keyId) => this.keys.delete(keyId)))
     const { credentialIssuer: identifier, issuerName: name, trust } = credential
     await this.log({
       id: await randomId(this.crypto),
@@ -347,10 +368,11 @@ export class Wallet {
     return request
   }
 
-  private toView({ copies, claims, ...credential }: StoredCredential): CredentialView {
+  private toView({ copies, claims, refresh, ...credential }: StoredCredential): CredentialView {
     return {
       ...credential,
       claims: userClaims({ format: credential.format, claims }),
+      renewable: refresh !== undefined,
       unusedCopies: copies.filter(({ uses }) => uses === 0).length,
       validUntil: this.formats[credential.format].inspect(copies[0]?.encoded ?? '').validUntil?.getTime(),
     }

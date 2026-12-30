@@ -16,8 +16,8 @@ noted otherwise.
 | ✅  | Wallet and key attestations                 | They claim what the issuer asks for, see [Attestations](protocols.md#attestations)                                                           |
 | ✅  | Batches                                     | Up to 5 copies                                                                                                                               |
 | ✅  | Notifications                               | `credential_accepted` and `credential_failure`, see [Notifications](protocols.md#notifications)                                              |
-| ⚠️  | Used-up copies                              | The copy that was used least is used again, so verifiers could recognize it                                                                  |
-| ❌  | Refresh tokens                              | The wallet doesn't keep them. When a credential expires or its copies are used up, get it again from the issuer                              |
+| ✅  | Refresh tokens                              | Get new copies of a credential, see [Renewing credentials](protocols.md#renewing-credentials)                                                |
+| ⚠️  | Used-up copies                              | Renewed when the issuer allows it. Otherwise the copy that was used least is used again, so verifiers could recognize it                     |
 | ❌  | Notification `credential_deleted`           | Deleting a credential works, but the issuer isn't told                                                                                       |
 | ❌  | Deferred issuance                           |                                                                                                                                              |
 | ❌  | Encrypted credential requests and responses |                                                                                                                                              |

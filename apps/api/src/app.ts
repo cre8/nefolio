@@ -124,6 +124,7 @@ export function createApp(options: AppOptions) {
       await c.var.wallet.deleteCredential(c.req.param('id'))
       return c.body(null, 204)
     })
+    .post('/credentials/:id/renew', async (c) => c.json(await c.var.wallet.renewCredential(c.req.param('id'))))
     .get('/credentials/statuses', async (c) => c.json(await c.var.wallet.credentialStatuses()))
     // Not loaded from the issuer by the browser, as the issuer would then see when a user opens the wallet
     .get('/credentials/:id/image', async (c) => {

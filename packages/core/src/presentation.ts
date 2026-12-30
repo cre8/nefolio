@@ -362,8 +362,12 @@ export class PresentationFlow {
         }),
       ]
       // Before it is sent: the verifier can have received the copy even when the response fails
-      copy.uses++
-      await storage.saveCredential(credential)
+      // It can have been renewed since it was read
+      const current = (await storage.listCredentials()).find(({ id }) => id === credential.id)
+      const used = current?.copies.find(({ keyId }) => keyId === copy.keyId)
+      if (!current || !used) throw new WalletError('request_not_found', 'The credential just changed. Try it again')
+      used.uses++
+      await storage.saveCredential(current)
     }
 
     return this.submit(pending, { vp_token: vpToken })

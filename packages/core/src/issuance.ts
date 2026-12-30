@@ -26,6 +26,7 @@ import type {
   KeyRef,
   KeyStore,
   PendingRequest,
+  RefreshGrant,
   StoredCredential,
   TrustPolicy,
   WalletCrypto,
@@ -275,7 +276,7 @@ export class IssuanceFlow {
     })
   }
 
-  /** `instanceKey` and the keys that no credential is bound to are deleted, also when it fails. */
+  /** The keys that no credential needs are deleted, also when it fails. */
   private async receiveCredentials(
     { offer, issuerMetadata, view }: Offer,
     instanceKey: KeyRef,
@@ -304,7 +305,7 @@ export class IssuanceFlow {
         for (const granted of grantedCredentials(offer, token)) {
           const response: Received = { token }
           received.push(response)
-          response.credential = await this.retrieve({
+          const credential = await this.retrieve({
             issuerMetadata,
             issuerName: view.issuer.name,
             ...granted,
@@ -314,6 +315,19 @@ export class IssuanceFlow {
               response.notificationId = notification_id
             },
           })
+          const { refresh_token: refreshToken } = token.accessTokenResponse
+          response.credential =
+            refreshToken && authorizationServer
+              ? {
+                  ...credential,
+                  refresh: {
+                    token: refreshToken,
+                    authorizationServer: authorizationServer.issuer,
+                    ...granted,
+                    instanceKey,
+                  },
+                }
+              : credential
           credentials.push(response.credential)
         }
       })
@@ -329,9 +343,102 @@ export class IssuanceFlow {
       throw error
     } finally {
       // After the notifications, which are signed with the instance key
-      const used = new Set([...saved].flatMap(({ copies }) => copies.map(({ keyId }) => keyId)))
+      const used = new Set([...saved].flatMap(keyIdsOf))
       await Promise.all(createdKeys.filter(({ keyId }) => !used.has(keyId)).map(({ keyId }) => keys.delete(keyId)))
     }
+  }
+
+  /** Replaces the copies of a credential with new ones, and its data with what the issuer has now. */
+  async renew(credential: StoredCredential): Promise<StoredCredential> {
+    const { client, keys, storage } = this.options
+    const { refresh, id, createdAt, issuerName } = credential
+    if (!refresh) throw new WalletError('unsupported', 'The issuer does not let the wallet renew this credential')
+    const { configurationId, instanceKey } = refresh
+
+    const issuerMetadata = await withErrorCode('issuer_error', 'The issuer could not be reached', () =>
+      client.resolveIssuerMetadata(credential.credentialIssuer)
+    )
+    const token = await this.refreshAccessToken(refresh, issuerMetadata)
+    const refreshToken = token.accessTokenResponse.refresh_token ?? refresh.token
+    // At once, as the previous one can be invalid now, even if the rest fails
+    for (const other of await storage.listCredentials()) {
+      if (other.refresh?.instanceKey.keyId !== instanceKey.keyId || other.refresh.token === refreshToken) continue
+      await storage.saveCredential({ ...other, refresh: { ...other.refresh, token: refreshToken } })
+    }
+
+    const createdKeys: KeyRef[] = []
+    const response: Received = { token }
+    const saved = new Set<StoredCredential>()
+    try {
+      const granted = grantedCredentials({ credential_configuration_ids: [configurationId] }, token)
+      const { credentialIdentifier = refresh.credentialIdentifier } =
+        granted.find((grant) => grant.credentialIdentifier === refresh.credentialIdentifier) ?? granted[0] ?? {}
+      const issued = await withErrorCode('issuer_error', 'The credential could not be renewed', () =>
+        this.retrieve({
+          issuerMetadata,
+          issuerName,
+          configurationId,
+          credentialIdentifier,
+          token,
+          createKey: async () => {
+            const key = await keys.create()
+            createdKeys.push(key)
+            return key
+          },
+          onResponse: ({ notification_id }) => {
+            response.notificationId = notification_id
+          },
+        })
+      )
+      // The user can have deleted it by now
+      const previous = (await storage.listCredentials()).find((credential) => credential.id === id)
+      if (!previous) throw new WalletError('request_not_found', 'The credential was deleted')
+      const renewed: StoredCredential = {
+        ...issued,
+        id,
+        createdAt,
+        renewedAt: Date.now(),
+        refresh: { ...refresh, credentialIdentifier, token: refreshToken },
+      }
+      response.credential = renewed
+      await storage.saveCredential(renewed)
+      saved.add(renewed)
+      await this.notify(issuerMetadata, [response], saved)
+      await Promise.all(previous.copies.map(({ keyId }) => keys.delete(keyId)))
+      return renewed
+    } catch (error) {
+      const reason = error instanceof WalletError ? error.message : 'The credential could not be saved'
+      if (saved.size === 0) await this.notify(issuerMetadata, [response], saved, reason)
+      throw error
+    } finally {
+      const used = new Set([...saved].flatMap(keyIdsOf))
+      await Promise.all(createdKeys.filter(({ keyId }) => !used.has(keyId)).map(({ keyId }) => keys.delete(keyId)))
+    }
+  }
+
+  private refreshAccessToken(
+    { token, authorizationServer: issuer, instanceKey }: RefreshGrant,
+    { authorizationServers }: IssuerMetadataResult
+  ): Promise<AccessToken> {
+    return withErrorCode('issuer_error', 'The credential could not be renewed', async () => {
+      const authorizationServer = authorizationServers.find((server) => server.issuer === issuer)
+      if (!authorizationServer) throw new Error(`The issuer no longer uses the authorization server '${issuer}'`)
+      const callbacks = await this.authenticatedCallbacks(authorizationServer, instanceKey)
+      try {
+        const response = await new Oauth2Client({ callbacks }).retrieveRefreshTokenAccessToken({
+          authorizationServerMetadata: authorizationServer,
+          refreshToken: token,
+          dpop: this.dpopFor(authorizationServer, instanceKey),
+        })
+        return { ...response, authorizationServer: issuer }
+      } catch (error) {
+        const { error: code, error_description: reason } =
+          error instanceof Oauth2ClientErrorResponseError ? error.errorResponse : {}
+        if (code !== 'invalid_grant') throw error
+        const message = 'The issuer does not renew this credential any more. Get it again from the issuer'
+        throw new WalletError('issuer_error', reason ? `${message} (${reason})` : message, { cause: error })
+      }
+    })
   }
 
   /** Tells the issuer what became of the credentials it issued. That is only a courtesy, so it never fails. */
@@ -391,13 +498,19 @@ export class IssuanceFlow {
     }).supported
   }
 
-  /** A client that sends a wallet attestation, when the authorization server supports it. */
   private async authenticatedClient(
+    ...options: Parameters<IssuanceFlow['authenticatedCallbacks']>
+  ): Promise<Openid4vciClient> {
+    return new Openid4vciClient({ callbacks: await this.authenticatedCallbacks(...options) })
+  }
+
+  /** They send a wallet attestation, when the authorization server supports it. */
+  private async authenticatedCallbacks(
     authorizationServer: AuthorizationServerMetadata | undefined,
     instanceKey: KeyRef
-  ): Promise<Openid4vciClient> {
-    const { callbacks, client, clientId, provider } = this.options
-    if (!provider || !authorizationServer || !this.usesWalletAttestation(authorizationServer)) return client
+  ): Promise<ReturnType<typeof createCallbacks>> {
+    const { callbacks, clientId, provider } = this.options
+    if (!provider || !authorizationServer || !this.usesWalletAttestation(authorizationServer)) return callbacks
 
     const challenge = authorizationServer.challenge_endpoint
       ? await new Oauth2Client({ callbacks }).requestClientAttestationChallenge({
@@ -405,16 +518,14 @@ export class IssuanceFlow {
         })
       : undefined
     const signJws: CallbackContext['signJws'] = (_, input) => callbacks.signJws(signerFor(instanceKey), input)
-    return new Openid4vciClient({
-      callbacks: {
-        ...callbacks,
-        clientAuthentication: clientAuthenticationClientAttestationJwt({
-          clientAttestationJwt: await provider.attestWallet({ clientId, publicJwk: instanceKey.publicJwk }),
-          challenge: challenge?.challenge,
-          callbacks: { generateRandom: callbacks.generateRandom, signJws },
-        }),
-      },
-    })
+    return {
+      ...callbacks,
+      clientAuthentication: clientAuthenticationClientAttestationJwt({
+        clientAttestationJwt: await provider.attestWallet({ clientId, publicJwk: instanceKey.publicJwk }),
+        challenge: challenge?.challenge,
+        callbacks: { generateRandom: callbacks.generateRandom, signJws },
+      }),
+    }
   }
 
   /** Proves to the issuer that the wallet has `keys`. */
@@ -534,6 +645,12 @@ export class IssuanceFlow {
   }
 }
 
+/** The keys that a credential needs. */
+export const keyIdsOf = ({ copies, refresh }: StoredCredential): string[] => [
+  ...copies.map(({ keyId }) => keyId),
+  ...(refresh ? [refresh.instanceKey.keyId] : []),
+]
+
 function authorizationServerFor({
   offer,
   issuerMetadata: { authorizationServers },
@@ -564,7 +681,7 @@ function requestedCredentials(offer: CredentialOfferObject, issuerMetadata: Issu
 
 /** What the token gives access to. An issuer that returns identifiers only accepts requests with those. */
 function grantedCredentials(
-  offer: CredentialOfferObject,
+  offer: Pick<CredentialOfferObject, 'credential_configuration_ids'>,
   { accessTokenResponse }: AccessToken
 ): { configurationId: string; credentialIdentifier?: string }[] {
   const details = (accessTokenResponse.authorization_details ?? []) as {

@@ -119,6 +119,21 @@ export interface StoredCredential {
   /** Not set for credentials from before the wallet kept it. */
   display?: CredentialDisplay[]
   claimLabels?: ClaimLabel[]
+  /** Set when it was renewed. */
+  renewedAt?: number
+  /** Set when the issuer lets the wallet renew it without the user. */
+  refresh?: RefreshGrant
+}
+
+/** What is needed to get new copies of a credential. Credentials of the same offer share the token and the key. */
+export interface RefreshGrant {
+  token: string
+  /** The issuer identifier of the authorization server. */
+  authorizationServer: string
+  configurationId: string
+  credentialIdentifier?: string
+  /** The token is bound to this key, which is also that of the wallet attestation. */
+  instanceKey: KeyRef
 }
 
 /** Those of OpenID4VP 1.0 Appendix A.1, without requests that are signed more than once. */
@@ -262,6 +277,9 @@ export interface CredentialView {
   claimLabels?: ClaimLabel[]
   /** In milliseconds. Not set when it doesn't expire. */
   validUntil?: number
+  renewedAt?: number
+  /** Whether `Wallet.renewCredential` can get new copies of it. */
+  renewable: boolean
 }
 
 export type ApproveResult =
@@ -286,6 +304,8 @@ export interface HistoryEntry {
   type: 'issuance' | 'presentation' | 'deletion'
   /** A presentation that failed can have been received nonetheless. */
   status: 'completed' | 'declined' | 'failed'
+  /** Set for an issuance that the user didn't start with an offer: the wallet got new copies of the credential. */
+  renewed?: boolean
   /** Why it failed. */
   reason?: string
   /** The issuer or the verifier. */

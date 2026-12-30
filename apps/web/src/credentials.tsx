@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { displayOf, FORMAT_NAMES, type Problem, problemOf, unwrap } from '@wallet/client'
+import { displayOf, FORMAT_NAMES, type Problem, problemOf, takeDueForRenewal, unwrap } from '@wallet/client'
 import type { CredentialStatus, CredentialView } from '@wallet/core'
-import { ChevronDown, Trash2 } from 'lucide-react'
+import { ChevronDown, RefreshCw, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from './api.ts'
 import { StoredCredentialCard } from './credential-card.tsx'
@@ -42,10 +42,26 @@ export function useProblems(): (id: string) => Problem | undefined {
   return (id) => problemOf(credentials.find((credential) => credential.id === id)?.validUntil, statuses[id])
 }
 
+/** Renews credentials that need it, when their issuer allows that. The user can still do it when this fails. */
+function useAutomaticRenewal(credentials: CredentialView[] = []) {
+  const queryClient = useQueryClient()
+  useEffect(() => {
+    const due = takeDueForRenewal(credentials)
+    if (due.length === 0) return
+    Promise.allSettled(due.map(({ id }) => unwrap(api.credentials[':id'].renew.$post({ param: { id } })))).then(
+      (results) => {
+        for (const result of results) if (result.status === 'rejected') console.warn('Not renewed:', result.reason)
+        return queryClient.invalidateQueries({ queryKey: ['credentials'] })
+      }
+    )
+  }, [credentials, queryClient])
+}
+
 export function Credentials() {
   const [openId, setOpenId] = useState<string>()
   const { data, error, isPending } = useCredentialList()
   const problem = useProblems()
+  useAutomaticRenewal(data)
   const open = data?.find(({ id }) => id === openId)
 
   if (isPending) return <div className="aspect-[1.586] animate-pulse rounded-2xl bg-line" />
@@ -94,11 +110,16 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
     },
   })
 
+  const renew = useMutation({
+    mutationFn: () => unwrap(api.credentials[':id'].renew.$post({ param: { id: credential.id } })),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['credentials'] }),
+  })
+
   return (
     <Sheet
       title={name}
       onClose={onClose}
-      busy={remove.isPending}
+      busy={remove.isPending || renew.isPending}
       footer={
         confirming && (
           <div className="space-y-3">
@@ -118,7 +139,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
       <StoredCredentialCard credential={credential} problem={problem} />
       {description && <p className="text-muted">{description}</p>}
       <ProblemMessage problem={problem} />
-      <ErrorMessage error={remove.error} />
+      <ErrorMessage error={remove.error ?? renew.error} />
       <Panel>
         <Claims format={credential.format} claims={credential.claims} labels={credential.claimLabels} />
       </Panel>
@@ -140,6 +161,8 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
                 credential.validUntil ? new Date(credential.validUntil).toLocaleString('en-GB') : 'No limit',
               ],
               ['Added', new Date(credential.createdAt).toLocaleString('en-GB')],
+              ['Renewed', credential.renewedAt ? new Date(credential.renewedAt).toLocaleString('en-GB') : 'Never'],
+              ['Can be renewed', credential.renewable ? 'Yes' : 'No'],
             ].map(([label, value]) => (
               <div key={label}>
                 <dt className="text-muted">{label}</dt>
@@ -152,6 +175,12 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
           </pre>
         </details>
       </Panel>
+      {!confirming && credential.renewable && (
+        <Button variant="secondary" onClick={() => renew.mutate()} disabled={renew.isPending}>
+          <RefreshCw size={18} className={renew.isPending ? 'animate-spin' : ''} />
+          {renew.isPending ? 'Renewing…' : 'Renew'}
+        </Button>
+      )}
       {!confirming && (
         <Button variant="secondary" onClick={() => setConfirming(true)}>
           <Trash2 size={18} />

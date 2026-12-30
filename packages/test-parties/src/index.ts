@@ -149,6 +149,7 @@ export async function createTestParties(options: TestPartiesOptions) {
   const authorizationRequests = new Map<string, Record<string, string>>()
   const authorizationCodes = new Map<string, { request: Record<string, string>; configurationId: ConfigurationId }>()
   const accessTokens = new Map<string, { jkt: string; configurationId: ConfigurationId; identifier?: string }>()
+  const refreshTokens = new Map<string, { jkt: string; configurationId: ConfigurationId; identifier?: string }>()
   const nonces = new Set<string>()
   /** The access token that each `notification_id` was issued with. */
   const notificationIds = new Map<string, string>()
@@ -177,6 +178,8 @@ export async function createTestParties(options: TestPartiesOptions) {
     pushedAuthorizationRequests: true,
     /** Let the wallet ask for a credential by scope. Otherwise it has to use `authorization_details`. */
     scopes: true,
+    /** Let the wallet renew credentials. */
+    refreshTokens: false,
     /** Without it the credentials belong to whoever has them. */
     keyBinding: true,
     /** How long credentials are valid. */
@@ -473,7 +476,7 @@ export async function createTestParties(options: TestPartiesOptions) {
         issuer: issuerUrl,
         token_endpoint: `${issuerUrl}/token`,
         response_types_supported: ['code'],
-        grant_types_supported: [PRE_AUTHORIZED_CODE_GRANT, 'authorization_code'],
+        grant_types_supported: ['refresh_token', PRE_AUTHORIZED_CODE_GRANT, 'authorization_code'],
         authorization_endpoint: `${issuerUrl}/authorize`,
         ...(settings.pushedAuthorizationRequests
           ? { pushed_authorization_request_endpoint: `${issuerUrl}/par`, require_pushed_authorization_requests: true }
@@ -556,6 +559,21 @@ export async function createTestParties(options: TestPartiesOptions) {
       const jkt = await authenticateWallet(c, `${issuerUrl}/token`)
       if (typeof jkt !== 'string') return jkt
       const accessToken = randomId()
+      const createRefreshToken = (grant: { jkt: string; configurationId: ConfigurationId; identifier?: string }) => {
+        if (!settings.refreshTokens) return {}
+        const refreshToken = randomId()
+        refreshTokens.set(refreshToken, grant)
+        return { refresh_token: refreshToken }
+      }
+
+      if (form.grant_type === 'refresh_token') {
+        const grant = refreshTokens.get(form.refresh_token ?? '')
+        if (!settings.refreshTokens || grant?.jkt !== jkt) return c.json({ error: 'invalid_grant' }, 400)
+        // Each can be used once
+        refreshTokens.delete(form.refresh_token ?? '')
+        accessTokens.set(accessToken, grant)
+        return c.json({ access_token: accessToken, token_type: 'DPoP', expires_in: 300, ...createRefreshToken(grant) })
+      }
 
       if (form.grant_type === 'authorization_code') {
         const grant = authorizationCodes.get(code)
@@ -576,6 +594,7 @@ export async function createTestParties(options: TestPartiesOptions) {
           access_token: accessToken,
           token_type: 'DPoP',
           expires_in: 300,
+          ...createRefreshToken({ jkt, configurationId, identifier }),
           ...(identifier
             ? {
                 authorization_details: [
@@ -595,8 +614,14 @@ export async function createTestParties(options: TestPartiesOptions) {
         return c.json({ error: 'invalid_grant' }, 400)
       }
       codes.delete(code)
-      accessTokens.set(accessToken, { jkt, configurationId: grant.configurationId })
-      return c.json({ access_token: accessToken, token_type: 'DPoP', expires_in: 300 })
+      const { configurationId } = grant
+      accessTokens.set(accessToken, { jkt, configurationId })
+      return c.json({
+        access_token: accessToken,
+        token_type: 'DPoP',
+        expires_in: 300,
+        ...createRefreshToken({ jkt, configurationId }),
+      })
     })
     .post('/issuer/nonce', (c) => {
       const nonce = randomId()

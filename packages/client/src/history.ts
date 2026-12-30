@@ -6,7 +6,7 @@ const TITLES = {
   deletion: { completed: 'Deleted', declined: 'Not deleted', failed: 'Not deleted' },
 }
 
-export const titleOf = ({ type, status }: HistoryEntry) => TITLES[type][status]
+export const titleOf = ({ type, status, renewed }: HistoryEntry) => (renewed ? 'Renewed' : TITLES[type][status])
 export const timeOf = ({ createdAt }: HistoryEntry) =>
   new Date(createdAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
 

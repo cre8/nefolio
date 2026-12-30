@@ -10,14 +10,14 @@ A cloud wallet to test EUDI issuers and verifiers with. It is built on the packa
 
 ## What it does
 
-- **Receive** SD-JWT VCs and ISO mdocs with OpenID4VCI 1.0, with a code or by signing in at the issuer
+- **Receive** SD-JWT VCs and ISO mdocs with OpenID4VCI 1.0, with a code or by signing in at the issuer, and renew them
 - **Present** them with OpenID4VP 1.0, after you saw the exact claims and confirmed with your passkey
 - **Check** issuers, verifiers and credentials against trust lists, registration certificates and status lists
 - **Look up** what you received, shared, declined and deleted
 - **Use it** in a browser, with a [Chrome extension](docs/browser-extension.md) and an [Android app](docs/android.md), which
   also open wallet links and answer the Digital Credentials API
 
-The main things that are missing are refresh tokens, deferred issuance, encrypted credential responses, transaction data,
+The main things that are missing are deferred issuance, encrypted credential responses, transaction data,
 proximity and an iPhone app. [What the wallet supports](docs/features.md) has the full list of what works and what doesn't.
 
 ## Run it
