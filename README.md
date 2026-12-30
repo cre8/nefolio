@@ -8,34 +8,17 @@ A cloud wallet to test EUDI issuers and verifiers with. It is built on the packa
 > **For testing only.** Private keys are stored unprotected in the database, and anyone who can open the app can create a
 > wallet. Don't put real credentials in it.
 
-## What works
+## What it does
 
-- Receive SD-JWT VCs and ISO mdocs with OpenID4VCI 1.0: pre-authorized code with transaction code, or by signing in at
-  the issuer, see [Signing in at an issuer](docs/protocols.md#signing-in-at-an-issuer). With DPoP, and batches of up to 5 copies
-- Identify itself to issuers with a wallet attestation, and attest its keys, see [Attestations](docs/protocols.md#attestations)
-- Present them with OpenID4VP 1.0: DCQL, `direct_post` and `direct_post.jwt`, unsigned (`redirect_uri`) and signed
-  (`x509_san_dns`, `x509_hash`) requests
-- Present a credential to an issuer that asks for it in place of signing in, such as a PID for a driving licence
-- Choose between credentials when a verifier accepts several, and only offer those of the issuers it trusts
-  (`trusted_authorities` with `aki` or `etsi_tl`)
-- Show credentials as their issuers design them, with names and labels in the language of the browser, and mark expired,
-  revoked and suspended ones. An offer shows the card and which data the credential will have
-- Check issuers and verifiers against trust lists, and what they registered, see [Trust](docs/protocols.md#trust)
-- Sign in with a passkey, scan or paste a request, and see the exact claims before they are shared
-- Confirm each presentation with the passkey. What it signs is bound to the request and to what you selected, so the server
-  only signs what you confirmed
-- Look up in the history what you received, shared, declined and deleted, and what failed. As the Architecture and Reference
-  Framework requires, it has which data was shared but not the values
-- On a computer, open wallet links and answer the Digital Credentials API with a Chrome extension, see
-  [Browser extension](docs/browser-extension.md)
-- On an Android phone, do the same with an app, see [Android app](docs/android.md)
+- **Receive** SD-JWT VCs and ISO mdocs with OpenID4VCI 1.0, with a code or by signing in at the issuer
+- **Present** them with OpenID4VP 1.0, after you saw the exact claims and confirmed with your passkey
+- **Check** issuers, verifiers and credentials against trust lists, registration certificates and status lists
+- **Look up** what you received, shared, declined and deleted
+- **Use it** in a browser, with a [Chrome extension](docs/browser-extension.md) and an [Android app](docs/android.md), which
+  also open wallet links and answer the Digital Credentials API
 
-## What doesn't work yet
-
-Proximity, an iPhone app, deferred issuance, encrypted credential
-responses, transaction data, getting new copies when they are used up, and telling the issuer that a credential was
-deleted. A request that needs one of the protocol features is rejected with a message. Credentials that are not bound to a
-key of the wallet are refused.
+The main things that are missing are refresh tokens, deferred issuance, encrypted credential responses, transaction data,
+proximity and an iPhone app. [What the wallet supports](docs/features.md) has the full list of what works and what doesn't.
 
 ## Run it
 
@@ -70,6 +53,7 @@ Passkeys and the camera need https, except on localhost.
 
 ## Documentation
 
+- [What the wallet supports](docs/features.md): what works and what is missing
 - [Deploy it to Cloudflare](docs/deploy.md): GitHub Actions, settings, another account
 - [Android app](docs/android.md): signing key, installation
 - [Browser extension](docs/browser-extension.md): installation, what it opens, limits

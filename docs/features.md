@@ -1,0 +1,62 @@
+# What the wallet supports
+
+✅ works, ⚠️ works in part, ❌ is missing. A request that needs something that is missing is refused with a message, unless
+noted otherwise.
+
+## Receiving credentials (OpenID4VCI 1.0)
+
+| | Feature | Notes |
+|---|---|---|
+| ✅ | SD-JWT VC, ISO mdoc | `dc+sd-jwt`, also under its former name `vc+sd-jwt`, and `mso_mdoc` |
+| ✅ | Pre-authorized code | With or without a transaction code |
+| ✅ | Authorization code | PKCE, pushed authorization requests, `scope` or `authorization_details`, see [Signing in at an issuer](protocols.md#signing-in-at-an-issuer) |
+| ✅ | Presentation in place of signing in | Such as a PID for a driving licence |
+| ✅ | DPoP | With a new key for each issuance |
+| ✅ | Proof types `jwt` and `attestation` | |
+| ✅ | Wallet and key attestations | They claim what the issuer asks for, see [Attestations](protocols.md#attestations) |
+| ✅ | Batches | Up to 5 copies |
+| ✅ | Notifications | `credential_accepted` and `credential_failure`, see [Notifications](protocols.md#notifications) |
+| ⚠️ | Used-up copies | The copy that was used least is used again, so verifiers could recognize it |
+| ❌ | Refresh tokens | The wallet doesn't keep them. When a credential expires or its copies are used up, get it again from the issuer |
+| ❌ | Notification `credential_deleted` | Deleting a credential works, but the issuer isn't told |
+| ❌ | Deferred issuance | |
+| ❌ | Encrypted credential requests and responses | |
+| ❌ | Starting at the wallet | There is no list of issuers: it always begins with an offer |
+| ❌ | Credentials without a key of the wallet | Refused, as anyone with a copy could use them |
+
+## Presenting credentials (OpenID4VP 1.0)
+
+| | Feature | Notes |
+|---|---|---|
+| ✅ | DCQL | With credential sets, claim sets, values and `trusted_authorities` (`aki`, `etsi_tl`) |
+| ✅ | Selective disclosure | You see the exact claims before they are shared |
+| ✅ | Response modes `direct_post`, `direct_post.jwt` | And `dc_api`, `dc_api.jwt` |
+| ✅ | Unsigned requests | `redirect_uri`. Refused with `REQUIRE_TRUSTED_VERIFIERS=true` |
+| ✅ | Signed requests | `x509_san_dns` and `x509_hash`. Other client identifier prefixes were not tested |
+| ✅ | Confirmation with the passkey | Bound to the request and to what you selected |
+| ⚠️ | Digital Credentials API | Presentations with OpenID4VP, with the [browser extension](browser-extension.md) or the [Android app](android.md). Not `org-iso-mdoc`, and not for receiving credentials |
+| ❌ | Several credentials for one query | `multiple` is ignored: one credential is shared |
+| ❌ | Transaction data | |
+| ❌ | Presentation Exchange | The predecessor of DCQL |
+| ❌ | Proximity (ISO 18013-5) | |
+
+## Trust and status
+
+| | Feature | Notes |
+|---|---|---|
+| ✅ | Trust lists | For issuers, verifiers and the signers of credentials, see [Trust](protocols.md#trust) |
+| ✅ | Registration certificates | With a warning when a party asks for or offers more than it registered |
+| ✅ | Status of credentials | Expired, revoked and suspended |
+| ❌ | Who signed a trust list | Not checked: whoever serves the URL decides who is trusted |
+| ❌ | Revoked access certificates and credential signers | Not checked |
+
+## The wallet itself
+
+| | Feature | Notes |
+|---|---|---|
+| ✅ | Web app, Chrome extension, Android app | With the same account and credentials |
+| ✅ | Design of the issuer | Logo, background image, colors, and labels in the language of the browser |
+| ✅ | History | What was received, shared, declined, deleted and what failed, without the values |
+| ⚠️ | Sign in with a passkey | One for each wallet: there is no backup passkey or other way to recover it |
+| ❌ | Protected keys | They are software keys, unprotected in the database |
+| ❌ | iPhone app | |
