@@ -1,0 +1,59 @@
+# Protocols and trust
+
+## Signing in at an issuer
+
+For an offer with the authorization code grant, or without any grant, the wallet opens the page of the issuer after the
+user approves the offer. The issuer returns the user to `/callback`, and the wallet receives the credential. The user has
+an hour for it, and can sign in to the wallet again when the issuer returns them to another browser.
+
+It uses PKCE, pushed authorization requests, `dpop_jkt`, the wallet attestation and the `iss` check when the issuer
+supports them. It asks for credentials by `scope`, or with `authorization_details` when one has no scope.
+
+Many issuers only accept clients they know. Register these there:
+
+- **Client ID**: `eudi-test-wallet`, or what you set as `CLIENT_ID`
+- **Redirect URI**: the origin of the wallet with `/callback`, such as `https://wallet.example/callback`
+
+## Trust
+
+The setting `TRUST_LISTS` has the URLs of Lists of Trusted Entities (ETSI TS 119 602), signed as a compact JWS, with
+spaces between them. Without it, the wallet uses the acceptance (test) lists of the European Commission. `none` trusts
+nobody. The settings of the wallet show what was loaded.
+
+For parties without a trust list, name the URL of a root certificate (PEM) and what it is for: `access=<url>`,
+`registration=<url>`, `pid=<url>` or `attestation=<url>`.
+
+- **Issuers and verifiers** are trusted when they identify themselves with an access certificate from an authority on a
+  list of WRPAC providers. For a verifier that is the certificate of a signed request, for an issuer that of its signed
+  metadata.
+- **Credentials** are trusted when their signer is on the list of PID providers for a PID, and on one of the lists of
+  Pub-EAA, EAA or mDL providers for anything else.
+- **Registration certificates** (ETSI TS 119 475) in `verifier_info` or `issuer_info` show the registered purpose, and a
+  warning when the party asks for or offers more than it registered. The wallet calls the party what it is called there. They have to be from a registrar on a list of WRPRC
+  providers, belong to the access certificate, and not be revoked.
+
+None of this blocks a request: the wallet shows the result, and the user decides. With `REQUIRE_TRUSTED_VERIFIERS=true`
+the wallet refuses verifiers that are not trusted. The lists are fetched every 6 hours,
+or after a minute when a certificate is not on them, and used until their `NextUpdate`.
+
+What is not checked: who signed a trust list, so whoever serves the configured URL decides who is trusted. Also not
+whether access certificates and credential signers are revoked, and whether access certificates follow their ETSI
+profile. An authority with certificates that rely on name constraints is not trusted.
+
+## Attestations
+
+The server is also the wallet provider: it attests its own wallets, with the claims of the EUDI technical specification
+[TS3](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications).
+
+- **Wallet attestation**: sent when the authorization server supports `attest_jwt_client_auth`. Each issuance uses a new
+  key, which is also the DPoP key.
+- **Key attestation**: sent when the credential requires it, in a `jwt` proof or as an `attestation` proof. It covers the
+  whole batch.
+
+An issuer that checks them has to trust the certificate of your server first. Download it in the settings of the wallet,
+or from `/api/wallet-provider/certificate.pem`. It is created on first use and kept in the database.
+
+The attestations say what the issuer wants to hear: the first `key_storage` and `user_authentication` level it accepts,
+although the keys are unprotected software keys. The status list they refer to never revokes anything. Issuers that only
+support `attest_jwt_client_auth_dpop` don't get a wallet attestation, and the wallet doesn't check that an access token is
+bound to its DPoP key.

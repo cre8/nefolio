@@ -44,7 +44,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # So that the server accepts the Android app that is signed with this key, see the README
+      # So that the server accepts the Android app that is signed with this key, see docs/android.md
       - name: Read the certificate of the Android app
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -60,7 +60,7 @@ jobs:
       - name: Build
         run: pnpm cf:build
         env:
-          # The settings of the deployed wallet, see the README
+          # The settings of the deployed wallet, see docs/deploy.md
           REQUIRE_TRUSTED_VERIFIERS: "true"
           TRUST_LISTS: >-
             https://trustlists-sandbox.eudihub.de/wrpac-provider.jwt

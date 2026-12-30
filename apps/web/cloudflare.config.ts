@@ -16,7 +16,7 @@ export default defineConfig({
     assets: { notFoundHandling: 'single-page-application', runWorkerFirst: ['/api/*', '/.well-known/*'] },
     observability: { enabled: true, traces: { enabled: true } },
     env: {
-      // To deploy to another account, replace the id with that of your database, see the README
+      // To deploy to another account, replace the id with that of your database, see docs/deploy.md
       DB: bindings.d1({ id: '5d736502-47aa-4556-97a4-1102ccb047e3', name: 'eudi-test-wallet' }),
       AUTH_SECRET: bindings.secret(),
       // URLs with spaces between them, or `none`. When empty, the test lists of the European Commission
