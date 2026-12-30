@@ -46,6 +46,7 @@ beforeEach(async () => {
     webUrl: origin,
     trustLists: [],
     signers: remote.signers,
+    checkSigner: remote.checkHealth,
     auth: createAuth({ db, secret: 'x'.repeat(32), webUrl: origin, enroll: remote.enroll }),
     fetch: async (url, init) => parties.app.fetch(new Request(String(url), init as RequestInit)),
   })
@@ -226,4 +227,25 @@ test('does not start with the keys of a wallet from before', async () => {
   const { userId } = await signUp('alice')
   await db.insert(holderKey).values({ id: 'old', userId, privateJwk: {} })
   await expect(checkHasNoKeys(db)).rejects.toThrow('use a new database')
+})
+
+test('says that it has a problem while the signer is down, but not that a restart would help', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  online = false
+  const health = await app.request('/api/health')
+  expect(health.status).toBe(503)
+  expect(await health.json()).toEqual({ status: 'unavailable', commit: null })
+  expect((await app.request('/api/health/live')).status).toBe(200)
+  expect(log).toHaveBeenCalledWith("The signer can't be used:", expect.any(Error))
+  log.mockRestore()
+})
+
+test('also has a problem when the signer has no database', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  await signerDb.run('DROP TABLE user')
+  const health = await signer.request('/health')
+  expect(health.status).toBe(503)
+  expect(await health.json()).toEqual({ status: 'unavailable' })
+  expect((await app.request('/api/health')).status).toBe(503)
+  log.mockRestore()
 })

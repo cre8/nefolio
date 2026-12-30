@@ -67,6 +67,9 @@ Deployments keep it. For a Node.js server, set it in `apps/api/.env`.
   you run `pnpm cf:deploy`.
 - `/api/health` returns the commit that is deployed, and the settings show it next to that of the web app. For that,
   set `COMMIT=$(git rev-parse HEAD)` when you run `pnpm cf:deploy`.
+- The [limits](docker.md#limits) for each user and address are counted by each isolate for itself, so they are higher than there
+  and only slow down a single client. For a strict limit, add a
+  [rate limiting rule](https://developers.cloudflare.com/waf/rate-limiting-rules/).
 - The free plan allows 10 ms of CPU time per request. If requests fail with error 1102, that is too little.
 
 ## Run the Worker locally

@@ -8,7 +8,7 @@ import {
 } from '@wallet/test-parties'
 import { eq } from 'drizzle-orm'
 import { decodeProtectedHeader } from 'jose'
-import { beforeEach, expect, test } from 'vitest'
+import { beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import { createAndroidApp } from './android.ts'
 import { createApp } from './app.ts'
 import { type Auth, createAuth } from './auth.ts'
@@ -541,6 +541,46 @@ test('says which commit is deployed', async () => {
     status: 200,
     body: { status: 'ok', commit: '0123456' },
   })
+})
+
+test('has a problem without a database', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  await db.run('PRAGMA foreign_keys = OFF')
+  await db.run('DROP TABLE user')
+  expect(await call(undefined, 'GET', '/api/health')).toEqual({
+    status: 503,
+    body: { status: 'unavailable', commit: '0123456' },
+  })
+  expect(await call(undefined, 'GET', '/api/health/live')).toMatchObject({ status: 503 })
+  log.mockRestore()
+})
+
+test('limits what a user can make the wallet request, and nobody else', async () => {
+  // However long the requests take
+  vi.useFakeTimers({ toFake: ['Date'] })
+  onTestFinished(() => void vi.useRealTimers())
+  const receive = (userId: string) => call(userId, 'POST', '/api/requests', { input: 'not a link' })
+  for (let count = 0; count < 60; count++) expect(await receive('alice')).toMatchObject({ status: 400 })
+  expect(await receive('alice')).toEqual({
+    status: 429,
+    body: { error: 'too_many_requests', message: 'Too many requests. Try again in 1 s' },
+  })
+  const approval = await app.request('/api/requests/x/approve', { method: 'POST', headers: { 'x-user': 'alice' } })
+  expect(approval.status).toBe(429)
+  expect(approval.headers.get('Retry-After')).toBe('1')
+
+  // The clients can still show the credentials
+  expect(await call('alice', 'GET', '/api/credentials')).toMatchObject({ status: 200 })
+  expect(await receive('bob')).toMatchObject({ status: 400 })
+})
+
+test('refuses a body that is too large', async () => {
+  expect(await call('alice', 'POST', '/api/requests', { input: 'x'.repeat(1024 * 1024) })).toEqual({
+    status: 413,
+    body: { error: 'too_large', message: 'The request is too large' },
+  })
+  // The largest input, with characters that take three bytes
+  expect(await call('alice', 'POST', '/api/requests', { input: '€'.repeat(100_000) })).toMatchObject({ status: 400 })
 })
 
 test('does not let other websites frame the wallet or run code in it', async () => {

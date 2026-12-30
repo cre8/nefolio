@@ -129,7 +129,11 @@ const COMMIT: string = import.meta.env.VITE_COMMIT
 
 /** The browser keeps the web app, so it can be older than the server. */
 function Version() {
-  const { data, error } = useQuery({ queryKey: ['health'], queryFn: () => unwrap(api.health.$get()) })
+  const { data, error } = useQuery({
+    queryKey: ['health'],
+    // It says so too when the server has a problem, so with an error status
+    queryFn: async () => (await api.health.$get()).json(),
+  })
   return (
     <Panel>
       <h3 className="font-semibold">Version</h3>

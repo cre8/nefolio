@@ -50,6 +50,7 @@ ARG COMMIT=""
 ENV PORT=3000 DATABASE_URL=file:/data/wallet.db COMMIT=$COMMIT
 COPY --from=web /app/apps/web/dist ./apps/web/dist
 EXPOSE 3000
+# Not `/api/health`, which also fails when the signer is down. What restarts an unhealthy container must leave this one alone
 HEALTHCHECK --interval=30s --start-interval=1s --start-period=20s \
-  CMD ["node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+  CMD ["node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/api/health/live').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 CMD ["node", "apps/api/src/main.ts"]

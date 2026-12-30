@@ -18,6 +18,8 @@ A client sends a request to `POST /api/requests`, shows what comes back, and the
 client uses the same API. For the Digital Credentials API, send the request to `POST /api/requests/dc-api` with the origin that
 the operating system reports, and return the `response` that `approve` gives.
 
+Errors have a `message` for the user. With the status 429 there is a `Retry-After`, see [Limits](docker.md#limits).
+
 The Android app and the extension are [released by hand](android.md#release-it), apart from the server, and people update them
 late. So a change to the API has to keep working with the latest release of both.
 

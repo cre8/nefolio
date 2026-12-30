@@ -21,6 +21,8 @@ services:
         COMMIT: ${COMMIT:-}
     depends_on:
       signer: { condition: service_healthy }
+    # Longer than STOP_WITHIN_MS in apps/api/src/main.ts, so that an issuance can finish
+    stop_grace_period: 60s
     # Only on this computer. Others reach it through the proxy below, or your own
     ports: ["127.0.0.1:${WALLET_PORT:-8480}:3000"]
     networks: [public, signer]
@@ -38,6 +40,8 @@ services:
       CLIENT_ID: ${CLIENT_ID:-}
       ANDROID_CERT_SHA256: ${ANDROID_CERT_SHA256:-}
       SENTRY_DSN: ${SENTRY_DSN:-}
+      # One, as only the proxy below or your own can reach the port. It must add the client to X-Forwarded-For
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-1}
 
   signer:
     <<: *hardened
@@ -45,6 +49,8 @@ services:
     build:
       context: .
       target: signer
+    # Compose stops it after the wallet, which may still need it. It waits for up to 10 seconds by itself
+    stop_grace_period: 15s
     # Without a port and without access to the internet
     networks: [signer]
     volumes: ["signer-data:/data"]

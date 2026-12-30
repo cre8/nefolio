@@ -6,6 +6,7 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { fromBase64, toBase64 } from './base64.ts'
+import { createDatabaseCheck } from './health.ts'
 import { createKeyVault } from './key-vault.ts'
 import { type Database, passkey, user } from './schema.ts'
 import { createLocalSigners, type LocalSignerOptions } from './signers.ts'
@@ -80,6 +81,7 @@ export interface SignerAppOptions extends Omit<LocalSignerOptions, 'vault'> {
 export function createSignerApp({ token, keyEncryptionSecret, ...options }: SignerAppOptions) {
   const { db } = options
   const signers = createLocalSigners({ ...options, vault: createKeyVault(db, keyEncryptionSecret) })
+  const checkDatabase = createDatabaseCheck(db)
   const approvals = new Map<string, { userId: string; approved: ApprovedPresentation; expiresAt: number }>()
 
   /** The API has other ids for them. */
@@ -133,7 +135,10 @@ export function createSignerApp({ token, keyEncryptionSecret, ...options }: Sign
       console.error(error)
       return c.json({ error: 'server_error' }, 500)
     })
-    .get('/health', (c) => c.json({ status: 'ok' }))
+    .get('/health', async (c) => {
+      const healthy = await checkDatabase()
+      return c.json({ status: healthy ? 'ok' : 'unavailable' }, healthy ? 200 : 503)
+    })
     .post('/users/:userId', bodyLimit({ maxSize: MAX_BYTES }), async (c) => {
       const sent = c.req.header('authorization') ?? ''
       // As hashes, which have the same length

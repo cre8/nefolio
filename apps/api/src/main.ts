@@ -1,4 +1,3 @@
-import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
 import * as Sentry from '@sentry/node'
 import { setGlobalConfig } from '@wallet/core'
@@ -8,11 +7,20 @@ import { createAndroidApp } from './android.ts'
 import { createApp } from './app.ts'
 import { createAuth } from './auth.ts'
 import { parseCatalogs } from './catalog.ts'
+import { clientAddress } from './client-address.ts'
 import { openDatabase } from './db.ts'
+import { createRateLimits } from './rate-limits.ts'
 import { checkHasNoKeys, createRemoteSigners } from './remote-signer.ts'
 import { createSafeFetch } from './safe-fetch.ts'
+import { type NodeEnv, serve } from './serve.ts'
 import { parseTrustLists } from './trust.ts'
 import { readPage } from './web-app.ts'
+
+/**
+ * To receive a credential, the wallet asks the issuer for a token, a nonce and the credential, and each of them can take 15
+ * seconds. `stop_grace_period` in compose.yaml has to be longer.
+ */
+const STOP_WITHIN_MS = 50_000
 
 const env = z
   .object({
@@ -30,6 +38,7 @@ const env = z
     ANDROID_CERT_SHA256: z.string().optional(),
     COMMIT: z.string().optional(),
     SENTRY_DSN: z.string().optional(),
+    TRUSTED_PROXIES: z.coerce.number().int().min(0).default(0),
     ALLOW_LOCAL_PARTIES: z.stringbool().default(false),
   })
   .parse(process.env)
@@ -60,9 +69,14 @@ if (env.SIGNER_URL) {
   remote = createRemoteSigners({ db, url: env.SIGNER_URL, token: env.SIGNER_TOKEN })
 }
 
+const limits = createRateLimits()
 const app = createApp({
   db,
   signers: remote?.signers,
+  checkSigner: remote?.checkHealth,
+  limits,
+  clientAddress: ({ headers }, node) =>
+    clientAddress(headers, (node as NodeEnv).incoming.socket.remoteAddress, env.TRUSTED_PROXIES),
   webUrl: env.WEB_URL,
   keyEncryptionSecret: env.KEY_ENCRYPTION_SECRET,
   android,
@@ -79,6 +93,7 @@ const app = createApp({
     webUrl: env.WEB_URL,
     android,
     enroll: remote?.enroll,
+    limitNewWallets: limits.newWallets,
     reportError: Sentry.captureException,
   }),
   fetch: env.ALLOW_LOCAL_PARTIES ? (url, init) => fetch(url, init as RequestInit) : createSafeFetch(),
@@ -93,4 +108,14 @@ if (page) {
 }
 app.use('*', serveStatic({ root }))
 
-serve({ fetch: app.fetch, port: env.PORT }, () => console.log(`Wallet API on http://localhost:${env.PORT}`))
+serve({
+  fetch: app.fetch,
+  port: env.PORT,
+  stopWithinMs: STOP_WITHIN_MS,
+  onListen: () => console.log(`Wallet API on http://localhost:${env.PORT}`),
+  async onStop() {
+    db.$client.close()
+    // Sends the errors that were just reported
+    await Sentry.close(2000)
+  },
+})

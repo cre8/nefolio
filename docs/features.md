@@ -60,5 +60,6 @@ a message, unless noted otherwise.
 | ✅  | Uses of a credential                   | Each credential shows where it was shared                                                                                         |
 | ✅  | Sign in with a passkey                 | With backup passkeys, each added or removed after a confirmation with another one. There is no other way to recover a wallet      |
 | ✅  | Several clients at once                | Each presentation uses another copy, and only one client renews a credential                                                      |
+| ✅  | Limits against abuse                   | For each user and address, and for the size of what is received, see [Limits](docker.md#limits)                                   |
 | ⚠️  | Protected keys                         | Software keys, [encrypted](deploy.md#encrypt-the-keys) with a secret. The server can use them, unless they are [apart](docker.md) |
 | ❌  | iPhone app                             |                                                                                                                                   |

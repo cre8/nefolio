@@ -63,7 +63,8 @@ export function Credentials() {
   const open = data?.find(({ id }) => id === openId)
 
   if (isPending) return <View style={[styles.placeholder, { backgroundColor: colors.line }]} />
-  if (error) return <ErrorMessage error={error} />
+  // Cards that were loaded before stay, as the next try can work
+  if (!data) return <ErrorMessage error={error} />
   if (data.length === 0) {
     return (
       <View style={[styles.placeholder, styles.empty, { borderColor: colors.line }]}>

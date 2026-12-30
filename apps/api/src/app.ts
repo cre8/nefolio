@@ -9,15 +9,19 @@ import {
 } from '@wallet/core'
 import { webCrypto } from '@wallet/core/webcrypto'
 import { Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
 import { createMiddleware } from 'hono/factory'
 import { validator } from 'hono/validator'
 import { z } from 'zod'
 import type { AndroidApp } from './android.ts'
 import type { Auth } from './auth.ts'
 import { type CatalogCache, createCatalogs, type parseCatalogs } from './catalog.ts'
+import { CLIENT_ADDRESS_HEADER } from './client-address.ts'
+import { createDatabaseCheck } from './health.ts'
 import { createKeyVault, KeyVaultError } from './key-vault.ts'
 import { listPasskeys } from './passkeys.ts'
 import { createProvider } from './provider.ts'
+import { createRateLimits, type RateLimits, TooManyRequestsError } from './rate-limits.ts'
 import type { Database } from './schema.ts'
 import { securityHeaders } from './security-headers.ts'
 import { createSessions } from './sessions.ts'
@@ -35,6 +39,9 @@ const ERROR_STATUS: Record<WalletErrorCode, 400 | 403 | 404 | 409 | 422 | 502> =
   issuer_error: 502,
   verifier_error: 502,
 }
+
+/** The largest is a request with 100,000 characters, which can take several bytes each. */
+const MAX_BODY_BYTES = 1024 * 1024
 
 const zReceive = z.object({ input: z.string().trim().min(1).max(100_000) })
 /** The request that a website passed to the Digital Credentials API. The client reports which website that is. */
@@ -142,6 +149,12 @@ export interface AppOptions {
   keyEncryptionSecret?: string
   /** What signs, when it is not this server itself. See `remote-signer.ts`. */
   signers?: Signers
+  /** Whether that can be used. */
+  checkSigner?: () => Promise<boolean>
+  /** Who sent a request, as far as that can be believed. `env` is what the server passes to `fetch`. */
+  clientAddress?: (request: Request, env: unknown) => string | undefined
+  /** Set when an app only lives for one request. */
+  limits?: RateLimits
   fetch: WalletOptions['fetch']
   /** The `client_id` at issuers where the user signs in, for those that only accept registered clients. */
   clientId?: string
@@ -157,6 +170,8 @@ export function createApp(options: AppOptions) {
   const { db, auth, fetch, webUrl, android, clientId } = options
   const vault = createKeyVault(db, options.keyEncryptionSecret)
   const signers = options.signers ?? createLocalSigners({ db, vault, webUrl, android })
+  const checkDatabase = createDatabaseCheck(db)
+  const limits = options.limits ?? createRateLimits()
   const deleteKey = (userId: string, keyId: string) => signers(userId).signer.deleteKey(keyId)
   const provider = createProvider(vault, webUrl)
   const headers = Object.entries(securityHeaders(options.sentryDsn))
@@ -170,9 +185,21 @@ export function createApp(options: AppOptions) {
     user: { id: string; name: string }
     sessions: ReturnType<typeof createSessions>
   }
+  const takeFrom = (limit: keyof RateLimits, userId: string) => {
+    const retryAfter = limits[limit](userId)
+    if (retryAfter !== undefined) throw new TooManyRequestsError(retryAfter)
+  }
+  /** For what is limited further, as it makes the wallet send requests to others. */
+  const limited = (limit: keyof RateLimits) =>
+    createMiddleware<{ Variables: Variables }>(async (c, next) => {
+      takeFrom(limit, c.var.user.id)
+      await next()
+    })
+
   const withWallet = createMiddleware<{ Variables: Variables }>(async (c, next) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers })
     if (!session) return c.json({ error: 'unauthorized', message: 'Sign in first' }, 401)
+    takeFrom('api', session.user.id)
     const signer = signers(session.user.id)
     c.set('signer', signer)
     c.set('user', session.user)
@@ -210,13 +237,15 @@ export function createApp(options: AppOptions) {
       await c.var.wallet.deleteCredential(c.req.param('id'))
       return c.body(null, 204)
     })
-    .post('/credentials/:id/renew', async (c) => c.json(await c.var.wallet.renewCredential(c.req.param('id'))))
+    .post('/credentials/:id/renew', limited('background'), async (c) =>
+      c.json(await c.var.wallet.renewCredential(c.req.param('id')))
+    )
     .post('/deferred-credentials/check', async (c) => c.json(await c.var.wallet.checkDeferred()))
     .delete('/deferred-credentials/:id', async (c) => {
       await c.var.wallet.cancelDeferred(c.req.param('id'))
       return c.body(null, 204)
     })
-    .get('/credentials/statuses', async (c) => c.json(await c.var.wallet.credentialStatuses()))
+    .get('/credentials/statuses', limited('background'), async (c) => c.json(await c.var.wallet.credentialStatuses()))
     // Not loaded from the issuer by the browser, as the issuer would then see when a user opens the wallet
     .get('/credentials/:id/image', async (c) => {
       return imageResponse(await c.var.wallet.fetchImage(c.req.param('id'), c.req.query('url') ?? ''))
@@ -252,17 +281,17 @@ export function createApp(options: AppOptions) {
       return c.body(null, 204)
     })
     .get('/trust-lists', async (c) => c.json((await trust.states()).map(trustListView)))
-    .post('/trust-lists/check', async (c) => c.json((await trust.check()).map(trustListView)))
+    .post('/trust-lists/check', limited('requests'), async (c) => c.json((await trust.check()).map(trustListView)))
     .get('/catalogs', async (c) => c.json(await catalogs.list(describeWith(c.var.wallet))))
     .get('/catalogs/image', async (c) =>
       imageResponse(await catalogs.fetchImage(c.req.query('url') ?? '', describeWith(c.var.wallet)))
     )
     // A request is received, shown to the user, and then approved or declined. How it arrived, and how the
     // response is delivered, is up to the client: a scanned QR code, or the Digital Credentials API.
-    .post('/requests', json(zReceive), async (c) =>
+    .post('/requests', limited('requests'), json(zReceive), async (c) =>
       c.json(await c.var.wallet.receiveRequest(c.req.valid('json').input), 201)
     )
-    .post('/requests/dc-api', json(zReceiveDcApi), async (c) =>
+    .post('/requests/dc-api', limited('requests'), json(zReceiveDcApi), async (c) =>
       c.json(await c.var.wallet.receiveDcApiRequest(c.req.valid('json')), 201)
     )
     .get('/requests/:id/image', async (c) =>
@@ -276,7 +305,7 @@ export function createApp(options: AppOptions) {
       }
       return c.json(await c.var.signer.startConfirmation(request, c.req.valid('json')))
     })
-    .post('/requests/:id/approve', json(zApprove), async (c) =>
+    .post('/requests/:id/approve', limited('requests'), json(zApprove), async (c) =>
       c.json(await c.var.wallet.approve(c.req.param('id'), c.req.valid('json')))
     )
     .post('/requests/:id/decline', async (c) => {
@@ -284,7 +313,7 @@ export function createApp(options: AppOptions) {
       return c.body(null, 204)
     })
     // The user is back from the issuer
-    .post('/authorization-responses', json(zAuthorizationResponse), async (c) =>
+    .post('/authorization-responses', limited('requests'), json(zAuthorizationResponse), async (c) =>
       c.json(await c.var.wallet.completeAuthorization(c.req.valid('json').url))
     )
 
@@ -293,6 +322,10 @@ export function createApp(options: AppOptions) {
       .onError((error, c) => {
         if (error instanceof WalletError) {
           return c.json({ error: error.code, message: error.message }, ERROR_STATUS[error.code])
+        }
+        if (error instanceof TooManyRequestsError) {
+          c.header('Retry-After', String(error.retryAfter))
+          return c.json({ error: 'too_many_requests', message: error.message }, 429)
         }
         console.error(error)
         options.reportError?.(error)
@@ -307,7 +340,22 @@ export function createApp(options: AppOptions) {
           if (!c.res.headers.has(name)) c.header(name, value)
         }
       })
-      .get('/api/health', (c) => c.json({ status: 'ok', commit: options.commit?.slice(0, 7) || null }))
+      .use(
+        bodyLimit({
+          maxSize: MAX_BODY_BYTES,
+          onError: (c) => c.json({ error: 'too_large', message: 'The request is too large' }, 413),
+        })
+      )
+      .get('/api/health', async (c) => {
+        const healthy = (await Promise.all([checkDatabase(), options.checkSigner?.() ?? true])).every(Boolean)
+        const commit = options.commit?.slice(0, 7) || null
+        return c.json({ status: healthy ? 'ok' : 'unavailable', commit }, healthy ? 200 : 503)
+      })
+      // For what restarts the server when it is unhealthy. That doesn't help when only the signer is down
+      .get('/api/health/live', async (c) => {
+        const healthy = await checkDatabase()
+        return c.json({ status: healthy ? 'ok' : 'unavailable' }, healthy ? 200 : 503)
+      })
       .get('/.well-known/assetlinks.json', (c) => c.json(android?.assetLinks ?? []))
       // These are only for new wallets. `/api/passkeys` adds one to a wallet, and asks for a confirmation. `auth.ts` refuses
       // it too, whatever the path looks like
@@ -319,7 +367,16 @@ export function createApp(options: AppOptions) {
           return c.json({ error: 'signed_in', message: 'Sign out to create another wallet' }, 403)
         }
       )
-      .on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
+      .on(['GET', 'POST'], '/api/auth/*', async (c) => {
+        const headers = new Headers(c.req.raw.headers)
+        headers.delete(CLIENT_ADDRESS_HEADER)
+        const address = options.clientAddress?.(c.req.raw, c.env)
+        if (address) headers.set(CLIENT_ADDRESS_HEADER, address)
+        const response = await auth.handler(new Request(c.req.raw, { headers }))
+        // Better Auth has a format and a header of its own for these
+        if (response.status === 429) throw new TooManyRequestsError(Number(response.headers.get('x-retry-after')) || 60)
+        return response
+      })
       // For issuers, so without a session
       .get('/api/wallet-provider', (c) =>
         c.json({

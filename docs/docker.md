@@ -41,6 +41,38 @@ docker compose --profile https up -d
 If you have a proxy already, leave out `--profile https` and forward to `127.0.0.1:8480`. Passkeys are bound to the domain, so
 it can't be changed later on.
 
+Your proxy has to add the address of the client to `X-Forwarded-For`, as the wallet limits how many requests a client can send.
+Caddy and Traefik do, and nginx needs `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. If there is another proxy
+in front of it, such as a CDN, set `TRUSTED_PROXIES` in `.env` to how many there are in all. The number has to be right: when
+it is too high, clients can choose their address, and when it is too low, all of them share one. They also share one when
+Docker hides who connects, as it can with IPv6 or when it runs without root.
+
+## Health and restarts
+
+- `/api/health` is for monitoring. It answers with 503 when the database or the signer can't be used, and the log says why. The
+  result is kept for five seconds.
+- `/api/health/live` leaves out the signer, and the health check of the wallet container uses it. A restart of the wallet
+  doesn't bring the signer back, but would interrupt what users do. Without the signer they can still see their credentials.
+- Docker only shows that a container is unhealthy, and doesn't restart it. Podman can, with `--health-on-failure`. Both
+  start one again that exits.
+- When it is stopped, the wallet first finishes what it started, for up to 50 seconds, as a code of an issuer can only be used
+  once. Usually that takes no time. `stop_grace_period` in `compose.yaml` allows for it. Without Compose, set
+  `docker stop --time 60` or `podman stop --time 60`.
+
+## Limits
+
+They are in memory, so a restart resets them. A client that reaches one gets the status 429 and `Retry-After`.
+
+| For each              | At once | Then per minute | What                                                           |
+| --------------------- | ------- | --------------- | -------------------------------------------------------------- |
+| User                  | 1000    | 600             | All requests of a wallet                                       |
+| User                  | 60      | 60              | Receiving and approving requests, and checking the trust lists |
+| User                  | 300     | 120             | Renewing credentials, and asking whether they were revoked     |
+| Address (IPv6: a /64) | 60      | 1               | Starting to create a wallet                                    |
+
+Signing in has the limits of Better Auth. A request can have up to 1 MB. What the wallet loads from others is limited too: 2 MB
+for metadata, catalogs and web pages, 5 MB for an image, and 10 MB for a trust list.
+
 ## Update and back up
 
 ```bash

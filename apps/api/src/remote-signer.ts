@@ -1,6 +1,7 @@
 import { WalletError, type WalletErrorCode } from '@wallet/core'
 import { and, eq } from 'drizzle-orm'
 import { fromBase64, toBase64 } from './base64.ts'
+import { createHealthCheck } from './health.ts'
 import type { VerifiedPasskey } from './passkeys.ts'
 import { type Database, holderKey, passkey } from './schema.ts'
 import type { SignerCall } from './signer-app.ts'
@@ -81,6 +82,10 @@ export function createRemoteSigners({ db, url, token, fetch = globalThis.fetch }
 
   return {
     signers,
+    checkHealth: createHealthCheck('signer', async () => {
+      const response = await fetch(new Request(new URL('/health', url), { signal: AbortSignal.timeout(TIMEOUT_MS) }))
+      if (!response.ok) throw new Error(`It answered with status ${response.status}`)
+    }),
     /** For a new wallet, before it can be used. */
     enroll: async (userId: string, first: EnrolledPasskey) =>
       void (await call(userId, { method: 'enroll', passkey: first })),

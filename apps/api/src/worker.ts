@@ -7,6 +7,7 @@ import { createAndroidApp } from './android.ts'
 import { type AppOptions, createApp } from './app.ts'
 import { createAuth } from './auth.ts'
 import { type CatalogCache, parseCatalogs } from './catalog.ts'
+import { createRateLimits } from './rate-limits.ts'
 import * as schema from './schema.ts'
 import { parseTrustLists } from './trust.ts'
 
@@ -29,6 +30,7 @@ export interface Env {
 const TIMEOUT_MS = 15_000
 
 const catalogCache: CatalogCache = new Map()
+const limits = createRateLimits()
 
 /** Cloudflare itself blocks requests from a deployed Worker to internal addresses, so only https is left to check. */
 const publicFetch = (async (url: string | URL, init?: RequestInit) => {
@@ -63,8 +65,18 @@ const worker = {
       trustLists: parseTrustLists(env.TRUST_LISTS),
       catalogs: parseCatalogs(env.CATALOGS),
       catalogCache,
+      limits,
+      // Cloudflare sets it, whatever the client sends
+      clientAddress: ({ headers }) => headers.get('cf-connecting-ip') ?? undefined,
       // A request only gets here through a host name of this Worker, so the origin can be trusted
-      auth: createAuth({ db, secret: env.AUTH_SECRET, webUrl, android, reportError: Sentry.captureException }),
+      auth: createAuth({
+        db,
+        secret: env.AUTH_SECRET,
+        webUrl,
+        android,
+        limitNewWallets: limits.newWallets,
+        reportError: Sentry.captureException,
+      }),
       fetch: allowLocal ? localFetch : publicFetch,
     })
     return app.fetch(request)
