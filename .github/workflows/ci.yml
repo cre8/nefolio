@@ -30,6 +30,10 @@ jobs:
     needs: check
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # Shows the link on the run and under the deployments of the repository. The domain is set in apps/web/cloudflare.config.ts
+    environment:
+      name: production
+      url: https://nefolio.eudi-wallet.dev
     concurrency: deploy
     defaults:
       run:
