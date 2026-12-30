@@ -186,6 +186,9 @@ export type OpenId4VpDcApiProtocol = 'openid4vp-v1-signed' | 'openid4vp-v1-unsig
 /** The other one is for mdocs only (ISO/IEC TS 18013-7:2025 Annex C). */
 export type DcApiProtocol = OpenId4VpDcApiProtocol | 'org-iso-mdoc'
 
+/** For `navigator.credentials.create`: a website passes a credential offer to the wallet, instead of showing a link. */
+export type DcApiIssuanceProtocol = 'openid4vci-v1'
+
 /** One of the requests that a website passed to the Digital Credentials API. */
 export interface DcApiRequest {
   protocol: string
@@ -194,10 +197,16 @@ export interface DcApiRequest {
   origin: string
 }
 
-/** What the Digital Credentials API returns to the website. */
+/** What the Digital Credentials API returns to a website that asked for a presentation. */
 export type DcApiResponse =
   | { protocol: OpenId4VpDcApiProtocol; data: Record<string, unknown> }
   | { protocol: 'org-iso-mdoc'; data: { response: string } }
+
+/** The same for an offer. It only says that the wallet is done. The issuer knows from its own endpoints what it issued. */
+export interface DcApiIssuanceResponse {
+  protocol: DcApiIssuanceProtocol
+  data: Record<string, never>
+}
 
 /** A presentation that was requested with OpenID4VP, over a link or the Digital Credentials API. */
 export interface OpenId4VpRequest {
@@ -303,6 +312,8 @@ export interface OfferView {
   type: 'offer'
   id: string
   issuer: PartyView
+  /** The origin of the website that passed on the offer, when it used the Digital Credentials API. */
+  website?: string
   credentials: {
     configurationId: string
     name: string
@@ -405,6 +416,8 @@ export interface OfferResult {
   credentials: CredentialView[]
   /** Those that the issuer needs more time for. */
   deferred: DeferredView[]
+  /** Set when the offer came over the Digital Credentials API. The client has to return it to there. */
+  response?: DcApiIssuanceResponse
 }
 
 export interface DeferredView

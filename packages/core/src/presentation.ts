@@ -657,7 +657,7 @@ function encryptionJwk(request: OpenId4VpRequest['request']) {
 }
 
 /** The API only exists on https websites, and on this computer. */
-function isWebOrigin(origin: string): boolean {
+export function isWebOrigin(origin: string): boolean {
   if (!URL.canParse(origin)) return false
   const url = new URL(origin)
   return url.origin === origin && (url.protocol === 'https:' || url.hostname === 'localhost')

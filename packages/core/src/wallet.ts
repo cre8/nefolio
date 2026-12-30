@@ -6,7 +6,7 @@ import { createCallbacks, randomId, type WalletFetch } from './callbacks.ts'
 import { WalletError } from './error.ts'
 import type { CredentialFormats } from './format.ts'
 import { describeClaims, offered, presented, stored } from './history.ts'
-import { IssuanceFlow, type ReceivedCredentials } from './issuance.ts'
+import { ISSUANCE_PROTOCOL, IssuanceFlow, type ReceivedCredentials } from './issuance.ts'
 import { MdocFormat } from './mdoc.ts'
 import { isUnbound, PresentationFlow, type PresentationSelection, selectedOptions, userClaims } from './presentation.ts'
 import { SdJwtVcFormat } from './sd-jwt-vc.ts'
@@ -150,7 +150,8 @@ export class Wallet {
   /** The same for a request that a website passed to the Digital Credentials API. See `ApproveResult` for the response. */
   async receiveDcApiRequest(input: DcApiRequest): Promise<RequestView> {
     const base = { id: await randomId(this.crypto), createdAt: Date.now() }
-    const request = await this.presentation.receiveDcApi(input, base)
+    const flow = input.protocol === ISSUANCE_PROTOCOL ? this.issuance : this.presentation
+    const request = await flow.receiveDcApi(input, base)
     await this.storage.saveRequest(request)
     return request.view
   }
@@ -218,7 +219,13 @@ export class Wallet {
       })
     }
     for (const credential of deferred) await this.logDeferred(credential, { status: 'pending' })
-    return { type: 'offer', credentials: views, deferred: deferred.map(deferredView) }
+    return {
+      type: 'offer',
+      credentials: views,
+      deferred: deferred.map(deferredView),
+      // Only an offer over the Digital Credentials API has a website
+      ...(request.view.website && { response: { protocol: ISSUANCE_PROTOCOL, data: {} } }),
+    }
   }
 
   private async logFailure<T>({ view }: { view: OfferView }, action: () => Promise<T>): Promise<T> {

@@ -131,7 +131,7 @@ export const ErrorMessage = ({ error }: { error: Error | null }) =>
 export function Party(props: {
   label: string
   party: Omit<PartyView, 'signed'>
-  /** The origin of the website that asks, when that is known. */
+  /** The origin of the website that asks or offers, when that is known. */
   website?: string
 }) {
   const { label, party, website } = props
