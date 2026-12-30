@@ -1,5 +1,12 @@
 import type { RegistrationResponseJSON } from '@simplewebauthn/server'
-import { type TrustListState, Wallet, WalletError, type WalletErrorCode, type WalletOptions } from '@wallet/core'
+import {
+  type TrustListState,
+  Wallet,
+  WalletError,
+  type WalletErrorCode,
+  type WalletOptions,
+  type WalletStorage,
+} from '@wallet/core'
 import { webCrypto } from '@wallet/core/webcrypto'
 import { Hono } from 'hono'
 import { createMiddleware } from 'hono/factory'
@@ -7,13 +14,13 @@ import { validator } from 'hono/validator'
 import { z } from 'zod'
 import type { AndroidApp } from './android.ts'
 import type { Auth } from './auth.ts'
-import { createConfirmations } from './confirmation.ts'
 import { createKeyVault, KeyVaultError } from './key-vault.ts'
-import { createPasskeys } from './passkeys.ts'
+import { listPasskeys } from './passkeys.ts'
 import { createProvider } from './provider.ts'
 import type { Database } from './schema.ts'
 import { securityHeaders } from './security-headers.ts'
 import { createSessions } from './sessions.ts'
+import { createLocalSigners, type Signers, type UserSigner } from './signers.ts'
 import { createStores } from './stores.ts'
 import { createTrust } from './trust.ts'
 
@@ -128,6 +135,8 @@ export interface AppOptions {
   requireTrustedVerifiers?: boolean
   /** Encrypts the private keys in the database. Without it they are in there in the clear. */
   keyEncryptionSecret?: string
+  /** What signs, when it is not this server itself. See `remote-signer.ts`. */
+  signers?: Signers
   fetch: WalletOptions['fetch']
   /** The `client_id` at issuers where the user signs in, for those that only accept registered clients. */
   clientId?: string
@@ -142,34 +151,38 @@ export interface AppOptions {
 export function createApp(options: AppOptions) {
   const { db, auth, fetch, webUrl, android, clientId } = options
   const vault = createKeyVault(db, options.keyEncryptionSecret)
+  const signers = options.signers ?? createLocalSigners({ db, vault, webUrl, android })
+  const deleteKey = (userId: string, keyId: string) => signers(userId).signer.deleteKey(keyId)
   const provider = createProvider(vault, webUrl)
   const headers = Object.entries(securityHeaders(options.sentryDsn))
   const trust = createTrust({ db, urls: options.trustLists, fetch })
 
   type Variables = {
     wallet: Wallet
-    confirmations: ReturnType<typeof createConfirmations>
-    passkeys: ReturnType<typeof createPasskeys>
+    storage: WalletStorage
+    signer: UserSigner
+    user: { id: string; name: string }
     sessions: ReturnType<typeof createSessions>
   }
   const withWallet = createMiddleware<{ Variables: Variables }>(async (c, next) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers })
     if (!session) return c.json({ error: 'unauthorized', message: 'Sign in first' }, 401)
-    const own = { db, webUrl, android, userId: session.user.id }
-    const confirmations = createConfirmations(own)
-    c.set('confirmations', confirmations)
-    c.set('passkeys', createPasskeys({ ...own, userName: session.user.name }))
+    const signer = signers(session.user.id)
+    c.set('signer', signer)
+    c.set('user', session.user)
     c.set('sessions', createSessions({ db, userId: session.user.id, currentId: session.session.id }))
+    const { storage } = createStores(db, session.user.id, vault, deleteKey)
+    c.set('storage', storage)
     c.set(
       'wallet',
       new Wallet({
-        ...createStores(db, session.user.id, vault),
+        storage,
+        signer: signer.signer,
         crypto: webCrypto,
         fetch,
         provider,
         trust,
         requireTrustedVerifiers: options.requireTrustedVerifiers,
-        confirmPresentation: confirmations.verify,
         clientId: clientId || undefined,
         redirectUri: `${webUrl}/callback`,
       })
@@ -210,19 +223,19 @@ export function createApp(options: AppOptions) {
       await c.var.sessions.signOut(c.req.param('id'))
       return c.body(null, 204)
     })
-    .get('/passkeys', async (c) => c.json(await c.var.passkeys.list()))
+    .get('/passkeys', async (c) => c.json(await listPasskeys(db, c.var.user.id)))
     // Each change is confirmed with a passkey that the wallet already has
     .post('/passkeys/registration', json(zPasskeyName), async (c) =>
-      c.json(await c.var.passkeys.startAdding(c.req.valid('json').name))
+      c.json(await c.var.signer.passkeys.startAdding({ name: c.req.valid('json').name, userName: c.var.user.name }))
     )
     .post('/passkeys', json(zAddPasskey), async (c) => {
       const { name, registration, confirmation } = c.req.valid('json')
-      await c.var.passkeys.add(name, registration as RegistrationResponseJSON, confirmation)
+      await c.var.signer.passkeys.add(name, registration as RegistrationResponseJSON, confirmation)
       return c.body(null, 204)
     })
-    .post('/passkeys/:id/removal', async (c) => c.json(await c.var.passkeys.startRemoving(c.req.param('id'))))
+    .post('/passkeys/:id/removal', async (c) => c.json(await c.var.signer.passkeys.startRemoving(c.req.param('id'))))
     .post('/passkeys/:id/remove', json(zRemovePasskey), async (c) => {
-      await c.var.passkeys.remove(c.req.param('id'), c.req.valid('json').confirmation)
+      await c.var.signer.passkeys.remove(c.req.param('id'), c.req.valid('json').confirmation)
       return c.body(null, 204)
     })
     .get('/trust-lists', async (c) => c.json((await trust.states()).map(trustListView)))
@@ -239,9 +252,13 @@ export function createApp(options: AppOptions) {
       imageResponse(await c.var.wallet.fetchOfferImage(c.req.param('id'), c.req.query('url') ?? ''))
     )
     // The user confirms with a passkey what they are about to share
-    .post('/requests/:id/confirmation', json(zSelection), async (c) =>
-      c.json(await c.var.confirmations.start(c.req.param('id'), c.req.valid('json')))
-    )
+    .post('/requests/:id/confirmation', json(zSelection), async (c) => {
+      const request = await c.var.storage.getRequest(c.req.param('id'))
+      if (request?.type !== 'presentation') {
+        throw new WalletError('request_not_found', 'The request expired or was already handled')
+      }
+      return c.json(await c.var.signer.startConfirmation(request, c.req.valid('json')))
+    })
     .post('/requests/:id/approve', json(zApprove), async (c) =>
       c.json(await c.var.wallet.approve(c.req.param('id'), c.req.valid('json')))
     )

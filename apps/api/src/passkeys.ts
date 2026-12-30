@@ -16,35 +16,44 @@ import {
   notConfirmed,
   parseTransports,
 } from './confirmation.ts'
-import { passkey } from './schema.ts'
+import { type Database, passkey } from './schema.ts'
+
+/** What is known of a new passkey once its registration was verified. */
+export type VerifiedPasskey = Pick<
+  typeof passkey.$inferSelect,
+  'credentialID' | 'publicKey' | 'counter' | 'deviceType' | 'backedUp' | 'transports' | 'aaguid'
+>
+
+const passkeysOf = (db: Database, userId: string) =>
+  db.select().from(passkey).where(eq(passkey.userId, userId)).orderBy(asc(passkey.createdAt))
+
+export async function listPasskeys(db: Database, userId: string) {
+  return (await passkeysOf(db, userId)).map(({ id, name, aaguid, createdAt }) => ({
+    id,
+    name: name ?? undefined,
+    /** Where it is kept, for those that tell. */
+    provider: getAuthenticatorName(aaguid),
+    createdAt: createdAt?.getTime(),
+  }))
+}
 
 /**
  * The passkeys of a wallet. To add or to remove one, the user confirms exactly that with a passkey the wallet already has.
  * Otherwise someone with a stolen session could add their own and then confirm presentations, or lock the user out.
  */
-export function createPasskeys(options: ConfirmationOptions & { userName: string }) {
-  const { db, webUrl, android, userId, userName } = options
+export function createPasskeys(options: ConfirmationOptions) {
+  const { db, webUrl, android, userId } = options
   const confirmer = createConfirmer(options)
   const rpID = new URL(webUrl).hostname
 
-  const own = () => db.select().from(passkey).where(eq(passkey.userId, userId)).orderBy(asc(passkey.createdAt))
+  const own = () => passkeysOf(db, userId)
   /** One at a time. Which registration it is, is in the nonce. */
   const adding = (name: string): ConfirmedAction => ({ type: 'add-passkey', id: '', details: [userId, name] })
   const removing = (id: string): ConfirmedAction => ({ type: 'remove-passkey', id, details: [userId] })
 
   return {
-    async list() {
-      return (await own()).map(({ id, name, aaguid, createdAt }) => ({
-        id,
-        name: name ?? undefined,
-        /** Where it is kept, for those that tell. */
-        provider: getAuthenticatorName(aaguid),
-        createdAt: createdAt?.getTime(),
-      }))
-    },
-
     /** The options for two prompts: to confirm it with a passkey of the wallet, and then to create the new one. */
-    async startAdding(name: string) {
+    async startAdding({ name, userName }: { name: string; userName: string }) {
       const registration = await generateRegistrationOptions({
         rpID,
         rpName: 'Nefolio',
@@ -63,7 +72,7 @@ export function createPasskeys(options: ConfirmationOptions & { userName: string
       return { confirmation: await confirmer.start(adding(name), { nonce: registration.challenge }), registration }
     },
 
-    async add(name: string, response: RegistrationResponseJSON, confirmation: unknown) {
+    async add(name: string, response: RegistrationResponseJSON, confirmation: unknown): Promise<VerifiedPasskey> {
       const { nonce } = await confirmer.verify(adding(name), confirmation)
       const { registrationInfo } = await verifyRegistrationResponse({
         response,
@@ -80,19 +89,17 @@ export function createPasskeys(options: ConfirmationOptions & { userName: string
       // Signing in looks up a passkey by this id alone
       const [taken] = await db.select().from(passkey).where(eq(passkey.credentialID, credential.id))
       if (taken) throw new WalletError('invalid_request', 'This passkey is already used')
-      await db.insert(passkey).values({
-        id: crypto.randomUUID(),
-        name,
-        userId,
+      const verified = {
         credentialID: credential.id,
         publicKey: toBase64(credential.publicKey),
         counter: credential.counter,
         deviceType: credentialDeviceType,
         backedUp: credentialBackedUp,
         transports: response.response.transports?.join(',') ?? '',
-        createdAt: new Date(),
         aaguid,
-      })
+      }
+      await db.insert(passkey).values({ ...verified, id: crypto.randomUUID(), name, userId, createdAt: new Date() })
+      return verified
     },
 
     /** It has to be confirmed with another passkey, as that shows that the user can still get in without this one. */

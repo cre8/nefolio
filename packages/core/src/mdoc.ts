@@ -40,9 +40,10 @@ const notUsed = (what: string) => () => {
 
 /** ISO/IEC 18013-5 mdocs, presented as described in OpenID4VP 1.0 Appendix B.2, or for the protocol `org-iso-mdoc`. */
 export class MdocFormat implements CredentialFormat {
-  private readonly options: { keys: KeyStore; crypto: WalletCrypto }
+  private readonly options: { keys?: KeyStore; crypto: WalletCrypto }
 
-  constructor(options: { keys: KeyStore; crypto: WalletCrypto }) {
+  /** Without `keys` it can't sign, which is for the signer. */
+  constructor(options: { keys?: KeyStore; crypto: WalletCrypto }) {
     this.options = options
   }
 
@@ -171,7 +172,11 @@ export function createMdocContext(
     },
     cose: {
       sign1: {
-        sign: async ({ toBeSigned }) => (keyId && keys ? keys.sign(keyId, toBeSigned) : new Uint8Array(64)),
+        sign: async ({ toBeSigned }) => {
+          if (!keyId) return new Uint8Array(64)
+          if (!keys) throw new Error('No key to sign with')
+          return keys.sign(keyId, toBeSigned)
+        },
         verify: async ({ toBeVerified, signature, key, algorithm }) => {
           const alg = algorithm && JOSE_ALGORITHMS[algorithm]
           if (!alg) return false

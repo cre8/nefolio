@@ -2,6 +2,8 @@ import type { CallbackContext } from '@openid4vc/oauth2'
 import type { CredentialOfferObject, IssuerMetadataResult } from '@openid4vc/openid4vci'
 import type { Openid4vpAuthorizationRequest, Openid4vpAuthorizationRequestDcApi } from '@openid4vc/openid4vp'
 import type { Jwk } from '@owf/jose'
+import type { ClaimQuery } from './disclosure.ts'
+import type { PresentationSelection } from './presentation.ts'
 import type { Transaction } from './transaction.ts'
 
 export type { Transaction }
@@ -12,12 +14,43 @@ export interface KeyRef {
   publicJwk: Jwk
 }
 
-/** Holds the P-256 holder keys. Replace it to keep keys in an HSM or the secure hardware of a phone. */
+/**
+ * Holds the P-256 holder keys, and signs whatever it is asked to. Only a {@link Signer} should use it. Replace it to keep
+ * keys in a KMS, an HSM or the secure hardware of a phone.
+ */
 export interface KeyStore {
   create(): Promise<KeyRef>
   /** An ES256 signature over `data`, as the concatenated `r` and `s`. */
   sign(keyId: string, data: Uint8Array): Promise<Uint8Array>
   delete(keyId: string): Promise<void>
+}
+
+/**
+ * All that the wallet can do with its keys. It is told what a signature is for and gets the confirmation of the user, so
+ * that it can refuse on its own, also when it runs apart from the wallet. See `createSigner`.
+ */
+export interface Signer {
+  createKey(): Promise<KeyRef>
+  deleteKey(keyId: string): Promise<void>
+  /** Signs a JWT that is needed to receive or renew a credential, which can be without the user. Refuses any other. */
+  signForIssuance(keyId: string, signingInput: Uint8Array): Promise<Uint8Array>
+  /** Throws unless the user confirmed this request with this selection. */
+  approve(
+    request: PresentationRequest,
+    selection: PresentationSelection,
+    confirmation: unknown
+  ): Promise<ApprovedPresentation>
+}
+
+export interface ApprovedPresentation {
+  /** Once for each credential that the user selected, and only with the claims that they were shown. */
+  present(copy: {
+    queryId: string
+    credentialId: string
+    encoded: string
+    keyId: string
+    claims: ClaimQuery[]
+  }): Promise<string>
 }
 
 export interface WalletCrypto extends Pick<CallbackContext, 'hash' | 'generateRandom' | 'encryptJwe'> {
@@ -250,6 +283,8 @@ export type PendingRequest = { id: string; createdAt: number } & (
   | OpenId4VpRequest
   | IsoMdocRequest
 )
+
+export type PresentationRequest = Extract<PendingRequest, { type: 'presentation' }>
 
 /** Persistence for a single user. */
 export interface WalletStorage {

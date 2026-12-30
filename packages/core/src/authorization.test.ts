@@ -118,8 +118,8 @@ test('does not send the code when the response is from another issuer', async ()
 
 test('only accepts a response to its own request, and only once', async () => {
   const response = await parties.signIn(await authorize())
-  const { storage, keys } = createMemoryStores()
-  await expect(createWallet({ storage, keys }).completeAuthorization(response)).rejects.toMatchObject({
+  const { storage, signer } = createMemoryStores()
+  await expect(createWallet({ storage, signer }).completeAuthorization(response)).rejects.toMatchObject({
     code: 'request_not_found',
   })
   await wallet.completeAuthorization(response)

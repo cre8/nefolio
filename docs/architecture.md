@@ -22,6 +22,22 @@ Several clients can use a wallet at once. So the storage changes a credential wi
 someone else changed it in between, and a refresh token is reserved with `acquireLease` while it is used. Don't read a
 credential, change it and save it.
 
+## Signing
+
+The wallet never signs with a key itself. It asks a `Signer`, which decides on its own whether it does:
+
+- **Presentations**: the signer checks the confirmation of the user, creates what is signed from the request that they
+  confirmed, and compares the claims with those that they were shown. It never signs bytes for a presentation that it is given.
+- **Receiving and renewing credentials**: happens without a confirmation, so it only signs the types of JWT that this needs. A
+  new type has to be added in `packages/core/src/signer.ts`. Never add `kb+jwt`, as that is a presentation.
+
+`createSigner` has these rules, and a `KeyStore` below it has the keys. To use a KMS or an HSM, replace only the `KeyStore`.
+
+By default the signer runs in the API and shares its database, as on Cloudflare. Then the rules protect against mistakes in
+the wallet, but not against someone who controls the server. With `SIGNER_URL` it is a service of its own
+(`signer-app.ts`), with its own database for the keys, passkeys and confirmations, see [Docker](docker.md). `UserSigner` in
+`signers.ts` is what both have in common, so change them together.
+
 ## Development
 
 Node.js runs the TypeScript directly, so there is no build step for the server. Use only syntax that can be stripped, and

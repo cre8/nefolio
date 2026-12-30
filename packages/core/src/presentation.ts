@@ -17,6 +17,7 @@ import { createIsoMdocResponse, type DocumentQueries, readDeviceRequest, verifyI
 import { checkRegistration, registeredName } from './registration.ts'
 import { choicesFor, readTransactions, transactionClaims } from './transaction.ts'
 import type {
+  ApprovedPresentation,
   CredentialCopy,
   DcApiRequest,
   DcApiResponse,
@@ -26,6 +27,7 @@ import type {
   PartyView,
   PendingRequest,
   PresentationOption,
+  PresentationRequest,
   PresentationView,
   StoredCredential,
   TrustPolicy,
@@ -48,7 +50,6 @@ interface Submission {
 }
 
 type Base = Pick<PendingRequest, 'id' | 'createdAt'>
-type PresentationRequest = Extract<PendingRequest, { type: 'presentation' }>
 
 /** Requests that were saved before there was a second protocol are all for OpenID4VP. */
 const isIsoMdoc = (pending: PresentationRequest): pending is Base & IsoMdocRequest =>
@@ -236,6 +237,38 @@ export function selectedOptions(
       if (!option) throw cannotUse(queryId)
       return { queryId, option }
     })
+  })
+}
+
+/** The one that is presented next. */
+const leastUsed = (copies: CredentialCopy[]) => copies.reduce((least, copy) => (copy.uses < least.uses ? copy : least))
+
+/** What the presentations for a request sign, so that they are only valid for it. */
+export async function createBindings(
+  pending: PresentationRequest,
+  selected: ReturnType<typeof selectedOptions>,
+  crypto: WalletCrypto
+): Promise<(queryId: string, keyId: string) => PresentationBinding> {
+  if (isIsoMdoc(pending)) {
+    const { request, dcApi } = pending
+    const { encryptionInfo } = request
+    return (_, keyId) => ({ type: 'org-iso-mdoc', keyId, origin: dcApi.origin, encryptionInfo })
+  }
+  const { request, clientId, dcApi } = pending
+  const claimsToSign = await transactionClaims(
+    transactionsOf(request),
+    selected.map(({ queryId }) => queryId),
+    { crypto, responseMode: request.response_mode ?? 'fragment' }
+  )
+  return (queryId, keyId) => ({
+    type: 'openid4vp',
+    keyId,
+    clientId,
+    nonce: request.nonce,
+    responseUri: isOpenid4vpAuthorizationRequestDcApi(request) ? undefined : request.response_uri,
+    origin: dcApi?.origin,
+    encryptionJwk: encryptionJwk(request),
+    claims: claimsToSign.get(queryId),
   })
 }
 
@@ -476,7 +509,7 @@ export class PresentationFlow {
   private async createOption({ credential, claims }: Match['options'][number]): Promise<PresentationOption> {
     const { format } = credential
     const handler = this.options.formats[format]
-    const presentation = await handler.present(credential.copies[0]?.encoded ?? '', claims)
+    const presentation = await handler.present(leastUsed(credential.copies).encoded, claims)
     return {
       credentialId: credential.id,
       name: credential.name,
@@ -489,19 +522,19 @@ export class PresentationFlow {
 
   /**
    * `choices` is the alternative to present for each of the choices of the view, and `selection` the credentials for each
-   * query. By default that is the first. Nothing is sent unless all of them can be presented.
+   * query. By default that is the first. Nothing is sent unless all of them can be presented. `approved` is from the
+   * signer, for the same request and selection.
    */
-  async approve(pending: PresentationRequest, selection: PresentationSelection = {}): Promise<Submission> {
+  async approve(
+    pending: PresentationRequest,
+    selection: PresentationSelection,
+    approved: ApprovedPresentation
+  ): Promise<Submission> {
     const selected = selectedOptions(pending.view, selection)
     if (isIsoMdoc(pending)) {
       const { request, dcApi } = pending
       const matches = await this.matchDocuments(request.deviceRequest)
-      const presentations = await this.present(matches, selected, (_, keyId) => ({
-        type: 'org-iso-mdoc',
-        keyId,
-        origin: dcApi.origin,
-        encryptionInfo: request.encryptionInfo,
-      }))
+      const presentations = await this.present(matches, selected, approved)
       const data = await createIsoMdocResponse(
         presentations.map(({ presentation }) => presentation),
         request,
@@ -510,23 +543,9 @@ export class PresentationFlow {
       return { response: { protocol: dcApi.protocol, data } }
     }
 
-    const { request, clientId, dcApi } = pending
+    const { request } = pending
     const matches = await this.matchDcql(request.dcql_query)
-    const claimsToSign = await transactionClaims(
-      transactionsOf(request),
-      selected.map(({ queryId }) => queryId),
-      { crypto: this.options.crypto, responseMode: request.response_mode ?? 'fragment' }
-    )
-    const presentations = await this.present(matches, selected, (queryId, keyId) => ({
-      type: 'openid4vp',
-      keyId,
-      clientId,
-      nonce: request.nonce,
-      responseUri: isOpenid4vpAuthorizationRequestDcApi(request) ? undefined : request.response_uri,
-      origin: dcApi?.origin,
-      encryptionJwk: encryptionJwk(request),
-      claims: claimsToSign.get(queryId),
-    }))
+    const presentations = await this.present(matches, selected, approved)
     const vpToken = new Map<string, string[]>()
     for (const { queryId, presentation } of presentations) {
       vpToken.set(queryId, [...(vpToken.get(queryId) ?? []), presentation])
@@ -537,7 +556,7 @@ export class PresentationFlow {
   private async present(
     matches: Matches | undefined,
     selected: ReturnType<typeof selectedOptions>,
-    bindingFor: (queryId: string, keyId: string) => PresentationBinding
+    approved: ApprovedPresentation
   ): Promise<{ queryId: string; presentation: string }[]> {
     if (!matches) throw new WalletError('no_matching_credential', 'No credential matches the request')
     // All of them are looked up before the first copy is taken, so that none is used up when one is gone
@@ -549,10 +568,12 @@ export class PresentationFlow {
     })
     const presentations: { queryId: string; presentation: string }[] = []
     for (const { queryId, credential, claims } of toPresent) {
-      const copy = await this.takeCopy(credential)
-      // Also for a verifier that doesn't require it, which OpenID4VP allows (Appendix B.3): it protects the user
-      const binding = copy.keyId === undefined ? undefined : bindingFor(queryId, copy.keyId)
-      const presentation = await this.options.formats[credential.format].present(copy.encoded, claims, binding)
+      const { encoded, keyId } = await this.takeCopy(credential)
+      // Signed also for a verifier that doesn't require it, which OpenID4VP allows (Appendix B.3): it protects the user
+      const presentation =
+        keyId === undefined
+          ? await this.options.formats[credential.format].present(encoded, claims)
+          : await approved.present({ queryId, credentialId: credential.id, encoded, keyId, claims })
       presentations.push({ queryId, presentation })
     }
     return presentations
@@ -565,7 +586,7 @@ export class PresentationFlow {
   private async takeCopy(credential: StoredCredential): Promise<CredentialCopy> {
     let taken: CredentialCopy | undefined
     await this.options.storage.updateCredential(credential.id, (current) => {
-      const copy = current.copies.reduce((least, copy) => (copy.uses < least.uses ? copy : least))
+      const copy = leastUsed(current.copies)
       taken = copy
       return {
         ...current,

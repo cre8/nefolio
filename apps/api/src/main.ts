@@ -8,6 +8,7 @@ import { createAndroidApp } from './android.ts'
 import { createApp } from './app.ts'
 import { createAuth } from './auth.ts'
 import { openDatabase } from './db.ts'
+import { checkHasNoKeys, createRemoteSigners } from './remote-signer.ts'
 import { createSafeFetch } from './safe-fetch.ts'
 import { parseTrustLists } from './trust.ts'
 
@@ -18,6 +19,8 @@ const env = z
     DATABASE_URL: z.string().default('file:wallet.db'),
     AUTH_SECRET: z.string().min(32, 'Set AUTH_SECRET to at least 32 random characters, see .env.example'),
     KEY_ENCRYPTION_SECRET: z.string().optional(),
+    SIGNER_URL: z.url().optional(),
+    SIGNER_TOKEN: z.string().min(32, 'Set SIGNER_TOKEN to the one of the signer').optional(),
     TRUST_LISTS: z.string().optional(),
     REQUIRE_TRUSTED_VERIFIERS: z.stringbool().default(false),
     CLIENT_ID: z.string().optional(),
@@ -46,8 +49,17 @@ if (env.ALLOW_LOCAL_PARTIES) {
 
 const db = await openDatabase(env.DATABASE_URL)
 const android = createAndroidApp(env.ANDROID_CERT_SHA256)
+
+let remote: ReturnType<typeof createRemoteSigners> | undefined
+if (env.SIGNER_URL) {
+  if (!env.SIGNER_TOKEN) throw new Error('SIGNER_URL also needs SIGNER_TOKEN')
+  await checkHasNoKeys(db)
+  remote = createRemoteSigners({ db, url: env.SIGNER_URL, token: env.SIGNER_TOKEN })
+}
+
 const app = createApp({
   db,
+  signers: remote?.signers,
   webUrl: env.WEB_URL,
   keyEncryptionSecret: env.KEY_ENCRYPTION_SECRET,
   android,
@@ -57,7 +69,14 @@ const app = createApp({
   reportError: Sentry.captureException,
   requireTrustedVerifiers: env.REQUIRE_TRUSTED_VERIFIERS,
   trustLists: parseTrustLists(env.TRUST_LISTS),
-  auth: createAuth({ db, secret: env.AUTH_SECRET, webUrl: env.WEB_URL, android, reportError: Sentry.captureException }),
+  auth: createAuth({
+    db,
+    secret: env.AUTH_SECRET,
+    webUrl: env.WEB_URL,
+    android,
+    enroll: remote?.enroll,
+    reportError: Sentry.captureException,
+  }),
   fetch: env.ALLOW_LOCAL_PARTIES ? (url, init) => fetch(url, init as RequestInit) : createSafeFetch(),
 })
 

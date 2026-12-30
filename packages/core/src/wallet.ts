@@ -21,11 +21,11 @@ import type {
   DeferredCredential,
   DeferredView,
   HistoryEntry,
-  KeyStore,
   OfferResult,
   OfferView,
   PendingRequest,
   RequestView,
+  Signer,
   StoredCredential,
   TrustPolicy,
   WalletCrypto,
@@ -40,22 +40,14 @@ const REQUEST_LIFETIME_MS = { offer: 10 * MINUTE_MS, presentation: 10 * MINUTE_M
 
 export interface WalletOptions {
   storage: WalletStorage
-  keys: KeyStore
+  /** Holds the keys, and checks that the user confirmed a presentation. */
+  signer: Signer
   crypto: WalletCrypto
   fetch: WalletFetch
   /** @default noTrustAnchors */
   trust?: TrustPolicy
   /** Refuse verifiers that the trust policy doesn't trust. By default the user is told, and decides. */
   requireTrustedVerifiers?: boolean
-  /**
-   * Called before a presentation is signed, with what the client passed to `approve` as `confirmation`. Has to throw when
-   * the user did not confirm this request with this selection. Without it, calling `approve` is enough.
-   */
-  confirmPresentation?: (
-    request: PendingRequest,
-    selection: PresentationSelection,
-    confirmation: unknown
-  ) => Promise<void>
   /** Without it the wallet can't use issuers that require an attestation. */
   provider?: WalletProvider
   /** The `client_id` of the wallet at authorization servers. */
@@ -70,36 +62,34 @@ export interface WalletOptions {
 /** The wallet of one user: receive a request, show it, then approve or decline it. */
 export class Wallet {
   private readonly storage: WalletStorage
-  private readonly keys: KeyStore
+  private readonly signer: Signer
   private readonly crypto: WalletCrypto
   private readonly issuance: IssuanceFlow
   private readonly presentation: PresentationFlow
   private readonly formats: CredentialFormats
   private readonly fetch: WalletFetch
-  private readonly confirmPresentation: WalletOptions['confirmPresentation']
 
   constructor(options: WalletOptions) {
-    const { storage, keys, crypto, fetch, provider, redirectUri } = options
+    const { storage, signer, crypto, fetch, provider, redirectUri } = options
     const { trust = noTrustAnchors, clientId = 'nefolio' } = options
-    const callbacks = createCallbacks({ keys, crypto, fetch, clientId })
+    const callbacks = createCallbacks({ signer, crypto, fetch, clientId })
     const formats: CredentialFormats = {
-      'dc+sd-jwt': new SdJwtVcFormat({ keys, crypto, fetch }),
-      mso_mdoc: new MdocFormat({ keys, crypto }),
+      'dc+sd-jwt': new SdJwtVcFormat({ crypto, fetch }),
+      mso_mdoc: new MdocFormat({ crypto }),
     }
 
     this.storage = storage
-    this.keys = keys
+    this.signer = signer
     this.crypto = crypto
     this.formats = formats
     this.fetch = fetch
-    this.confirmPresentation = options.confirmPresentation
     this.issuance = new IssuanceFlow({
       client: new Openid4vciClient({ callbacks }),
       callbacks,
       clientId,
       crypto,
       formats,
-      keys,
+      signer,
       provider,
       redirectUri,
       storage,
@@ -173,11 +163,11 @@ export class Wallet {
         return await this.issue(request, () => this.issuance.approve(request, options.txCode))
       }
       const { selection, choices, confirmation } = options
-      await this.confirmPresentation?.(request, { selection, choices }, confirmation)
+      const approved = await this.signer.approve(request, { selection, choices }, confirmation)
       const { verifier: party, transactions } = request.view
       const credentials = presented(selectedOptions(request.view, { selection, choices }).map(({ option }) => option))
       try {
-        submission = await this.presentation.approve(request, { selection, choices })
+        submission = await this.presentation.approve(request, { selection, choices }, approved)
       } catch (error) {
         // Any other error is from before something was sent
         if (error instanceof WalletError && error.code === 'verifier_error') {
@@ -267,7 +257,7 @@ export class Wallet {
       await this.storage.saveRequest({ ...required, view, authorizationId: request.id })
       return { type: 'presentation_required', request: view }
     } catch (error) {
-      await this.keys.delete(request.key.keyId)
+      await this.signer.deleteKey(request.key.keyId)
       throw error
     }
   }
@@ -302,7 +292,7 @@ export class Wallet {
   /** Tells a verifier that the user declined. An issuer is not told. */
   async decline(id: string): Promise<void> {
     const request = await this.takeRequest(id)
-    if (request.type === 'authorization') return this.keys.delete(request.key.keyId)
+    if (request.type === 'authorization') return this.signer.deleteKey(request.key.keyId)
     if (request.type === 'offer') {
       const { view } = request
       return this.log({ id, type: 'issuance', status: 'declined', party: view.issuer, credentials: offered(view) })
@@ -318,7 +308,7 @@ export class Wallet {
 
   private async abandon(authorizationId: string): Promise<void> {
     const request = await this.storage.takeRequest(authorizationId)
-    if (request?.type === 'authorization') await this.keys.delete(request.key.keyId)
+    if (request?.type === 'authorization') await this.signer.deleteKey(request.key.keyId)
   }
 
   /** What the user did with the wallet, the newest first. It has which data was shared, but not the values. */
@@ -445,7 +435,7 @@ export class Wallet {
   private async takeRequest(id: string): Promise<PendingRequest> {
     const request = await this.storage.takeRequest(id)
     if (!request || request.createdAt + REQUEST_LIFETIME_MS[request.type] < Date.now()) {
-      if (request?.type === 'authorization') await this.keys.delete(request.key.keyId)
+      if (request?.type === 'authorization') await this.signer.deleteKey(request.key.keyId)
       throw new WalletError('request_not_found', 'The request expired or was already handled')
     }
     return request

@@ -1,14 +1,16 @@
 import type { Jwk } from '@owf/jose'
+import { createSigner } from './signer.ts'
 import type { TrustListCache, TrustListState } from './trust-lists.ts'
 import type {
   DeferredCredential,
   HistoryEntry,
   KeyStore,
   PendingRequest,
+  Signer,
   StoredCredential,
   WalletStorage,
 } from './types.ts'
-import { generateEs256KeyPair, signEs256 } from './webcrypto.ts'
+import { generateEs256KeyPair, signEs256, webCrypto } from './webcrypto.ts'
 
 export function createMemoryTrustListCache(): TrustListCache {
   const states = new Map<string, TrustListState>()
@@ -18,8 +20,13 @@ export function createMemoryTrustListCache(): TrustListCache {
   }
 }
 
-/** In-memory storage and keys, for tests. */
-export function createMemoryStores(): { storage: WalletStorage; keys: KeyStore; keyCount: () => number } {
+/** In-memory storage and keys, for tests. The signer doesn't ask for a confirmation. */
+export function createMemoryStores(): {
+  storage: WalletStorage
+  keys: KeyStore
+  signer: Signer
+  keyCount: () => number
+} {
   const credentials = new Map<string, StoredCredential>()
   const deferred = new Map<string, DeferredCredential>()
   const leases = new Map<string, number>()
@@ -27,24 +34,27 @@ export function createMemoryStores(): { storage: WalletStorage; keys: KeyStore; 
   const history = new Map<string, HistoryEntry>()
   const privateJwks = new Map<string, Jwk>()
 
+  const keys: KeyStore = {
+    async create() {
+      const { publicJwk, privateJwk } = await generateEs256KeyPair()
+      const keyId = crypto.randomUUID()
+      privateJwks.set(keyId, privateJwk)
+      return { keyId, publicJwk }
+    },
+    async sign(keyId, data) {
+      const privateJwk = privateJwks.get(keyId)
+      if (!privateJwk) throw new Error('Unknown key')
+      return signEs256(privateJwk, data)
+    },
+    async delete(keyId) {
+      privateJwks.delete(keyId)
+    },
+  }
+
   return {
     keyCount: () => privateJwks.size,
-    keys: {
-      async create() {
-        const { publicJwk, privateJwk } = await generateEs256KeyPair()
-        const keyId = crypto.randomUUID()
-        privateJwks.set(keyId, privateJwk)
-        return { keyId, publicJwk }
-      },
-      async sign(keyId, data) {
-        const privateJwk = privateJwks.get(keyId)
-        if (!privateJwk) throw new Error('Unknown key')
-        return signEs256(privateJwk, data)
-      },
-      async delete(keyId) {
-        privateJwks.delete(keyId)
-      },
-    },
+    keys,
+    signer: createSigner({ keys, crypto: webCrypto, verifyConfirmation: async () => {} }),
     storage: {
       listCredentials: async () => structuredClone([...credentials.values()]),
       saveCredential: async (credential) => void credentials.set(credential.id, structuredClone(credential)),
