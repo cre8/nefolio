@@ -6,7 +6,8 @@ import { BadgeCheck, Check, Clock, ExternalLink, Fingerprint, KeyRound } from 'l
 import { type FormEvent, Fragment, useEffect, useId, useState } from 'react'
 import { api } from './api.ts'
 import { CredentialCard, StoredCredentialCard } from './credential-card.tsx'
-import { useCredentialNames, useProblems } from './credentials.tsx'
+import { useCredentialNames } from './credential-list.ts'
+import { useProblems } from './credentials.tsx'
 import { finishExtensionRequest } from './extension.ts'
 import { Transactions } from './transactions.tsx'
 import {

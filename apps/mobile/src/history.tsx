@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { claimsTitle, type HistoryEntry, partyName, subjectOf, timeOf, titleOf, unwrap } from '@wallet/client'
+import { claimsTitle, type HistoryEntry, partyName, subjectOf, timeOf, titleOf, unwrap, usesOf } from '@wallet/client'
 import ArrowDownLeft from 'lucide-react-native/icons/arrow-down-left'
 import ArrowUpRight from 'lucide-react-native/icons/arrow-up-right'
 import ChevronRight from 'lucide-react-native/icons/chevron-right'
@@ -7,37 +7,85 @@ import Trash2 from 'lucide-react-native/icons/trash-2'
 import { useState } from 'react'
 import { Pressable, StyleSheet, View } from 'react-native'
 import { api } from './api.ts'
-import { useCredentialNames } from './credentials.tsx'
+import { useCredentialNames } from './credential-list.ts'
 import { useColors } from './theme.ts'
 import { Transactions } from './transactions.tsx'
 import { Button, ClaimNames, ErrorMessage, Panel, Party, Row, Sheet, Text } from './ui.tsx'
 
 const ICONS = { issuance: ArrowDownLeft, presentation: ArrowUpRight, deletion: Trash2 }
 
+/** How many uses of a credential are shown before the user asks for all. */
+const RECENT_USES = 3
+
+const useHistory = () =>
+  useQuery({ queryKey: ['history'], queryFn: () => unwrap(api.history.$get()) as Promise<HistoryEntry[]> })
+
 export function Activity() {
-  const colors = useColors()
-  const [openId, setOpenId] = useState<string>()
   const credentialName = useCredentialNames()
-  const { data, error } = useQuery({
-    queryKey: ['history'],
-    queryFn: () => unwrap(api.history.$get()) as Promise<HistoryEntry[]>,
-  })
-  const open = data?.find(({ id }) => id === openId)
+  const { data, error } = useHistory()
 
   return (
-    <View style={{ gap: 8 }}>
+    <View style={styles.list}>
       <ErrorMessage error={error} />
       {data?.length === 0 && (
         <Text color="muted" center>
           Nothing yet. What you receive and share will be listed here.
         </Text>
       )}
-      {data?.map((entry) => {
+      <Entries
+        entries={data}
+        namesOf={({ credentials }) =>
+          credentials.map(({ credentialId, name }) => (credentialId && credentialName(credentialId)) ?? name)
+        }
+      />
+    </View>
+  )
+}
+
+/** Where a credential was used, for the sheet of that credential. */
+export function CredentialUses({ credentialId }: { credentialId: string }) {
+  const [all, setAll] = useState(false)
+  const { data, error } = useHistory()
+  const uses = data && usesOf(data, credentialId)
+
+  return (
+    <View style={styles.list}>
+      <Text weight="600" accessibilityRole="header">
+        Where you used it
+      </Text>
+      <ErrorMessage error={error} />
+      {uses?.length === 0 && (
+        <Text size="sm" color="muted">
+          No uses in your activity yet.
+        </Text>
+      )}
+      <Entries entries={all ? uses : uses?.slice(0, RECENT_USES)} />
+      {uses && !all && uses.length > RECENT_USES && (
+        <Row>
+          <Button variant="secondary" onPress={() => setAll(true)}>
+            {`Show all ${uses.length}`}
+          </Button>
+        </Row>
+      )}
+    </View>
+  )
+}
+
+function Entries(props: {
+  entries?: HistoryEntry[]
+  /** The names of the credentials, where it isn't clear which ones it is about. */
+  namesOf?: (entry: HistoryEntry) => string[]
+}) {
+  const { entries = [], namesOf = () => [] } = props
+  const colors = useColors()
+  const [openId, setOpenId] = useState<string>()
+  const open = entries.find(({ id }) => id === openId)
+
+  return (
+    <>
+      {entries.map((entry) => {
         const Icon = ICONS[entry.type]
         const failed = entry.status === 'failed'
-        const names = entry.credentials.map(
-          ({ credentialId, name }) => (credentialId && credentialName(credentialId)) ?? name
-        )
         return (
           <Pressable
             key={entry.id}
@@ -53,7 +101,7 @@ export function Activity() {
                 {partyName(entry.party)}
               </Text>
               <Text size="sm" numberOfLines={1}>
-                {[titleOf(entry), subjectOf(entry, names)].join(' · ')}
+                {[titleOf(entry), subjectOf(entry, namesOf(entry))].filter(Boolean).join(' · ')}
               </Text>
               <Text size="sm" color="muted">
                 {timeOf(entry)}
@@ -64,7 +112,7 @@ export function Activity() {
         )
       })}
       {open && <Entry entry={open} onClose={() => setOpenId(undefined)} />}
-    </View>
+    </>
   )
 }
 
@@ -150,6 +198,7 @@ function Entry({ entry, onClose }: { entry: HistoryEntry; onClose: () => void })
 }
 
 const styles = StyleSheet.create({
+  list: { gap: 8 },
   entry: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderRadius: 16 },
   icon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
   text: { flex: 1, minWidth: 0 },

@@ -16,20 +16,10 @@ import { useEffect, useState } from 'react'
 import { Pressable, StyleSheet, View } from 'react-native'
 import { api } from './api.ts'
 import { CARD_HEADER, StoredCredentialCard } from './credential-card.tsx'
+import { useCredentialList } from './credential-list.ts'
+import { CredentialUses } from './history.tsx'
 import { useColors } from './theme.ts'
 import { Button, Claims, ErrorMessage, Panel, ProblemMessage, Row, Sheet, Text } from './ui.tsx'
-
-export const useCredentialList = () =>
-  useQuery({ queryKey: ['credentials'], queryFn: () => unwrap(api.credentials.$get()) as Promise<CredentialView[]> })
-
-/** The names of the credentials in the wallet, by their id, in the language of the user. */
-export function useCredentialNames(): (id: string) => string | undefined {
-  const { data: credentials = [] } = useCredentialList()
-  return (id) => {
-    const credential = credentials.find((credential) => credential.id === id)
-    return credential && displayOf(credential).name
-  }
-}
 
 /** What is wrong with the credentials in the wallet, by their id. */
 export function useProblems(): (id: string) => Problem | undefined {
@@ -156,6 +146,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
       <Panel>
         <Claims format={credential.format} claims={credential.claims} labels={credential.claimLabels} />
       </Panel>
+      <CredentialUses credentialId={credential.id} />
       <Panel>
         <Pressable
           accessibilityRole="button"

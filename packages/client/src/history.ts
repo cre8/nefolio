@@ -48,6 +48,18 @@ export const subjectOf = ({ transactions = [] }: HistoryEntry, names: string[]) 
     : names
   ).join(', ')
 
+/**
+ * Where a credential was used. A request that was declined is left out, but not one that failed: the verifier may have
+ * received the data nonetheless.
+ */
+export const usesOf = (entries: HistoryEntry[], credentialId: string) =>
+  entries.filter(
+    ({ type, status, credentials }) =>
+      type === 'presentation' &&
+      status !== 'declined' &&
+      credentials.some((credential) => credential.credentialId === credentialId)
+  )
+
 export const timeOf = ({ createdAt }: HistoryEntry) =>
   new Date(createdAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
 

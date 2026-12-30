@@ -74,6 +74,8 @@ export function Sheet(props: {
       ref={dialog}
       aria-label={title}
       onCancel={(event) => {
+        // React also passes on the event of a sheet that is opened from this one
+        if (event.target !== event.currentTarget) return
         event.preventDefault()
         if (!busy) onClose()
       }}
