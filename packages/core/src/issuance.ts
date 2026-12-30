@@ -62,9 +62,10 @@ export interface ReceivedCredentials {
   deferred: DeferredCredential[]
 }
 export type DeferredResult =
-  | { status: 'pending' }
+  /** With an `error` when the issuer could not be asked. */
+  | { status: 'pending'; error?: unknown }
   | { status: 'issued'; credential: StoredCredential }
-  | { status: 'failed'; reason: string }
+  | { status: 'failed'; reason: string; error?: unknown }
   /** By the user, while it was checked. */
   | { status: 'cancelled' }
 
@@ -686,10 +687,10 @@ export class IssuanceFlow {
   private async checkWithLease(deferred: DeferredCredential): Promise<DeferredResult> {
     const { client, storage } = this.options
     const { id, configurationId, instanceKey, keys, renews, authorizationServer } = deferred
-    const postpone = async (nextCheckAt: number): Promise<DeferredResult> => {
+    const postpone = async (nextCheckAt: number, error?: unknown): Promise<DeferredResult> => {
       const current = (await storage.listDeferred()).find((other) => other.id === id)
       if (current) await storage.saveDeferred({ ...current, nextCheckAt })
-      return { status: 'pending' }
+      return { status: 'pending', error }
     }
 
     let issuerMetadata: IssuerMetadataResult
@@ -700,9 +701,9 @@ export class IssuanceFlow {
     } catch (error) {
       if (!isFinal(error)) {
         console.warn('A deferred credential could not be checked', error)
-        return postpone(Date.now() + RETRY_MS)
+        return postpone(Date.now() + RETRY_MS, error)
       }
-      return { status: 'failed', reason: refusal(error) }
+      return { status: 'failed', reason: refusal(error), error }
     }
     const { response, access, refreshToken } = retrieved
     if (!response.credentials) return postpone(nextCheck(response.interval))
@@ -717,7 +718,7 @@ export class IssuanceFlow {
     } catch (error) {
       const reason = (error as WalletError).message
       await this.notify(issuerMetadata, [received], new Set(), reason)
-      return { status: 'failed', reason }
+      return { status: 'failed', reason, error }
     }
     const { credentialIdentifier } = deferred
     const refresh = refreshGrant({

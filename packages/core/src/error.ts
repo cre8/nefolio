@@ -18,6 +18,8 @@ export type WalletErrorCode =
 
 export class WalletError extends Error {
   readonly code: WalletErrorCode
+  /** The log that shows what happened before, see `ProtocolLog`. */
+  logId?: string
 
   constructor(code: WalletErrorCode, message: string, options?: ErrorOptions) {
     super(message, options)

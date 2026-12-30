@@ -6,10 +6,11 @@ import { createCallbacks, randomId, type WalletFetch } from './callbacks.ts'
 import { WalletError } from './error.ts'
 import type { CredentialFormats } from './format.ts'
 import { describeClaims, offered, presented, stored } from './history.ts'
-import { ISSUANCE_PROTOCOL, IssuanceFlow, type ReceivedCredentials } from './issuance.ts'
+import { type DeferredResult, ISSUANCE_PROTOCOL, IssuanceFlow, type ReceivedCredentials } from './issuance.ts'
 import { fetchImage } from './limited-fetch.ts'
 import { MdocFormat } from './mdoc.ts'
 import { isUnbound, PresentationFlow, type PresentationSelection, selectedOptions, userClaims } from './presentation.ts'
+import { FlowLog, type LogFlow, type ProtocolLog, type RecordOptions } from './protocol-log.ts'
 import { SdJwtVcFormat } from './sd-jwt-vc.ts'
 import { noTrustAnchors } from './trust.ts'
 import type { TrustListCache } from './trust-lists.ts'
@@ -23,6 +24,7 @@ import type {
   DeferredCredential,
   DeferredView,
   HistoryEntry,
+  IssuerView,
   OfferResult,
   OfferView,
   PendingRequest,
@@ -61,6 +63,15 @@ export interface WalletOptions {
   redirectUri?: string
   /** Keeps status lists, also for other users. By default they are loaded each time. */
   statusLists?: TrustListCache
+  /** Keeps what the wallet exchanged with the parties, so that a developer can see why something failed. */
+  log?: ProtocolLog
+}
+
+/** What talks to issuers and verifiers. */
+interface Flows {
+  issuance: IssuanceFlow
+  presentation: PresentationFlow
+  fetch: WalletFetch
 }
 
 /** The wallet of one user: receive a request, show it, then approve or decline it. */
@@ -68,48 +79,60 @@ export class Wallet {
   private readonly storage: WalletStorage
   private readonly signer: Signer
   private readonly crypto: WalletCrypto
-  private readonly issuance: IssuanceFlow
-  private readonly presentation: PresentationFlow
   private readonly formats: CredentialFormats
   private readonly fetch: WalletFetch
   private readonly statusLists?: TrustListCache
+  private readonly issuance: IssuanceFlow
+  private readonly createFlows: (options: Pick<WalletOptions, 'fetch' | 'crypto'>) => Flows
+  private readonly protocolLog: FlowLog
 
   constructor(options: WalletOptions) {
     const { storage, signer, crypto, fetch, provider, redirectUri } = options
     const { trust = noTrustAnchors, clientId = 'nefolio' } = options
-    const callbacks = createCallbacks({ signer, crypto, fetch, clientId })
-    const formats: CredentialFormats = {
-      'dc+sd-jwt': new SdJwtVcFormat({ crypto, fetch }),
-      mso_mdoc: new MdocFormat({ crypto }),
-    }
 
     this.storage = storage
     this.signer = signer
     this.crypto = crypto
-    this.formats = formats
     this.fetch = fetch
     this.statusLists = options.statusLists
-    this.issuance = new IssuanceFlow({
-      client: new Openid4vciClient({ callbacks }),
-      callbacks,
-      clientId,
-      crypto,
-      formats,
-      signer,
-      provider,
-      redirectUri,
-      storage,
-      trust,
-    })
-    this.presentation = new PresentationFlow({
-      client: new Openid4vpClient({ callbacks }),
-      fetch,
-      formats,
-      storage,
-      trust,
-      crypto,
-      requireTrustedVerifiers: options.requireTrustedVerifiers,
-    })
+    this.protocolLog = new FlowLog(options.log)
+    this.formats = createFormats({ crypto, fetch })
+    this.createFlows = ({ crypto, fetch }) => {
+      const callbacks = createCallbacks({ signer, crypto, fetch, clientId })
+      const formats = createFormats({ crypto, fetch })
+      return {
+        fetch,
+        issuance: new IssuanceFlow({
+          client: new Openid4vciClient({ callbacks }),
+          callbacks,
+          clientId,
+          crypto,
+          formats,
+          signer,
+          provider,
+          redirectUri,
+          storage,
+          trust,
+        }),
+        presentation: new PresentationFlow({
+          client: new Openid4vpClient({ callbacks }),
+          fetch,
+          formats,
+          storage,
+          trust,
+          crypto,
+          requireTrustedVerifiers: options.requireTrustedVerifiers,
+        }),
+      }
+    }
+    this.issuance = this.createFlows(options).issuance
+  }
+
+  /** Runs one action, and keeps what it sent and received if there is a log. Each has its own flows for that. */
+  private record<T>(options: RecordOptions<T>, action: (flows: Flows) => Promise<T>) {
+    return this.protocolLog.record(options, { fetch: this.fetch, crypto: this.crypto }, (parties) =>
+      action(this.createFlows(parties))
+    )
   }
 
   /**
@@ -118,38 +141,37 @@ export class Wallet {
    */
   async receiveRequest(input: string): Promise<RequestView> {
     if (!URL.canParse(input)) throw new WalletError('invalid_request', 'The input is not a link')
-    const url = new URL(input)
-    const params = url.searchParams
+    const { searchParams: params } = new URL(input)
+    const isOffer = params.has('credential_offer') || params.has('credential_offer_uri')
+    const flow: LogFlow = isOffer ? 'offer' : params.has('client_id') ? 'presentation' : 'issuer'
     const base = { id: await randomId(this.crypto), createdAt: Date.now() }
+    const keep = ({ type }: RequestView) => type !== 'issuer'
 
-    let request: Exclude<PendingRequest, { type: 'authorization' }>
-    if (params.has('credential_offer') || params.has('credential_offer_uri')) {
-      request = await this.issuance.receive(input, base)
-    } else if (params.has('client_id')) {
-      request = await this.presentation.receive(input, base)
-    } else if (/^https?:$/.test(url.protocol) && !url.search && !url.hash) {
-      if (url.protocol === 'http:' && !getGlobalConfig().allowInsecureUrls) {
-        throw new WalletError('invalid_request', 'The address of an issuer has to start with https')
+    return this.record(
+      { id: base.id, flow, action: 'receive', received: { input }, keep },
+      async ({ issuance, presentation }): Promise<RequestView> => {
+        if (flow === 'issuer') return describeIssuer(issuance, input, base.id)
+        const request = await (isOffer ? issuance : presentation).receive(input, base)
+        await this.storage.saveRequest(request)
+        return request.view
       }
-      return this.issuance.describeIssuer(input, base.id)
-    } else {
-      throw new WalletError(
-        'invalid_request',
-        'The link is not a credential offer, a presentation request or the address of an issuer'
-      )
-    }
+    )
+  }
 
-    await this.storage.saveRequest(request)
-    return request.view
+  /** What the user can get from the issuer at this URL. The log is left out, as the user didn't ask for it. */
+  async describeIssuer(url: string): Promise<IssuerView> {
+    return describeIssuer(this.issuance, url, await randomId(this.crypto))
   }
 
   /** The same for a request that a website passed to the Digital Credentials API. See `ApproveResult` for the response. */
   async receiveDcApiRequest(input: DcApiRequest): Promise<RequestView> {
     const base = { id: await randomId(this.crypto), createdAt: Date.now() }
-    const flow = input.protocol === ISSUANCE_PROTOCOL ? this.issuance : this.presentation
-    const request = await flow.receiveDcApi(input, base)
-    await this.storage.saveRequest(request)
-    return request.view
+    const flow = input.protocol === ISSUANCE_PROTOCOL ? 'offer' : 'presentation'
+    return this.record({ id: base.id, flow, action: 'receive', received: input }, async (flows) => {
+      const request = await (flow === 'offer' ? flows.issuance : flows.presentation).receiveDcApi(input, base)
+      await this.storage.saveRequest(request)
+      return request.view
+    })
   }
 
   /** When it fails the request can be approved again, for example with the right transaction code. */
@@ -158,23 +180,43 @@ export class Wallet {
     options: { txCode?: string; confirmation?: unknown } & PresentationSelection = {}
   ): Promise<ApproveResult> {
     const request = await this.takeRequest(id)
+    const result = await this.record<ApproveResult>(
+      {
+        id: request.view.id,
+        flow: request.view.type,
+        action: 'approve',
+        returned: (result) => (result.type === 'presentation' || result.type === 'offer' ? result.response : undefined),
+      },
+      (flows) => this.answer(request, options, flows)
+    )
+    if (result.type === 'offer') await this.copyLog(request.view.id, result)
+    if (result.type !== 'presentation' || request.type !== 'presentation' || !request.authorizationId) return result
+    return this.continueIssuance(request.authorizationId, result.redirectUri)
+  }
+
+  private async answer(
+    request: PendingRequest,
+    options: { txCode?: string; confirmation?: unknown } & PresentationSelection,
+    flows: Flows
+  ): Promise<ApproveResult> {
+    const { id } = request
     let submission: { redirectUri?: string; response?: DcApiResponse }
     try {
       if (request.type === 'authorization') {
         throw new WalletError('request_not_found', 'The request waits for the user to sign in at the issuer')
       }
       if (request.type === 'offer' && request.view.signIn) {
-        return await this.logFailure(request, () => this.authorize(request))
+        return await this.logFailure(request, () => this.authorize(request, flows))
       }
       if (request.type === 'offer') {
-        return await this.issue(request, () => this.issuance.approve(request, options.txCode))
+        return await this.issue(request, () => flows.issuance.approve(request, options.txCode))
       }
       const { selection, choices, confirmation } = options
       const approved = await this.signer.approve(request, { selection, choices }, confirmation)
       const { verifier: party, transactions } = request.view
       const credentials = presented(selectedOptions(request.view, { selection, choices }).map(({ option }) => option))
       try {
-        submission = await this.presentation.approve(request, { selection, choices }, approved)
+        submission = await flows.presentation.approve(request, { selection, choices }, approved)
       } catch (error) {
         // Any other error is from before something was sent
         if (error instanceof WalletError && error.code === 'verifier_error') {
@@ -197,8 +239,14 @@ export class Wallet {
     }
 
     // From here on the presentation is sent, so it can't be approved again
-    if (!request.authorizationId) return { type: 'presentation', ...submission }
-    return this.continueIssuance(request.authorizationId, submission.redirectUri)
+    return { type: 'presentation', ...submission }
+  }
+
+  /** The entries of credentials that take longer have ids of their own, and should also show how it started. */
+  private async copyLog(id: string, { credentials, deferred }: OfferResult): Promise<void> {
+    for (const credential of deferred) await this.protocolLog.copy(id, credential.id)
+    // Then the offer has no entry, with which this would be deleted
+    if (credentials.length === 0) await this.protocolLog.delete(id)
   }
 
   /** Receives credentials, and keeps in the history how that went. */
@@ -255,8 +303,8 @@ export class Wallet {
     return this.storage.saveHistoryEntry({ ...entry, createdAt: Date.now() })
   }
 
-  private async authorize(offer: Extract<PendingRequest, { type: 'offer' }>): Promise<ApproveResult> {
-    const { request, url, presentation } = await this.issuance.authorize(offer)
+  private async authorize(offer: Extract<PendingRequest, { type: 'offer' }>, flows: Flows): Promise<ApproveResult> {
+    const { request, url, presentation } = await flows.issuance.authorize(offer)
     if (!presentation) {
       await this.storage.saveRequest(request)
       return { type: 'authorization', url }
@@ -264,7 +312,7 @@ export class Wallet {
 
     try {
       const base = { id: await randomId(this.crypto), createdAt: Date.now() }
-      const required = await this.presentation.receive(presentation, base)
+      const required = await flows.presentation.receive(presentation, base)
       const view = { ...required.view, forIssuance: true }
       await this.storage.saveRequest(request)
       await this.storage.saveRequest({ ...required, view, authorizationId: request.id })
@@ -280,17 +328,34 @@ export class Wallet {
     const authorization = await this.takeRequest(authorizationId)
     if (authorization.type !== 'authorization') throw new Error('Not an authorization')
     await this.storage.saveRequest(authorization)
-    const url = await this.logFailure(authorization, async () => {
-      const url = start && (await followToWallet(this.fetch, start, authorization.redirectUri).catch(() => undefined))
-      if (url) return url
-      await this.abandon(authorizationId)
-      throw new WalletError('issuer_error', 'The issuer did not continue after the presentation')
-    })
+    const url = await this.record({ id: authorization.view.id, flow: 'offer', action: 'continue' }, ({ fetch }) =>
+      this.logFailure(authorization, async () => {
+        const url = start && (await followToWallet(fetch, start, authorization.redirectUri).catch(() => undefined))
+        if (url) return url
+        await this.abandon(authorizationId)
+        throw new WalletError('issuer_error', 'The issuer did not continue after the presentation')
+      })
+    )
     return this.completeAuthorization(url)
   }
 
   /** Receives the credentials of an approved offer, with the URL that the issuer redirected the user to. */
   async completeAuthorization(url: string): Promise<OfferResult> {
+    const received = URL.canParse(url) ? { input: url } : undefined
+    // Without the right `state` it is not known which offer it is for
+    const request = await this.record(
+      { id: await randomId(this.crypto), flow: 'offer', action: 'complete', received, keep: () => false },
+      () => this.takeAuthorization(url)
+    )
+    const { id } = request.view
+    const result = await this.record({ id, flow: 'offer', action: 'complete', received }, ({ issuance }) =>
+      this.issue(request, () => issuance.complete(request, url))
+    )
+    await this.copyLog(id, result)
+    return result
+  }
+
+  private async takeAuthorization(url: string): Promise<Extract<PendingRequest, { type: 'authorization' }>> {
     const state = URL.canParse(url) ? new URL(url).searchParams.get('state') : null
     if (!state) throw new WalletError('invalid_request', 'The link is not a response of an issuer')
     // Only the wallet that started the issuance has it, so a response can't be slipped to someone else
@@ -299,7 +364,7 @@ export class Wallet {
       await this.storage.saveRequest(request)
       throw new WalletError('invalid_request', 'The link is not a response of an issuer')
     }
-    return this.issue(request, () => this.issuance.complete(request, url))
+    return request
   }
 
   /** Tells a verifier that the user declined. An issuer is not told. */
@@ -316,7 +381,7 @@ export class Wallet {
     await this.log({ id, type: 'presentation', status: 'declined', party: verifier, credentials, transactions })
     // The offer that the presentation is for is over as well
     if (request.authorizationId) await this.abandon(request.authorizationId)
-    await this.presentation.decline(request)
+    await this.record({ id, flow: 'presentation', action: 'decline' }, (flows) => flows.presentation.decline(request))
   }
 
   private async abandon(authorizationId: string): Promise<void> {
@@ -329,8 +394,9 @@ export class Wallet {
     return this.storage.listHistory()
   }
 
-  deleteHistoryEntry(id: string): Promise<void> {
-    return this.storage.deleteHistoryEntry(id)
+  async deleteHistoryEntry(id: string): Promise<void> {
+    await this.storage.deleteHistoryEntry(id)
+    await this.protocolLog.delete(id)
   }
 
   async listCredentials(): Promise<CredentialView[]> {
@@ -388,14 +454,25 @@ export class Wallet {
   async renewCredential(id: string): Promise<CredentialView> {
     const credential = (await this.storage.listCredentials()).find((credential) => credential.id === id)
     if (!credential) throw new WalletError('request_not_found', 'The credential does not exist')
-    const renewed = await this.issuance.renew(credential)
+    const entryId = await randomId(this.crypto)
+    const renewed = await this.record<StoredCredential | DeferredCredential>(
+      {
+        // A failure has no entry in the history. The next one replaces it, as the wallet tries it again by itself
+        id: (renewed) => (!renewed ? id : 'transactionId' in renewed ? renewed.id : entryId),
+        replace: true,
+        flow: 'renewal',
+        action: 'renew',
+      },
+      ({ issuance }) => issuance.renew(credential)
+    )
+    await this.protocolLog.delete(id)
     if ('transactionId' in renewed) {
       await this.logDeferred(renewed, { status: 'pending' })
       return this.toView(credential)
     }
     const view = this.toView(renewed)
     await this.log({
-      id: await randomId(this.crypto),
+      id: entryId,
       type: 'issuance',
       renewed: true,
       status: 'completed',
@@ -416,12 +493,24 @@ export class Wallet {
       if (nextCheckAt > Date.now()) continue
       const deferred = await this.storage.claimDeferred(id, Date.now() + MINUTE_MS)
       if (!deferred) continue
-      const result = await this.issuance.checkDeferred(deferred)
+      const errorOf = (result: DeferredResult) => ('error' in result ? result.error : undefined)
+      const result = await this.record<DeferredResult>(
+        {
+          id,
+          flow: 'deferred',
+          action: 'check',
+          replace: true,
+          errorOf,
+          // The wallet asks every few seconds
+          keep: (result) => result.status !== 'pending' || errorOf(result) !== undefined,
+        },
+        ({ issuance }) => issuance.checkDeferred(deferred)
+      )
       if (result.status === 'pending' || result.status === 'cancelled') continue
 
       changed = true
       await this.forgetDeferred(deferred)
-      if (result.status === 'failed') await this.logDeferred(deferred, result)
+      if (result.status === 'failed') await this.logDeferred(deferred, { status: 'failed', reason: result.reason })
       else {
         const credentials = [issuedEntry(this.toView(result.credential))]
         await this.logDeferred(deferred, { status: 'completed', credentials })
@@ -447,6 +536,7 @@ export class Wallet {
     const credential = (await this.storage.listCredentials()).find((credential) => credential.id === id)
     if (!credential) return
     await this.storage.deleteCredential(id)
+    await this.protocolLog.delete(id)
     const { credentialIssuer: identifier, issuerName: name, trust } = credential
     await this.issuance.releaseCredentialKeys(credential)
     const renewal = (await this.storage.listDeferred()).find(({ renews }) => renews === id)
@@ -479,6 +569,25 @@ export class Wallet {
       validUntil: this.formats[credential.format].inspect(copies[0]?.encoded ?? '').validUntil?.getTime(),
     }
   }
+}
+
+const createFormats = (options: Pick<WalletOptions, 'fetch' | 'crypto'>): CredentialFormats => ({
+  'dc+sd-jwt': new SdJwtVcFormat(options),
+  mso_mdoc: new MdocFormat(options),
+})
+
+async function describeIssuer(issuance: IssuanceFlow, input: string, id: string): Promise<IssuerView> {
+  const { protocol, search, hash } = new URL(input)
+  if (!/^https?:$/.test(protocol) || search || hash) {
+    throw new WalletError(
+      'invalid_request',
+      'The link is not a credential offer, a presentation request or the address of an issuer'
+    )
+  }
+  if (protocol === 'http:' && !getGlobalConfig().allowInsecureUrls) {
+    throw new WalletError('invalid_request', 'The address of an issuer has to start with https')
+  }
+  return issuance.describeIssuer(input, id)
 }
 
 const issuedEntry = (view: CredentialView) => ({

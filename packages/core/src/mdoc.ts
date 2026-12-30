@@ -211,7 +211,7 @@ export function createMdocContext(
   }
 }
 
-function readClaims(issuerSigned: IssuerSigned): Record<string, unknown> {
+export function readClaims(issuerSigned: IssuerSigned): Record<string, unknown> {
   const namespaces = issuerSigned.issuerNamespaces?.issuerNamespaces ?? new Map()
   return Object.fromEntries(
     [...namespaces.keys()].map((namespace) => [namespace, toJson(issuerSigned.getPrettyClaims(namespace))])
