@@ -13,7 +13,7 @@ import { Button, ClaimNames, ErrorMessage, Panel, Party, Row, Sheet, Text } from
 
 const ICONS = { issuance: ArrowDownLeft, presentation: ArrowUpRight, deletion: Trash2 }
 
-export function History({ onClose }: { onClose: () => void }) {
+export function Activity() {
   const colors = useColors()
   const [openId, setOpenId] = useState<string>()
   const credentialName = useCredentialNames()
@@ -22,10 +22,9 @@ export function History({ onClose }: { onClose: () => void }) {
     queryFn: () => unwrap(api.history.$get()) as Promise<HistoryEntry[]>,
   })
   const open = data?.find(({ id }) => id === openId)
-  if (open) return <Entry key={open.id} entry={open} onClose={() => setOpenId(undefined)} />
 
   return (
-    <Sheet key="list" title="History" onClose={onClose}>
+    <View style={{ gap: 8 }}>
       <ErrorMessage error={error} />
       {data?.length === 0 && (
         <Text color="muted" center>
@@ -63,7 +62,8 @@ export function History({ onClose }: { onClose: () => void }) {
           </Pressable>
         )
       })}
-    </Sheet>
+      {open && <Entry entry={open} onClose={() => setOpenId(undefined)} />}
+    </View>
   )
 }
 
@@ -88,7 +88,7 @@ function Entry({ entry, onClose }: { entry: HistoryEntry; onClose: () => void })
         confirming && (
           <>
             <Text weight="500" center>
-              Remove this from your history? You then can't look up any more who received which data.
+              Remove this from your activity? You then can't look up any more who received which data.
             </Text>
             <Row>
               <Button variant="secondary" onPress={() => setConfirming(false)} disabled={remove.isPending}>
@@ -133,13 +133,13 @@ function Entry({ entry, onClose }: { entry: HistoryEntry; onClose: () => void })
       ))}
       {entry.type === 'presentation' && (
         <Text size="sm" color="muted" center>
-          The history has which data it was, but not the values.
+          Your activity has which data it was, but not the values.
         </Text>
       )}
       {!confirming && (
         <Row>
           <Button variant="secondary" icon={Trash2} onPress={() => setConfirming(true)}>
-            Remove from history
+            Remove from activity
           </Button>
         </Row>
       )}

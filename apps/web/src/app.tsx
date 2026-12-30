@@ -1,20 +1,26 @@
 import { useMutation } from '@tanstack/react-query'
 import { unwrap } from '@wallet/client'
 import type { DcApiRequest, RequestView } from '@wallet/core'
-import { History as HistoryIcon, ScanLine, Settings as SettingsIcon } from 'lucide-react'
+import { History, ScanLine, Settings as SettingsIcon, WalletCards } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, auth } from './api.ts'
 import { Credentials } from './credentials.tsx'
 import { finishExtensionRequest, onExtensionRequest } from './extension.ts'
-import { History } from './history.tsx'
+import { Activity } from './history.tsx'
 import { PasteLink, Scanner } from './receive-request.tsx'
 import { AuthorizationResponse, RequestSheet } from './request-sheet.tsx'
 import { Settings } from './settings.tsx'
 import { SignIn } from './sign-in.tsx'
-import { Button, ErrorMessage, IconButton } from './ui.tsx'
+import { ErrorMessage } from './ui.tsx'
 
 /** Set when an issuer returns the user after they signed in there. */
 let authorizationResponse = window.location.pathname === '/callback' ? window.location.href : undefined
+
+const TABS = [
+  { id: 'overview', label: 'Overview', Icon: WalletCards },
+  { id: 'activity', label: 'Activity', Icon: History },
+  { id: 'settings', label: 'Settings', Icon: SettingsIcon },
+] as const
 
 export function App() {
   const session = auth.useSession()
@@ -25,7 +31,8 @@ export function App() {
 }
 
 function Home({ name }: { name: string }) {
-  const [sheet, setSheet] = useState<'scan' | 'paste' | 'history' | 'settings'>()
+  const [sheet, setSheet] = useState<'scan' | 'paste'>()
+  const [tab, setTab] = useState<(typeof TABS)[number]['id']>('overview')
   const [request, setRequest] = useState<RequestView>()
   const [response, setResponse] = useState(authorizationResponse)
   // Only now, as the user may have to sign in first, and reload the page while they do. It is not kept in the history
@@ -55,42 +62,63 @@ function Home({ name }: { name: string }) {
 
   return (
     <div className="mx-auto flex min-h-dvh max-w-lg flex-col">
-      <header className="flex items-center justify-between gap-4 px-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-5">
-        <div className="min-w-0">
-          <p className="text-muted text-sm">Nefolio</p>
-          <h1 className="truncate font-semibold text-2xl leading-tight">{name}</h1>
-        </div>
-        <div className="flex gap-2">
-          <IconButton label="History" onClick={() => open('history')}>
-            <HistoryIcon size={20} />
-          </IconButton>
-          <IconButton label="Settings" onClick={() => open('settings')}>
-            <SettingsIcon size={20} />
-          </IconButton>
-        </div>
+      <header className="px-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-5">
+        {tab === 'overview' && <p className="text-muted text-sm">Nefolio</p>}
+        <h1 className="truncate font-semibold text-2xl leading-tight">
+          {tab === 'overview' ? name : TABS.find(({ id }) => id === tab)?.label}
+        </h1>
       </header>
 
-      <main className="flex-1 px-5 pb-6">
-        <Credentials />
+      <main className={`flex-1 px-5 ${tab === 'overview' ? 'pb-24' : 'pb-6'}`}>
+        {tab === 'overview' && <Credentials />}
+        {tab === 'activity' && <Activity />}
+        {tab === 'settings' && <Settings />}
       </main>
 
-      <footer className="sticky bottom-0 space-y-3 bg-linear-to-t from-70% from-ground to-transparent px-5 pt-8 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+      <footer className="sticky bottom-0">
+        {tab === 'overview' && (
+          <button
+            type="button"
+            aria-label={receive.isPending ? 'Opening…' : 'Scan QR code'}
+            disabled={receive.isPending}
+            onClick={() => open('scan')}
+            className="absolute right-5 bottom-full mb-4 grid size-16 place-items-center rounded-full bg-action text-on-action shadow-lg ring-2 ring-ground transition active:scale-95"
+          >
+            <ScanLine size={26} className={receive.isPending ? 'animate-pulse' : ''} />
+          </button>
+        )}
         {/* What was scanned, as the scanner is closed by then */}
-        {!sheet && <ErrorMessage error={receive.error} />}
-        <div className="flex gap-3">
-          <Button disabled={receive.isPending} onClick={() => open('scan')}>
-            <ScanLine size={20} />
-            {receive.isPending ? 'Opening…' : 'Scan QR code'}
-          </Button>
-          <Button variant="secondary" disabled={receive.isPending} onClick={() => open('paste')}>
-            Paste a link
-          </Button>
-        </div>
+        {!sheet && receive.error && (
+          <div className="px-5 pb-3">
+            <ErrorMessage error={receive.error} />
+          </div>
+        )}
+        <nav className="flex rounded-t-3xl bg-surface px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgb(0_0_0/0.08)]">
+          {TABS.map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              aria-current={tab === id ? 'page' : undefined}
+              onClick={() => {
+                receive.reset()
+                setTab(id)
+                window.scrollTo(0, 0)
+              }}
+              className={`flex flex-1 flex-col items-center gap-0.5 rounded-2xl py-1 text-sm ${tab === id ? 'font-semibold' : 'text-muted hover:text-ink'}`}
+            >
+              <span className={`rounded-full px-5 py-1 ${tab === id ? 'bg-ground' : ''}`}>
+                <Icon size={22} />
+              </span>
+              {label}
+            </button>
+          ))}
+        </nav>
       </footer>
 
       {sheet === 'scan' && (
         <Scanner
           onClose={close}
+          onPaste={() => open('paste')}
           onResult={(result) => {
             close()
             receive.mutate(result)
@@ -105,8 +133,6 @@ function Home({ name }: { name: string }) {
           error={receive.error}
         />
       )}
-      {sheet === 'history' && <History onClose={close} />}
-      {sheet === 'settings' && <Settings onClose={close} />}
       {response && (
         <AuthorizationResponse url={response} onClose={() => finishExtensionRequest() || setResponse(undefined)} />
       )}

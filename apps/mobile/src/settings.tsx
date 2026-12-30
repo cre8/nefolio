@@ -1,11 +1,12 @@
 import LogOut from 'lucide-react-native/icons/log-out'
+import { View } from 'react-native'
 import { auth, WALLET_URL } from './api.ts'
 import { unregisterCredentials } from './dc-api.ts'
-import { Button, Link, Panel, Row, Sheet, Text } from './ui.tsx'
+import { Button, Link, Panel, Row, Text } from './ui.tsx'
 
-export function Settings({ onClose }: { onClose: () => void }) {
+export function Settings() {
   return (
-    <Sheet title="Settings" onClose={onClose}>
+    <View style={{ gap: 16 }}>
       <Panel>
         <Text weight="600">Server of this wallet</Text>
         <Text size="sm">{new URL(WALLET_URL).host}</Text>
@@ -33,6 +34,6 @@ export function Settings({ onClose }: { onClose: () => void }) {
           Sign out
         </Button>
       </Row>
-    </Sheet>
+    </View>
   )
 }

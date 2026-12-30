@@ -9,7 +9,7 @@ import { Button, ClaimNames, ErrorMessage, Panel, Party, Sheet } from './ui.tsx'
 
 const ICONS = { issuance: ArrowDownLeft, presentation: ArrowUpRight, deletion: Trash2 }
 
-export function History({ onClose }: { onClose: () => void }) {
+export function Activity() {
   const [openId, setOpenId] = useState<string>()
   const credentialName = useCredentialNames()
   const { data, error } = useQuery({
@@ -17,10 +17,9 @@ export function History({ onClose }: { onClose: () => void }) {
     queryFn: () => unwrap(api.history.$get()) as Promise<HistoryEntry[]>,
   })
   const open = data?.find(({ id }) => id === openId)
-  if (open) return <Entry key={open.id} entry={open} onClose={() => setOpenId(undefined)} />
 
   return (
-    <Sheet key="list" title="History" onClose={onClose}>
+    <>
       <ErrorMessage error={error} />
       {data?.length === 0 && (
         <p className="py-6 text-center text-muted">Nothing yet. What you receive and share will be listed here.</p>
@@ -54,7 +53,8 @@ export function History({ onClose }: { onClose: () => void }) {
           )
         })}
       </ul>
-    </Sheet>
+      {open && <Entry entry={open} onClose={() => setOpenId(undefined)} />}
+    </>
   )
 }
 
@@ -79,7 +79,7 @@ function Entry({ entry, onClose }: { entry: HistoryEntry; onClose: () => void })
         confirming && (
           <div className="space-y-3">
             <p className="text-center font-medium">
-              Remove this from your history? You then can't look up any more who received which data.
+              Remove this from your activity? You then can't look up any more who received which data.
             </p>
             <div className="flex gap-3">
               <Button variant="secondary" onClick={() => setConfirming(false)} disabled={remove.isPending}>
@@ -117,12 +117,12 @@ function Entry({ entry, onClose }: { entry: HistoryEntry; onClose: () => void })
         </Panel>
       ))}
       {entry.type === 'presentation' && (
-        <p className="text-center text-muted text-sm">The history has which data it was, but not the values.</p>
+        <p className="text-center text-muted text-sm">Your activity has which data it was, but not the values.</p>
       )}
       {!confirming && (
         <Button variant="secondary" onClick={() => setConfirming(true)}>
           <Trash2 size={18} />
-          Remove from history
+          Remove from activity
         </Button>
       )}
     </Sheet>

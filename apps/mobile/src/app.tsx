@@ -1,16 +1,17 @@
 import { QueryClientProvider, useMutation } from '@tanstack/react-query'
 import { type RequestView, unwrap } from '@wallet/client'
 import { StatusBar } from 'expo-status-bar'
-import HistoryIcon from 'lucide-react-native/icons/history'
+import History from 'lucide-react-native/icons/history'
 import ScanLine from 'lucide-react-native/icons/scan-line'
 import SettingsIcon from 'lucide-react-native/icons/settings'
+import WalletCards from 'lucide-react-native/icons/wallet-cards'
 import { useEffect, useState } from 'react'
-import { BackHandler, ScrollView, StyleSheet, View } from 'react-native'
+import { BackHandler, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { api, auth } from './api.ts'
 import { Credentials, useCredentialList } from './credentials.tsx'
 import { registerCredentials } from './dc-api.ts'
-import { History } from './history.tsx'
+import { Activity } from './history.tsx'
 import { type IncomingLink, useIncomingLink } from './links.ts'
 import { queryClient } from './query-client.ts'
 import { PasteLink, Scanner } from './receive-request.tsx'
@@ -18,7 +19,13 @@ import { AuthorizationResponse, RequestSheet } from './request-sheet.tsx'
 import { Settings } from './settings.tsx'
 import { SignIn } from './sign-in.tsx'
 import { useColors } from './theme.ts'
-import { Button, ErrorMessage, IconButton, Row, Text } from './ui.tsx'
+import { ErrorMessage, Text } from './ui.tsx'
+
+const TABS = [
+  { id: 'overview', label: 'Overview', Icon: WalletCards },
+  { id: 'activity', label: 'Activity', Icon: History },
+  { id: 'settings', label: 'Settings', Icon: SettingsIcon },
+] as const
 
 export function App() {
   const colors = useColors()
@@ -53,7 +60,8 @@ function Main() {
 function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink; onLinkOpened: () => void }) {
   const insets = useSafeAreaInsets()
   const colors = useColors()
-  const [sheet, setSheet] = useState<'scan' | 'paste' | 'history' | 'settings'>()
+  const [sheet, setSheet] = useState<'scan' | 'paste'>()
+  const [tab, setTab] = useState<(typeof TABS)[number]['id']>('overview')
   const [request, setRequest] = useState<{ view: RequestView; fromLink: boolean }>()
   const [response, setResponse] = useState<string>()
   const { data: credentials } = useCredentialList()
@@ -74,6 +82,7 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
     if (!link) return
     onLinkOpened()
     setSheet(undefined)
+    setTab('overview')
     if (link.type === 'request') mutate({ input: link.url, fromLink: true })
     else {
       setRequest(undefined)
@@ -86,6 +95,15 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
     }
   }, [credentials])
 
+  useEffect(() => {
+    if (tab === 'overview') return
+    const { remove } = BackHandler.addEventListener('hardwareBackPress', () => {
+      setTab('overview')
+      return true
+    })
+    return remove
+  }, [tab])
+
   const open = (next: typeof sheet) => {
     receive.reset()
     setSheet(next)
@@ -95,36 +113,79 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
   return (
     <View style={{ flex: 1 }}>
       <View style={[styles.header, { paddingTop: insets.top + 16 }]}>
-        <View style={styles.name}>
+        {tab === 'overview' && (
           <Text size="sm" color="muted">
             Nefolio
           </Text>
-          <Text size="2xl" weight="600" numberOfLines={1} accessibilityRole="header">
-            {name}
-          </Text>
-        </View>
-        <IconButton label="History" icon={HistoryIcon} onPress={() => open('history')} />
-        <IconButton label="Settings" icon={SettingsIcon} onPress={() => open('settings')} />
+        )}
+        <Text size="2xl" weight="600" numberOfLines={1} accessibilityRole="header">
+          {tab === 'overview' ? name : TABS.find(({ id }) => id === tab)?.label}
+        </Text>
       </View>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.content}>
-        <Credentials />
-      </ScrollView>
-      <View style={[styles.footer, { paddingBottom: insets.bottom + 16, backgroundColor: colors.ground }]}>
-        {/* What was scanned or opened, as there is no sheet for it then */}
-        {!sheet && <ErrorMessage error={receive.error} />}
-        <Row>
-          <Button icon={ScanLine} disabled={receive.isPending} onPress={() => open('scan')}>
-            {receive.isPending ? 'Opening…' : 'Scan QR code'}
-          </Button>
-          <Button variant="secondary" disabled={receive.isPending} onPress={() => open('paste')}>
-            Paste a link
-          </Button>
-        </Row>
+      <View style={{ flex: 1 }}>
+        <ScrollView
+          key={tab}
+          style={{ flex: 1 }}
+          contentContainerStyle={[styles.content, tab === 'overview' && { paddingBottom: 96 }]}
+        >
+          {tab === 'overview' && <Credentials />}
+          {tab === 'activity' && <Activity />}
+          {tab === 'settings' && <Settings />}
+        </ScrollView>
+        {tab === 'overview' && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={receive.isPending ? 'Opening…' : 'Scan QR code'}
+            disabled={receive.isPending}
+            onPress={() => open('scan')}
+            style={({ pressed }) => [
+              styles.scan,
+              { backgroundColor: colors.action, borderColor: colors.ground },
+              { opacity: receive.isPending ? 0.5 : pressed ? 0.8 : 1 },
+            ]}
+          >
+            <ScanLine size={26} color={colors.onAction} />
+          </Pressable>
+        )}
+      </View>
+      {/* What was scanned or opened, as there is no sheet for it then */}
+      {!sheet && receive.error && (
+        <View style={styles.error}>
+          <ErrorMessage error={receive.error} />
+        </View>
+      )}
+      <View
+        accessibilityRole="tablist"
+        style={[styles.tabs, { paddingBottom: insets.bottom + 8, backgroundColor: colors.surface }]}
+      >
+        {TABS.map(({ id, label, Icon }) => {
+          const selected = tab === id
+          return (
+            <Pressable
+              key={id}
+              accessibilityRole="tab"
+              accessibilityState={{ selected }}
+              onPress={() => {
+                receive.reset()
+                setTab(id)
+              }}
+              style={styles.tab}
+            >
+              <View style={[styles.tabIcon, selected && { backgroundColor: colors.ground }]}>
+                <Icon size={22} color={selected ? colors.ink : colors.muted} />
+              </View>
+              <Text size="sm" weight={selected ? '600' : '400'} color={selected ? 'ink' : 'muted'}>
+                {label}
+              </Text>
+            </Pressable>
+          )
+        })}
       </View>
 
       {sheet === 'scan' && (
         <Scanner
           onClose={close}
+          onPaste={() => open('paste')}
           onResult={(input) => {
             close()
             mutate({ input })
@@ -139,8 +200,6 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
           error={receive.error}
         />
       )}
-      {sheet === 'history' && <History onClose={close} />}
-      {sheet === 'settings' && <Settings onClose={close} />}
       {response && <AuthorizationResponse url={response} onClose={() => setResponse(undefined)} />}
       {request && (
         <RequestSheet
@@ -159,8 +218,17 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 20, paddingBottom: 20 },
-  name: { flex: 1, minWidth: 0 },
+  header: { paddingHorizontal: 20, paddingBottom: 20 },
   content: { paddingHorizontal: 20, paddingBottom: 24 },
-  footer: { gap: 12, paddingHorizontal: 20, paddingTop: 12 },
+  scan: {
+    ...{ position: 'absolute', right: 20, bottom: 16, width: 64, height: 64, borderRadius: 32, borderWidth: 2 },
+    ...{ alignItems: 'center', justifyContent: 'center', elevation: 6 },
+  },
+  error: { paddingHorizontal: 20, paddingVertical: 12 },
+  tabs: {
+    ...{ flexDirection: 'row', paddingHorizontal: 12, paddingTop: 8 },
+    ...{ borderTopLeftRadius: 24, borderTopRightRadius: 24, elevation: 12 },
+  },
+  tab: { flex: 1, alignItems: 'center', gap: 2, paddingVertical: 4 },
+  tabIcon: { paddingHorizontal: 20, paddingVertical: 4, borderRadius: 16 },
 })

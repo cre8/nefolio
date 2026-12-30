@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { unwrap } from '@wallet/client'
 import { Download, LogOut } from 'lucide-react'
 import { api, auth } from './api.ts'
-import { Button, ErrorMessage, Panel, Sheet } from './ui.tsx'
+import { Button, ErrorMessage, Panel } from './ui.tsx'
 
 const ROLES = {
   pid: 'PID providers',
@@ -44,9 +44,9 @@ function TrustLists() {
   )
 }
 
-export function Settings({ onClose }: { onClose: () => void }) {
+export function Settings() {
   return (
-    <Sheet title="Settings" onClose={onClose}>
+    <div className="space-y-4">
       <TrustLists />
       <Panel>
         <h3 className="font-semibold">Wallet provider certificate</h3>
@@ -73,6 +73,6 @@ export function Settings({ onClose }: { onClose: () => void }) {
         <LogOut size={18} />
         Sign out
       </Button>
-    </Sheet>
+    </div>
   )
 }

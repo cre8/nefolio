@@ -1,3 +1,4 @@
+import { Link } from 'lucide-react'
 import QrScanner from 'qr-scanner'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { Button, ErrorMessage, Field, INPUT, Sheet } from './ui.tsx'
@@ -38,7 +39,8 @@ export function PasteLink(props: {
   )
 }
 
-export function Scanner({ onResult, onClose }: { onResult: (result: string) => void; onClose: () => void }) {
+export function Scanner(props: { onResult: (result: string) => void; onPaste: () => void; onClose: () => void }) {
+  const { onResult, onPaste, onClose } = props
   const video = useRef<HTMLVideoElement>(null)
   const callback = useRef(onResult)
   callback.current = onResult
@@ -61,7 +63,16 @@ export function Scanner({ onResult, onClose }: { onResult: (result: string) => v
   }, [])
 
   return (
-    <Sheet title="Scan QR code" onClose={onClose}>
+    <Sheet
+      title="Scan QR code"
+      onClose={onClose}
+      footer={
+        <Button variant="secondary" onClick={onPaste}>
+          <Link size={18} />
+          Paste a link
+        </Button>
+      }
+    >
       {error ? (
         <ErrorMessage error={error} />
       ) : (

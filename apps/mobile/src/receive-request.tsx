@@ -1,4 +1,5 @@
 import { CameraView, useCameraPermissions } from 'expo-camera'
+import Link from 'lucide-react-native/icons/link'
 import { useEffect, useRef, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { Button, ErrorMessage, Field, Row, Sheet, Text } from './ui.tsx'
@@ -34,7 +35,8 @@ export function PasteLink(props: {
   )
 }
 
-export function Scanner({ onResult, onClose }: { onResult: (result: string) => void; onClose: () => void }) {
+export function Scanner(props: { onResult: (result: string) => void; onPaste: () => void; onClose: () => void }) {
+  const { onResult, onPaste, onClose } = props
   const [permission, request] = useCameraPermissions()
   const scanned = useRef(false)
   useEffect(() => {
@@ -42,7 +44,17 @@ export function Scanner({ onResult, onClose }: { onResult: (result: string) => v
   }, [permission, request])
 
   return (
-    <Sheet title="Scan QR code" onClose={onClose}>
+    <Sheet
+      title="Scan QR code"
+      onClose={onClose}
+      footer={
+        <Row>
+          <Button variant="secondary" icon={Link} onPress={onPaste}>
+            Paste a link
+          </Button>
+        </Row>
+      }
+    >
       {permission?.status === 'denied' ? (
         <ErrorMessage
           error={new Error('The camera is not available. Allow access to it, or paste the link instead.')}
