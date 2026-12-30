@@ -296,7 +296,12 @@ export interface PresentationView {
   /** `false` when the wallet lacks a credential for the request, which can then only be declined. */
   satisfiable: boolean
   /** What can be presented for each credential query, with the credentials the user can choose from. */
-  queries: { queryId: string; options: PresentationOption[] }[]
+  queries: {
+    queryId: string
+    /** Whether several of the options can be shared at once. Otherwise it is one. */
+    multiple: boolean
+    options: PresentationOption[]
+  }[]
   /** The alternatives for each part of the request, as ids of queries. The first is what the verifier prefers. */
   choices: string[][][]
   /** What the user confirms by approving this, such as a payment. */

@@ -30,7 +30,8 @@ import type {
 } from './types.ts'
 
 export interface PresentationSelection {
-  selection?: Record<string, string>
+  /** The credential for each query, or a list of them where the view says `multiple`. */
+  selection?: Record<string, string | string[]>
   choices?: number[]
 }
 
@@ -57,6 +58,8 @@ export const userClaims = ({ format, claims }: Pick<StoredCredential, 'format' |
 
 interface Match {
   queryId: string
+  /** Whether the verifier accepts more than one credential for it (OpenID4VP 1.0 Section 6.1). */
+  multiple: boolean
   options: { credential: StoredCredential; claims: ClaimQuery[] }[]
 }
 
@@ -133,6 +136,7 @@ export async function matchCredentials(
     const claims = (credentialQuery.claims ?? []) as ClaimQuery[]
     return {
       queryId,
+      multiple: credentialQuery.multiple,
       options: match.valid_credentials.map((valid) => ({
         credential: credentials[valid.input_credential_index] as StoredCredential,
         // The first claim set that matches is the one the verifier prefers (OpenID4VP 1.0 Section 6.4.1)
@@ -148,7 +152,10 @@ export async function matchCredentials(
 const cannotUse = (queryId: string) =>
   new WalletError('no_matching_credential', `The selected credential can't be used for '${queryId}'`)
 
-/** What the user agreed to: by default the first alternative for each choice, with the first credential of each query. */
+/**
+ * What the user agreed to: by default the first alternative for each choice, with the first credential of each query. A
+ * query is in it once for each credential that is selected for it.
+ */
 export function selectedOptions(
   view: PresentationView,
   { selection = {}, choices = [] }: PresentationSelection = {}
@@ -158,12 +165,26 @@ export function selectedOptions(
     if (!chosen) throw new WalletError('invalid_request', 'The request does not have this choice')
     return chosen
   })
-  return [...new Set(queryIds)].map((queryId) => {
-    const options = view.queries.find((query) => query.queryId === queryId)?.options ?? []
-    const credentialId = selection[queryId] ?? options[0]?.credentialId
-    const option = options.find((option) => option.credentialId === credentialId)
-    if (!option) throw cannotUse(queryId)
-    return { queryId, option }
+  const unknown = Object.keys(selection).find((id) => !view.queries.some(({ queryId }) => queryId === id))
+  if (unknown !== undefined) throw new WalletError('invalid_request', `The request does not ask for '${unknown}'`)
+
+  return [...new Set(queryIds)].flatMap((queryId) => {
+    const { options = [], multiple = false } = view.queries.find((query) => query.queryId === queryId) ?? {}
+    // The verifier chooses the id, so it can be the name of something that every object has
+    const selected = Object.hasOwn(selection, queryId) ? selection[queryId] : options[0]?.credentialId
+    const credentialIds = [selected ?? []].flat()
+    if (credentialIds.length === 0) throw cannotUse(queryId)
+    if (credentialIds.length > 1 && !multiple) {
+      throw new WalletError('invalid_request', `Only one credential can be shared for '${queryId}'`)
+    }
+    if (new Set(credentialIds).size < credentialIds.length) {
+      throw new WalletError('invalid_request', `A credential was selected twice for '${queryId}'`)
+    }
+    return credentialIds.map((credentialId) => {
+      const option = options.find((option) => option.credentialId === credentialId)
+      if (!option) throw cannotUse(queryId)
+      return { queryId, option }
+    })
   })
 }
 
@@ -312,8 +333,10 @@ export class PresentationFlow {
       },
       satisfiable: matches !== undefined,
       queries: await Promise.all(
-        (matches?.queries ?? []).map(async ({ queryId, options }) => ({
+        (matches?.queries ?? []).map(async ({ queryId, multiple, options }) => ({
           queryId,
+          // Only one credential may confirm a transaction (Section 5.1), and the user has to know which one it is
+          multiple: multiple && !transactions.some(({ queryIds }) => queryIds.includes(queryId)),
           options: await Promise.all(options.map((option) => this.createOption(option))),
         }))
       ),
@@ -337,8 +360,8 @@ export class PresentationFlow {
   }
 
   /**
-   * `choices` is the alternative to present for each of the choices of the view, and `selection` the credential for each
-   * query. By default that is the first.
+   * `choices` is the alternative to present for each of the choices of the view, and `selection` the credentials for each
+   * query. By default that is the first. Nothing is sent unless all of them can be presented.
    */
   async approve(pending: PresentationRequest, { selection, choices }: PresentationSelection = {}): Promise<Submission> {
     const { formats } = this.options
@@ -351,28 +374,29 @@ export class PresentationFlow {
       selected.map(({ queryId }) => queryId),
       { crypto: this.options.crypto, responseMode: pending.request.response_mode ?? 'fragment' }
     )
-    const vpToken: Record<string, [string]> = {}
-    for (const { queryId, option: shown } of selected) {
+    // All of them are looked up before the first copy is taken, so that none is used up when one is gone
+    const toPresent = selected.map(({ queryId, option: shown }) => {
       const options = matches.queries.find((query) => query.queryId === queryId)?.options ?? []
       const option = options.find(({ credential }) => credential.id === shown.credentialId)
       if (!option) throw cannotUse(queryId)
-
-      const { credential, claims } = option
+      return { queryId, ...option }
+    })
+    const vpToken = new Map<string, string[]>()
+    for (const { queryId, credential, claims } of toPresent) {
       const copy = await this.takeCopy(credential)
-      vpToken[queryId] = [
-        await formats[credential.format].present(copy.encoded, claims, {
-          keyId: copy.keyId,
-          clientId: pending.clientId,
-          nonce: pending.request.nonce,
-          responseUri: isOpenid4vpAuthorizationRequestDcApi(pending.request) ? undefined : pending.request.response_uri,
-          origin: pending.dcApi?.origin,
-          encryptionJwk: encryptionJwk(pending.request),
-          claims: claimsToSign.get(queryId),
-        }),
-      ]
+      const presentation = await formats[credential.format].present(copy.encoded, claims, {
+        keyId: copy.keyId,
+        clientId: pending.clientId,
+        nonce: pending.request.nonce,
+        responseUri: isOpenid4vpAuthorizationRequestDcApi(pending.request) ? undefined : pending.request.response_uri,
+        origin: pending.dcApi?.origin,
+        encryptionJwk: encryptionJwk(pending.request),
+        claims: claimsToSign.get(queryId),
+      })
+      vpToken.set(queryId, [...(vpToken.get(queryId) ?? []), presentation])
     }
 
-    return this.submit(pending, { vp_token: vpToken })
+    return this.submit(pending, { vp_token: Object.fromEntries(vpToken) })
   }
 
   /**
@@ -404,7 +428,7 @@ export class PresentationFlow {
 
   private async submit(
     { request, dcApi }: PresentationRequest,
-    payload: { vp_token: Record<string, [string]> } | { error: string; error_description: string }
+    payload: { vp_token: Record<string, string[]> } | { error: string; error_description: string }
   ): Promise<Submission> {
     const { client, crypto } = this.options
     return withErrorCode('verifier_error', 'The response could not be sent to the verifier', async () => {

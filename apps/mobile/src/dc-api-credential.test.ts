@@ -47,10 +47,12 @@ test('starts with what the user picked', () => {
   const request = {
     queries: [
       { queryId: 'pid', options: [option('1'), option('2')] },
-      { queryId: 'mdl', options: [option('3')] },
+      { queryId: 'mdl', multiple: true, options: [option('3'), option('4')] },
     ],
     choices: [[['mdl'], ['pid']]],
   } as unknown as PresentationView
   expect(selectPicked(request, ['2'])).toEqual({ selection: { pid: '2' }, choices: [1] })
+  // One, also when the verifier accepts several
+  expect(selectPicked(request, ['4'])).toEqual({ selection: { mdl: '4' }, choices: [0] })
   expect(selectPicked(request, [])).toEqual({ selection: {}, choices: [0] })
 })

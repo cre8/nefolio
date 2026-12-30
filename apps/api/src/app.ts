@@ -39,9 +39,14 @@ const zReceiveDcApi = z.object({
 })
 /** The whole URL that an issuer redirected the user to. */
 const zAuthorizationResponse = z.object({ url: z.string().max(10_000) })
+const zCredentialId = z.string().min(1).max(100)
 const zSelection = z.object({
-  selection: z.record(z.string(), z.string()).optional(),
-  choices: z.array(z.int().min(0)).optional(),
+  /** One credential for a query, or a list for those that allow several. Which ones do is up to the request. */
+  selection: z
+    .record(z.string().max(1000), z.union([zCredentialId, z.array(zCredentialId).min(1).max(100)]))
+    .refine((selection) => Object.keys(selection).length <= 100, { error: 'Too many queries' })
+    .optional(),
+  choices: z.array(z.int().min(0)).max(100).optional(),
 })
 /** The response of a passkey to the options it was asked to confirm. */
 const zConfirmation = z.object({

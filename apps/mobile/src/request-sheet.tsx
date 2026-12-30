@@ -7,11 +7,15 @@ import {
   type IssuerView,
   type OfferResult,
   type OfferView,
+  type PresentationOption,
+  type PresentationSelection,
   type PresentationView,
   partyName,
   presentationWords,
   type RequestView,
   resultMessage,
+  selectedFor,
+  toggleCredential,
   unwrap,
 } from '@wallet/client'
 import * as WebBrowser from 'expo-web-browser'
@@ -40,10 +44,7 @@ import {
   Text,
 } from './ui.tsx'
 
-export interface Selection {
-  selection: Record<string, string>
-  choices: number[]
-}
+export type Selection = Required<PresentationSelection>
 
 export function RequestSheet(props: {
   request: Exclude<RequestView, IssuerView>
@@ -59,7 +60,7 @@ export function RequestSheet(props: {
   const { request, picked, onNext, onClose, onResponse } = props
   const queryClient = useQueryClient()
   const [txCode, setTxCode] = useState('')
-  const [selection, setSelection] = useState(picked?.selection ?? {})
+  const [selection, setSelection] = useState<Selection['selection']>(picked?.selection ?? {})
   const [choices, setChoices] = useState(picked?.choices ?? [])
   const param = { id: request.id }
   const isOffer = request.type === 'offer'
@@ -191,21 +192,26 @@ function Offer(props: { request: OfferView; txCode: string; onTxCode: (code: str
 function Options<T>(props: {
   label: string
   options: { value: T; label: string }[]
-  value: T
+  /** What is chosen. With `multiple` that can be several. */
+  values: T[]
+  multiple?: boolean
   onChange: (value: T) => void
 }) {
-  const { label, options, value, onChange } = props
+  const { label, options, values, multiple = false, onChange } = props
   const colors = useColors()
   return (
-    <View accessibilityRole="radiogroup" accessibilityLabel={label} style={{ gap: 8 }}>
+    <View accessibilityRole={multiple ? undefined : 'radiogroup'} accessibilityLabel={label} style={{ gap: 8 }}>
       <Text weight="600">{label}</Text>
       {options.map((option) => {
-        const checked = option.value === value
+        const checked = values.includes(option.value)
+        // One has to stay chosen
+        const disabled = multiple && checked && values.length === 1
         return (
           <Pressable
             key={String(option.value)}
-            accessibilityRole="radio"
-            accessibilityState={{ checked }}
+            accessibilityRole={multiple ? 'checkbox' : 'radio'}
+            accessibilityState={{ checked, disabled }}
+            disabled={disabled}
             onPress={() => onChange(option.value)}
             style={[styles.option, { borderColor: checked ? colors.ink : colors.line }]}
           >
@@ -222,8 +228,8 @@ function Options<T>(props: {
 
 function Presentation(props: {
   request: PresentationView
-  selection: Record<string, string>
-  onSelect: (selection: Record<string, string>) => void
+  selection: Selection['selection']
+  onSelect: (selection: Selection['selection']) => void
   choices: number[]
   onChoose: (choices: number[]) => void
 }) {
@@ -231,8 +237,7 @@ function Presentation(props: {
   const problem = useProblems()
   const credentialName = useCredentialNames()
   const chosen = new Set(request.choices.flatMap((alternatives, index) => alternatives[choices[index] ?? 0] ?? []))
-  const nameOf = ({ credentialId, name }: PresentationView['queries'][number]['options'][number]) =>
-    credentialName(credentialId) ?? name
+  const nameOf = ({ credentialId, name }: PresentationOption) => credentialName(credentialId) ?? name
   const queryName = (queryId: string) => {
     const option = request.queries.find((query) => query.queryId === queryId)?.options[0]
     return option ? nameOf(option) : claimLabel(queryId)
@@ -263,7 +268,7 @@ function Presentation(props: {
             <Panel key={index}>
               <Options
                 label="You can choose what to use"
-                value={choices[index] ?? 0}
+                values={[choices[index] ?? 0]}
                 onChange={(value) => onChoose(request.choices.map((_, i) => (i === index ? value : (choices[i] ?? 0))))}
                 options={alternatives.map((queryIds, value) => ({
                   value,
@@ -273,30 +278,39 @@ function Presentation(props: {
             </Panel>
           )
       )}
-      {request.queries.map(({ queryId, options }) => {
-        if (!chosen.has(queryId)) return null
-        const selected = options.find((option) => option.credentialId === selection[queryId]) ?? options[0]
-        if (!selected) return null
+      {request.queries.map((query) => {
+        const { queryId, multiple, options } = query
+        const selected = selectedFor(query, selection)
+        const [first] = selected
+        if (!chosen.has(queryId) || !first) return null
+        // With their number, as they can have the same name
+        const numbered = (option: PresentationOption) =>
+          options.length > 1 ? `${nameOf(option)} (${options.indexOf(option) + 1})` : nameOf(option)
         return (
           <Panel key={queryId}>
             {options.length > 1 ? (
               <Options
-                label="Credential to use"
-                value={selected.credentialId}
-                onChange={(value) => onSelect({ ...selection, [queryId]: value })}
-                options={options.map((option, index) => ({
-                  value: option.credentialId,
-                  label: `${nameOf(option)} (${index + 1})`,
-                }))}
+                label={multiple ? 'Credentials to use, one or more' : 'Credential to use'}
+                multiple={multiple}
+                values={selected.map(({ credentialId }) => credentialId)}
+                onChange={(value) =>
+                  onSelect(multiple ? toggleCredential(query, selection, value) : { ...selection, [queryId]: value })
+                }
+                options={options.map((option) => ({ value: option.credentialId, label: numbered(option) }))}
               />
             ) : (
-              <Text weight="600">From {nameOf(selected)}</Text>
+              <Text weight="600">From {nameOf(first)}</Text>
             )}
             <Text size="sm" color="muted">
               Only this will be shared:
             </Text>
-            <Claims format={selected.format} claims={selected.disclosedClaims} labels={selected.claimLabels} />
-            <ProblemMessage problem={problem(selected.credentialId)} />
+            {selected.map((option) => (
+              <Fragment key={option.credentialId}>
+                {selected.length > 1 && <Text weight="600">From {numbered(option)}</Text>}
+                <Claims format={option.format} claims={option.disclosedClaims} labels={option.claimLabels} />
+                <ProblemMessage problem={problem(option.credentialId)} />
+              </Fragment>
+            ))}
           </Panel>
         )
       })}

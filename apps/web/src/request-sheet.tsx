@@ -1,7 +1,25 @@
 import { startAuthentication } from '@simplewebauthn/browser'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { claimLabel, deferredMessage, partyName, presentationWords, resultMessage, unwrap } from '@wallet/client'
-import type { ApproveResult, IssuerView, OfferResult, OfferView, PresentationView, RequestView } from '@wallet/core'
+import {
+  claimLabel,
+  deferredMessage,
+  partyName,
+  presentationWords,
+  resultMessage,
+  selectedFor,
+  toggleCredential,
+  unwrap,
+} from '@wallet/client'
+import type {
+  ApproveResult,
+  IssuerView,
+  OfferResult,
+  OfferView,
+  PresentationOption,
+  PresentationSelection,
+  PresentationView,
+  RequestView,
+} from '@wallet/core'
 import { BadgeCheck, Check, Clock, ExternalLink, Fingerprint, KeyRound } from 'lucide-react'
 import { type FormEvent, Fragment, useEffect, useId, useState } from 'react'
 import { api } from './api.ts'
@@ -24,6 +42,8 @@ import {
   Sheet,
 } from './ui.tsx'
 
+type Selection = NonNullable<PresentationSelection['selection']>
+
 export function RequestSheet(props: {
   request: Exclude<RequestView, IssuerView>
   /** Another request has to be answered first. */
@@ -34,7 +54,7 @@ export function RequestSheet(props: {
   const queryClient = useQueryClient()
   const formId = useId()
   const [txCode, setTxCode] = useState('')
-  const [selection, setSelection] = useState<Record<string, string>>({})
+  const [selection, setSelection] = useState<Selection>({})
   const [choices, setChoices] = useState<number[]>([])
   const param = { id: request.id }
   const isOffer = request.type === 'offer'
@@ -128,7 +148,7 @@ export function RequestSheet(props: {
 }
 
 /** Asks for the passkey. What it signs is only valid for this request with this selection. */
-async function confirm(id: string, json: { selection: Record<string, string>; choices: number[] }) {
+async function confirm(id: string, json: { selection: Selection; choices: number[] }) {
   const optionsJSON = await unwrap(api.requests[':id'].confirmation.$post({ param: { id }, json }))
   try {
     return await startAuthentication({ optionsJSON })
@@ -210,8 +230,8 @@ function Offer(props: { request: OfferView; txCode: string; onTxCode: (code: str
 
 function Presentation(props: {
   request: PresentationView
-  selection: Record<string, string>
-  onSelect: (selection: Record<string, string>) => void
+  selection: Selection
+  onSelect: (selection: Selection) => void
   choices: number[]
   onChoose: (choices: number[]) => void
 }) {
@@ -219,8 +239,7 @@ function Presentation(props: {
   const problem = useProblems()
   const chosen = new Set(request.choices.flatMap((alternatives, index) => alternatives[choices[index] ?? 0] ?? []))
   const credentialName = useCredentialNames()
-  const nameOf = ({ credentialId, name }: PresentationView['queries'][number]['options'][number]) =>
-    credentialName(credentialId) ?? name
+  const nameOf = ({ credentialId, name }: PresentationOption) => credentialName(credentialId) ?? name
   const queryName = (queryId: string) => {
     const option = request.queries.find((query) => query.queryId === queryId)?.options[0]
     return option ? nameOf(option) : claimLabel(queryId)
@@ -261,32 +280,57 @@ function Presentation(props: {
             </Panel>
           )
       )}
-      {request.queries.map(({ queryId, options }) => {
-        if (!chosen.has(queryId)) return null
-        const selected = options.find((option) => option.credentialId === selection[queryId]) ?? options[0]
-        if (!selected) return null
+      {request.queries.map((query) => {
+        const { queryId, multiple, options } = query
+        const selected = selectedFor(query, selection)
+        const [first] = selected
+        if (!chosen.has(queryId) || !first) return null
+        // With their number, as they can have the same name
+        const numbered = (option: PresentationOption) =>
+          options.length > 1 ? `${nameOf(option)} (${options.indexOf(option) + 1})` : nameOf(option)
         return (
           <Panel key={queryId}>
-            {options.length > 1 ? (
+            {options.length > 1 && multiple ? (
+              <fieldset>
+                <legend className="font-medium text-sm">Credentials to use, one or more</legend>
+                {options.map((option) => (
+                  <label key={option.credentialId} className="flex min-h-11 items-center gap-3">
+                    <input
+                      type="checkbox"
+                      className="size-5 shrink-0 accent-action"
+                      checked={selected.includes(option)}
+                      disabled={selected.length === 1 && option === first}
+                      onChange={() => onSelect(toggleCredential(query, selection, option.credentialId))}
+                    />
+                    <span className="min-w-0 break-words">{numbered(option)}</span>
+                  </label>
+                ))}
+              </fieldset>
+            ) : options.length > 1 ? (
               <Field label="Credential to use">
                 <select
                   className={INPUT}
-                  value={selected.credentialId}
+                  value={first.credentialId}
                   onChange={(event) => onSelect({ ...selection, [queryId]: event.target.value })}
                 >
-                  {options.map((option, index) => (
+                  {options.map((option) => (
                     <option key={option.credentialId} value={option.credentialId}>
-                      {nameOf(option)} ({index + 1})
+                      {numbered(option)}
                     </option>
                   ))}
                 </select>
               </Field>
             ) : (
-              <h3 className="font-semibold">From {nameOf(selected)}</h3>
+              <h3 className="font-semibold">From {nameOf(first)}</h3>
             )}
-            <p className="mt-1 mb-4 text-muted text-sm">Only this will be shared:</p>
-            <Claims format={selected.format} claims={selected.disclosedClaims} labels={selected.claimLabels} />
-            <ProblemMessage problem={problem(selected.credentialId)} />
+            <p className="mt-1 text-muted text-sm">Only this will be shared:</p>
+            {selected.map((option) => (
+              <div key={option.credentialId} className="mt-4">
+                {selected.length > 1 && <h3 className="mb-3 font-semibold">From {numbered(option)}</h3>}
+                <Claims format={option.format} claims={option.disclosedClaims} labels={option.claimLabels} />
+                <ProblemMessage problem={problem(option.credentialId)} />
+              </div>
+            ))}
           </Panel>
         )
       })}

@@ -71,17 +71,22 @@ export interface DcApiRequestOptions extends Omit<PresentationRequestOptions, 'r
   responseMode?: 'dc_api' | 'dc_api.jwt'
 }
 
+interface Presentation {
+  claims: Record<string, unknown>
+  holderKey: string
+  keyBinding?: JWTPayload
+}
+
 export type PresentationOutcome =
   | { status: 'pending' }
   | { status: 'declined'; error: string }
   | { status: 'invalid'; error: string }
-  | {
+  | ({
       status: 'verified'
-      claims: Record<string, unknown>
       encrypted: boolean
-      holderKey: string
-      keyBinding?: JWTPayload
-    }
+      /** All that were presented, with the credential query that each is for. */
+      presentations: ({ id: string } & Presentation)[]
+    } & Presentation) // The first one
 
 export const PAYMENT = {
   type: 'urn:eudi:sca:payment:1',
@@ -125,8 +130,19 @@ export const MDOC_DCQL_QUERY = {
   ],
 }
 
+interface DcqlQuery {
+  credentials: { id: string; format: string; multiple?: boolean }[]
+}
+
+/** The same query, answered with as many credentials as the user likes. */
+export const withMultiple = <Query extends DcqlQuery>(query: Query) => ({
+  ...query,
+  credentials: query.credentials.map((credential) => ({ ...credential, multiple: true })),
+})
+
 interface Session {
   nonce: string
+  dcqlQuery: DcqlQuery
   /** The audience of the presentation. */
   clientId: string
   responseUri: string
@@ -431,32 +447,39 @@ export async function createTestParties(options: TestPartiesOptions) {
     if (response.state !== state) throw new Error('Wrong state')
 
     const vpToken = typeof response.vp_token === 'string' ? JSON.parse(response.vp_token) : response.vp_token
-    const presentations = Object.entries(vpToken as Record<string, string[]>).flatMap(([id, presentations]) =>
-      presentations.map((presentation) => ({ id, presentation }))
-    )
-    const results = await Promise.all(
-      presentations.map(({ presentation }) =>
-        // An SD-JWT always has a tilde, and base64url never has
-        presentation.includes('~')
-          ? verifyPresentation(presentation, session)
-          : verifyDeviceResponse(presentation, {
-              ...session,
-              issuerCertificate: mdocIssuer.certificate,
-              issuerKey: mdocIssuer.publicKey,
-              encryptionJwk: session.encrypted ? encryptionKey.publicJwk : undefined,
-            })
+    const presentations: ({ id: string } & Presentation)[] = []
+    for (const [id, encoded] of Object.entries(vpToken as Record<string, string[]>)) {
+      const query = session.dcqlQuery.credentials.find((query) => query.id === id)
+      if (!query) throw new Error('There is a presentation that was not asked for')
+      if (!Array.isArray(encoded) || encoded.length === 0) throw new Error('Expected a list of presentations')
+      if (encoded.length > 1 && !query.multiple) throw new Error('Expected one presentation')
+      const results = await Promise.all(
+        encoded.map(
+          (presentation): Promise<Presentation> =>
+            query.format === 'mso_mdoc'
+              ? verifyDeviceResponse(presentation, {
+                  ...session,
+                  issuerCertificate: mdocIssuer.certificate,
+                  issuerKey: mdocIssuer.publicKey,
+                  encryptionJwk: session.encrypted ? encryptionKey.publicJwk : undefined,
+                })
+              : verifyPresentation(presentation, session)
+        )
       )
-    )
-    const [first] = results
+      // Each credential has its own key, so with the same key it is the same credential again
+      if (new Set(results.map(({ holderKey }) => holderKey)).size < results.length) {
+        throw new Error('A credential was presented twice')
+      }
+      presentations.push(...results.map((result) => ({ id, ...result })))
+    }
+    const [first] = presentations
     if (!first) throw new Error('No presentation')
     await verifyTransactions(
       session,
-      results.map((result, index) => ({
-        id: presentations[index]?.id ?? '',
-        keyBinding: 'keyBinding' in result ? (result.keyBinding as JWTPayload) : {},
-      }))
+      presentations.map(({ id, keyBinding = {} }) => ({ id, keyBinding }))
     )
-    return { status: 'verified', encrypted, ...first }
+    const { id: _, ...result } = first
+    return { status: 'verified', encrypted, presentations, ...result }
   }
 
   /** Where to return the user to. */
@@ -949,6 +972,7 @@ export async function createTestParties(options: TestPartiesOptions) {
     const clientId = signed ? `x509_san_dns:${new URL(baseUrl).hostname}` : `redirect_uri:${responseUri}`
     sessions.set(id, {
       nonce,
+      dcqlQuery: dcqlQuery as DcqlQuery,
       clientId,
       responseUri,
       encrypted: responseMode === 'direct_post.jwt',
@@ -989,6 +1013,7 @@ export async function createTestParties(options: TestPartiesOptions) {
     const nonce = randomId()
     sessions.set(id, {
       nonce,
+      dcqlQuery: dcqlQuery as DcqlQuery,
       clientId: `origin:${origin}`,
       responseUri: '',
       origin,

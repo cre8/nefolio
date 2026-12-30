@@ -1,6 +1,6 @@
 import { expoClient } from '@better-auth/expo/client'
 import type { AppType } from '@wallet/api'
-import { unwrap } from '@wallet/client'
+import { type PresentationSelection, unwrap } from '@wallet/client'
 import { createAuthClient } from 'better-auth/react'
 import * as SecureStore from 'expo-secure-store'
 import { hc } from 'hono/client'
@@ -57,7 +57,7 @@ export async function signUp(name: string): Promise<void> {
 }
 
 /** Asks for the passkey. What it signs is only valid for this request with this selection. */
-export async function confirmPresentation(id: string, json: { selection: Record<string, string>; choices: number[] }) {
+export async function confirmPresentation(id: string, json: Required<PresentationSelection>) {
   const options = await unwrap(api.requests[':id'].confirmation.$post({ param: { id }, json }))
   try {
     return await getPasskey(options)
