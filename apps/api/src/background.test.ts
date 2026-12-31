@@ -2,6 +2,7 @@ import { WalletError } from '@wallet/core'
 import { createTestParties } from '@wallet/test-parties'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { revokeWallet } from './attestation-status.ts'
 import { ACTIVE_DAYS, createBackground } from './background.ts'
 import { openDatabase } from './db.ts'
 import { createRemoteSigners } from './remote-signer.ts'
@@ -493,4 +494,44 @@ test('does the housekeeping once an hour, and tells it to stop', async () => {
   })
   await Promise.all([ticking, stopping])
   expect(reported).toHaveLength(1)
+})
+
+test('does nothing for a revoked wallet, and does not count that as an attempt', async () => {
+  for (const userId of ['alice', 'bob']) {
+    await receive(userId)
+    await receive(userId, { deferSeconds: 60 })
+    await useUp(userId)
+  }
+  const background = start()
+  await background.tick()
+  wait(HOUR)
+  await revokeWallet(db, 'alice')
+  const tasks = () => db.select().from(backgroundTask).where(eq(backgroundTask.userId, 'alice'))
+  const before = [await tasks(), await history('alice')]
+  requests = []
+  for (let count = 0; count < 4; count++) {
+    await background.tick()
+    wait(HOUR)
+  }
+  // Those of bob
+  expect([count('/deferred'), count('/credential')]).toEqual([1, 1])
+  expect([await tasks(), await history('alice')]).toEqual(before)
+  expect(reported).toEqual([])
+})
+
+test('stops quietly when the wallet is revoked in the middle', async () => {
+  await receive('alice')
+  await useUp('alice')
+  const background = start()
+  await background.tick()
+  wait(HOUR)
+  const before = await history('alice')
+  beforeAnswer = async (url) => {
+    if (url.includes('openid-credential-issuer')) await revokeWallet(db, 'alice')
+  }
+  await background.tick()
+  expect(count('/token')).toBe(1)
+  expect(await db.select().from(backgroundTask)).toMatchObject([{ userId: 'alice', attempts: 0 }])
+  expect(await history('alice')).toEqual(before)
+  expect(reported).toEqual([])
 })

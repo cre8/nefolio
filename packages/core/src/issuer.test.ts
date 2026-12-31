@@ -116,3 +116,35 @@ test('only uses http when local parties are allowed', async () => {
   parties = await createTestParties({ baseUrl: local })
   expect(await describeIssuer(`${local}/issuer`)).toMatchObject({ issuer: { identifier: `${local}/issuer` } })
 })
+
+test('a revoked wallet refuses to receive anything, also without a provider', async () => {
+  let revoked = false
+  const wallet = createWallet({ provider: undefined, isRevoked: async () => revoked })
+  const offer = await wallet.receiveRequest(parties.createOffer())
+  await wallet.approve((await wallet.receiveRequest(parties.createOffer())).id)
+  revoked = true
+  const refused = { code: 'wallet_revoked' }
+  await expect(wallet.approve(offer.id)).rejects.toMatchObject(refused)
+  await expect(wallet.receiveRequest(parties.createOffer())).rejects.toMatchObject(refused)
+  await expect(wallet.receiveRequest(issuer)).rejects.toMatchObject(refused)
+  await expect(wallet.checkDeferredCredential('any')).rejects.toMatchObject(refused)
+  expect(await wallet.checkDeferred()).toEqual({ deferred: [], changed: false })
+  // What it has can be shared
+  const request = await wallet.receiveRequest(parties.createPresentationRequest().url)
+  expect(request).toMatchObject({ type: 'presentation', satisfiable: true })
+})
+
+test('a status list has the same size however many wallets are revoked', async () => {
+  const sizes = new Set<number>()
+  for (const every of [0, 1000, 2, 1]) {
+    provider.forgetWalletStatusLists()
+    const revoked = every ? Array.from({ length: 2 ** 17 / every }, (_, index) => index * every) : []
+    sizes.add((await provider.walletStatusListJwt('1', async () => revoked))?.length ?? 0)
+  }
+  // Half of them at random is the longest
+  provider.forgetWalletStatusLists()
+  const random = Array.from({ length: 2 ** 17 }, (_, index) => index).filter(() => Math.random() < 0.5)
+  sizes.add((await provider.walletStatusListJwt('1', async () => random))?.length ?? 0)
+  expect(sizes.size).toBe(1)
+  expect(await provider.walletStatusListJwt('2', async () => undefined)).toBeUndefined()
+})

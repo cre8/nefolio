@@ -163,7 +163,7 @@ test('attests the wallet with a provider that stays the same', async () => {
   // The list that the attestations refer to
   const { uri } = (parties.attestations.wallet[0] as { client_status: { status: { status_list: { uri: string } } } })
     .client_status.status.status_list
-  expect(uri).toBe('https://wallet.example/api/wallet-provider/status-list')
+  expect(uri).toBe('https://wallet.example/api/wallet-provider/status-lists/1')
   const list = await app.request(new URL(uri).pathname)
   expect(list.headers.get('Content-Type')).toBe('application/statuslist+jwt')
   expect(decodeProtectedHeader(await list.text())).toMatchObject({ typ: 'statuslist+jwt', x5c: [expect.any(String)] })

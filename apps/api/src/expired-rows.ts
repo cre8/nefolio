@@ -1,6 +1,7 @@
 import { and, eq, lt, notExists, or } from 'drizzle-orm'
 import { deleteExpiredLogs } from './protocol-log.ts'
 import {
+  attestationStatus,
   backgroundTask,
   credential,
   type Database,
@@ -20,6 +21,7 @@ export async function deleteExpiredRows(db: Database, deleteKey: (userId: string
   await db.delete(session).where(lt(session.expiresAt, new Date(now)))
   await db.delete(verification).where(lt(verification.expiresAt, new Date(now)))
   await db.delete(lease).where(lt(lease.expiresAt, now))
+  await db.delete(attestationStatus).where(lt(attestationStatus.expiresAt, now))
   // Of credentials that are gone, or no longer deferred
   const isMissing = (type: 'renewal' | 'deferred', table: typeof credential | typeof deferredCredential) =>
     and(

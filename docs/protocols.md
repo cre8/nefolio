@@ -77,7 +77,7 @@ The user keeps the credential when the notification fails.
 Nothing is sent when the user declines an offer, as nothing was issued then. Deleting an accepted credential later sends
 nothing either, as OpenID4VCI has no event for that: `credential_deleted` is only for an issuance that did not succeed.
 
-The same goes for deleting the whole wallet. When a credential is being renewed at that moment, the deletion waits up to three
+The same goes for deleting the whole wallet, and for [revoking it](#revoking-a-wallet). When a credential is being renewed at that moment, the deletion waits up to three
 seconds, so that its issuer is still told. An offer that is just being received can end without a notification.
 
 ## Renewing credentials
@@ -142,6 +142,7 @@ so there it only happens while the overview of a client is open.
   An issuer that doesn't answer is left alone for a minute up to an hour, for all wallets.
 - **Not for wallets that nobody uses**: it ends 30 days after a client last used the wallet, and goes on when one does again.
   All wallets from before this was added count as used when the server was updated.
+- **Not for revoked wallets**, see [Revoking a wallet](#revoking-a-wallet).
 - **Not without the signer**: when it is one of its own and is down, the server waits for it. That doesn't count as an attempt.
 
 Clients and servers reserve what they do, so it is never done twice. When the server stops, it starts nothing new and finishes
@@ -422,7 +423,38 @@ An issuer that checks them has to trust the certificate of your server first. Do
 or from `/api/wallet-provider/certificate.pem`. It is created on first use and kept in the database.
 
 The attestations say what the issuer wants to hear: the first `key_storage` and `user_authentication` level it accepts,
-although the keys are software keys that the server can use by itself. The status list they refer to never revokes
-a wallet. It has one revoked entry, which no wallet gets: only an attestation that is sent as a
-[deliberate mistake](testing.md#deliberate-mistakes) refers to it.
+although the keys are software keys that the server can use by itself.
 The wallet doesn't check that an access token is bound to its DPoP key.
+
+### Status of attestations
+
+Each attestation has an entry of its own on a status list (Token Status List), at random, so that issuers can't tell which are of
+the same wallet. It is in `client_status` of a wallet attestation, and in `key_storage_status` of a key attestation. The server
+keeps it for a year, which is the `exp` next to it.
+
+- **Addresses**: `/api/wallet-provider/status-lists/1` and so on. A list has 131,072 entries, and a new one starts once the last
+  is about half full. Its size doesn't depend on how many are revoked. An address that no attestation refers to gives 404.
+- **How soon a change shows**: an issuer can keep a list for 5 minutes (`ttl`). The server signs it again at once after it revoked a
+  wallet. Another server with the same database, or another isolate of Cloudflare, can take a minute more.
+- **Attestations from before this was added** refer to `/api/wallet-provider/status-list`, and can't be revoked: nobody knows which
+  wallet they are of. That list says that they are valid. It has one revoked entry, which no wallet gets: only an attestation that
+  is sent as a [deliberate mistake](testing.md#deliberate-mistakes) refers to it.
+
+### Revoking a wallet
+
+A user can revoke their wallet, and confirms it with their passkey. That revokes all of its attestations, **for good**,
+unless the operator restores [a backup](docker.md#deleting-a-wallet) from before. Issuers can then revoke the credentials
+that they issued with them. By TS3, the provider of a PID has to look at least once a day and revoke the PID when one of its
+attestations is revoked. Others may do it.
+
+- **Nobody tells the issuers.** They have to look at the list. An issuer that got no attestation can't learn it, nor one that only
+  got attestations from before each had an entry.
+- **The wallet can't receive or renew anything any more**, whether or not the issuer wants an attestation, and doesn't ask for
+  credentials that an issuer is still preparing. The API answers with `wallet_revoked` and the status 403.
+- **Everything else still works**: looking at the credentials and their status, sharing them, for example to see what a verifier does
+  with one that was revoked, and deleting the wallet.
+- **All entries change at the same moment.** Whoever compares the list from before and after can guess that they are of one wallet, when
+  no other was revoked in between.
+- **Deleting a wallet doesn't revoke it**, see [Deleting a wallet](docker.md#deleting-a-wallet). To let issuers know, revoke it first.
+
+To try it, see [Revoking a wallet](testing.md#revoking-a-wallet).

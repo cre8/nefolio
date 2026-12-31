@@ -114,7 +114,8 @@ export function createBackground(options: BackgroundOptions) {
    */
   function findTasks(): Promise<Task[]> {
     const now = Date.now()
-    const isActive = sql`u.last_used_at > ${activeSince().getTime()} and u.abandoned_at is null`
+    const isActive = sql`u.last_used_at > ${activeSince().getTime()} and u.abandoned_at is null
+      and u.wallet_revoked_at is null`
     return db.all<Task>(sql`
       with due as (
         select 'deferred' as type, d.user_id, d.id, json_extract(d.data, '$.issuer.identifier') as issuer,
@@ -172,6 +173,8 @@ export function createBackground(options: BackgroundOptions) {
     } catch (error) {
       // Another client deleted the wallet in the meantime
       if (await isDeleted(db, task.userId).catch(() => false)) return
+      // Or revoked it. From now on `findTasks` leaves it out
+      if (isRevoked(error)) return
       await postpone(task, deferredPause(task.attempts + 1)).catch(() => {})
       throw error
     } finally {
@@ -217,7 +220,7 @@ export function createBackground(options: BackgroundOptions) {
     try {
       await wallet.renewIfNeeded(task.id)
     } catch (error) {
-      if (!(error instanceof WalletError)) throw error
+      if (!(error instanceof WalletError) || isRevoked(error)) throw error
       if (error.code !== 'request_not_found') {
         const isLast = isFinalForRenewal(error) || task.attempts + 1 >= MAX_RENEWAL_ATTEMPTS
         if (isLast) await wallet.reportFailedRenewal(task.id, error.message)
@@ -241,7 +244,13 @@ export function createBackground(options: BackgroundOptions) {
       .select({ id: user.id })
       .from(user)
       .where(
-        and(gt(user.id, round.last), gt(user.lastUsedAt, activeSince()), isNull(user.abandonedAt), exists(renewable))
+        and(
+          gt(user.id, round.last),
+          gt(user.lastUsedAt, activeSince()),
+          isNull(user.abandonedAt),
+          isNull(user.walletRevokedAt),
+          exists(renewable)
+        )
       )
       .orderBy(asc(user.id))
       .limit(WALLETS_PER_TICK)
@@ -348,6 +357,8 @@ export function createBackground(options: BackgroundOptions) {
     },
   }
 }
+
+const isRevoked = (error: unknown) => error instanceof WalletError && error.code === 'wallet_revoked'
 
 const originOf = (issuer: string) => (URL.canParse(issuer) ? new URL(issuer).origin : issuer)
 

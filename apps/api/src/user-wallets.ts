@@ -2,6 +2,7 @@ import { Wallet, type WalletOptions, type WalletStorage } from '@wallet/core'
 import type { ProviderCache, TestWalletProvider } from '@wallet/core/provider'
 import { webCrypto } from '@wallet/core/webcrypto'
 import type { AndroidApp } from './android.ts'
+import { revokedAt, takeStatus } from './attestation-status.ts'
 import { createKeyVault, type KeyVault } from './key-vault.ts'
 import { createProtocolLog, type ProtocolLogStore } from './protocol-log.ts'
 import { createProvider } from './provider.ts'
@@ -71,7 +72,8 @@ export function createUserWallets(options: UserWalletOptions): UserWallets {
         signer: signer.signer,
         crypto: webCrypto,
         fetch,
-        provider,
+        provider: provider.forWallet((expiresAt) => takeStatus(db, userId, expiresAt)),
+        isRevoked: async () => (await revokedAt(db, userId)) !== undefined,
         trust: setup.trust,
         requireTrustedVerifiers: setup.requireTrustedVerifiers,
         clientId: setup.clientId,

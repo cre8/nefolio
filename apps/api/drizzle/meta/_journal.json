@@ -78,6 +78,13 @@
       "when": 1798681952007,
       "tag": "0010_wallet_lifecycle",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1798715369619,
+      "tag": "0011_wallet_revocation",
+      "breakpoints": true
     }
   ]
 }

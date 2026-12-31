@@ -18,6 +18,8 @@ export interface SettingsView {
   /** What the user changed that matters for a request, in words. */
   changes: string[]
   presets: SettingsPreset[]
+  /** When the user revoked the wallet, in milliseconds. It can't receive or renew anything since. An older server doesn't say it. */
+  revokedAt?: number | null
 }
 /** `null` goes back to the setting of the server. */
 export type SettingsChange = { [Key in keyof OwnSettings]?: OwnSettings[Key] | null }

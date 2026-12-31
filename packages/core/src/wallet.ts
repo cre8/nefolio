@@ -68,6 +68,8 @@ export interface WalletOptions {
   requireTrustedVerifiers?: boolean
   /** Without it the wallet can't use issuers that require an attestation. */
   provider?: WalletProvider
+  /** Whether the user revoked the wallet. Then it receives and renews nothing any more, but what it has can be shared. */
+  isRevoked?: () => Promise<boolean>
   /** The `client_id` of the wallet at authorization servers. What was started with another one goes on with that. */
   clientId?: string
   /** The one that was used before the wallet kept it with what it receives. By default `clientId`. */
@@ -113,6 +115,7 @@ export class Wallet {
   private readonly createFlows: (options: Parties) => Flows
   private readonly protocolLog: FlowLog
   private readonly allowMistakes: boolean
+  private readonly isRevoked: () => Promise<boolean>
 
   constructor(options: WalletOptions) {
     const { storage, signer, crypto, fetch, provider, redirectUri } = options
@@ -124,6 +127,7 @@ export class Wallet {
     this.fetch = fetch
     this.statusLists = options.statusLists
     this.allowMistakes = options.allowMistakes ?? false
+    this.isRevoked = options.isRevoked ?? (async () => false)
     this.protocolLog = new FlowLog(options.log, options.setup)
     this.formats = createFormats({ crypto, fetch })
     this.createFlows = ({ crypto, fetch, onEncrypted }) => {
@@ -159,6 +163,15 @@ export class Wallet {
     this.issuance = this.createFlows(options).issuance
   }
 
+  /** Before anything is sent or logged. Also when the issuer wants no attestation, so that it doesn't depend on that. */
+  private async refuseIfRevoked(): Promise<void> {
+    if (!(await this.isRevoked())) return
+    throw new WalletError(
+      'wallet_revoked',
+      'You revoked this wallet, so it can not receive or renew credentials any more'
+    )
+  }
+
   /** Runs one action, and keeps what it sent and received if there is a log. Each has its own flows for that. */
   private record<T>(options: RecordOptions<T>, action: (flows: Flows) => Promise<T>) {
     return this.protocolLog.record(options, { fetch: this.fetch, crypto: this.crypto }, (parties) =>
@@ -175,6 +188,7 @@ export class Wallet {
     const { searchParams: params } = new URL(input)
     const isOffer = params.has('credential_offer') || params.has('credential_offer_uri')
     const flow: LogFlow = isOffer ? 'offer' : params.has('client_id') ? 'presentation' : 'issuer'
+    if (flow !== 'presentation') await this.refuseIfRevoked()
     const base = { id: await randomId(this.crypto), createdAt: Date.now() }
     const keep = ({ type }: RequestView) => type !== 'issuer'
 
@@ -196,8 +210,9 @@ export class Wallet {
 
   /** The same for a request that a website passed to the Digital Credentials API. See `ApproveResult` for the response. */
   async receiveDcApiRequest(input: DcApiRequest): Promise<RequestView> {
-    const base = { id: await randomId(this.crypto), createdAt: Date.now() }
     const flow = input.protocol === ISSUANCE_PROTOCOL ? 'offer' : 'presentation'
+    if (flow === 'offer') await this.refuseIfRevoked()
+    const base = { id: await randomId(this.crypto), createdAt: Date.now() }
     return this.record({ id: base.id, flow, action: 'receive', received: input }, async (flows) => {
       const request = await (flow === 'offer' ? flows.issuance : flows.presentation).receiveDcApi(input, base)
       await this.storage.saveRequest(request)
@@ -219,6 +234,9 @@ export class Wallet {
 
   /** When it fails the request can be approved again, for example with the right transaction code. */
   async approve(id: string, options: Approval = {}): Promise<ApproveResult> {
+    const waiting = await this.storage.getRequest(id)
+    // Also a presentation that an issuer asks for before it issues something
+    if (waiting && (waiting.type !== 'presentation' || waiting.authorizationId)) await this.refuseIfRevoked()
     const request = await this.takeRequest(id)
     const result = await this.record<ApproveResult>(
       {
@@ -439,6 +457,7 @@ export class Wallet {
 
   /** Receives the credentials of an approved offer, with the URL that the issuer redirected the user to. */
   async completeAuthorization(url: string): Promise<OfferResult> {
+    await this.refuseIfRevoked()
     const received = URL.canParse(url) ? { input: url } : undefined
     // Without the right `state` it is not known which offer it is for
     const request = await this.record(
@@ -600,6 +619,7 @@ export class Wallet {
     const credential = (await this.storage.listCredentials()).find((credential) => credential.id === id)
     if (!credential) throw new WalletError('request_not_found', 'The credential does not exist')
     if (isNeeded && !isNeeded(credential)) return undefined
+    await this.refuseIfRevoked()
     // What the server does by itself has one entry for each credential, as it can be every hour
     const entryId = isNeeded ? `renewal-${id}` : await randomId(this.crypto)
     const renewed = await this.record<StoredCredential | DeferredCredential | undefined>(
@@ -653,9 +673,19 @@ export class Wallet {
 
   /**
    * Asks the issuers again for the credentials that they needed more time for, when it is time to. The client or the
-   * server has to call it, as the wallet does nothing by itself.
+   * server has to call it, as the wallet does nothing by itself. A revoked wallet only lists them, so that the user can still
+   * cancel them.
    */
   async checkDeferred(): Promise<{ deferred: DeferredView[]; changed: boolean }> {
+    if (await this.isRevoked()) {
+      // Clients ask again at this time, and nothing will change
+      const nextCheckAt = Date.now() + 60 * MINUTE_MS
+      const deferred = (await this.storage.listDeferred()).map((credential) => ({
+        ...deferredView(credential),
+        nextCheckAt,
+      }))
+      return { deferred, changed: false }
+    }
     let changed = false
     // One after the other, as credentials of the same offer can share a refresh token that can be used once
     for (const { id, nextCheckAt } of await this.storage.listDeferred()) {
@@ -668,6 +698,7 @@ export class Wallet {
 
   /** The same for one of them. Returns nothing when it isn't due, or someone else is asking for it. */
   async checkDeferredCredential(id: string): Promise<DeferredResult | undefined> {
+    await this.refuseIfRevoked()
     const deferred = await this.storage.claimDeferred(id, Date.now() + MINUTE_MS)
     if (!deferred) return undefined
     const errorOf = (result: DeferredResult) => ('error' in result ? result.error : undefined)

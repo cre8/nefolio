@@ -10,7 +10,7 @@ import { fromBase64, toBase64Url } from './base64.ts'
 import { type Database, passkey, verification } from './schema.ts'
 
 export const LIFETIME_MS = 5 * 60 * 1000
-const ACTIONS = ['presentation', 'add-passkey', 'remove-passkey', 'delete-wallet'] as const
+const ACTIONS = ['presentation', 'add-passkey', 'remove-passkey', 'delete-wallet', 'revoke-wallet'] as const
 
 /** What the user confirms: `details` is all that must not change until it is done. */
 export interface ConfirmedAction {

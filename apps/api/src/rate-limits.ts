@@ -22,7 +22,7 @@ export const LIMITS = {
   background: { burst: 300, perMinute: 120 },
   /** Per network of the client. Many can share one, for example at an event. */
   newWallets: { burst: 60, perMinute: 1 },
-  /** Per network of an issuer, which can look at the status list for each wallet. It is signed only twice a day. */
+  /** Per network of an issuer, which can look at the status lists for each wallet. They are kept once signed. */
   statusList: { burst: 300, perMinute: 120 },
 } satisfies Record<string, Limit>
 

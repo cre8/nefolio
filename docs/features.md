@@ -13,7 +13,7 @@ a message, unless noted otherwise.
 | ✅  | Presentation in place of signing in         | Such as a PID for a driving licence                                                                                                                 |
 | ✅  | DPoP                                        | With a new key for each issuance                                                                                                                    |
 | ✅  | Proof types `jwt` and `attestation`         |                                                                                                                                                     |
-| ✅  | Wallet and key attestations                 | They claim what the issuer asks for, see [Attestations](protocols.md#attestations)                                                                  |
+| ✅  | Wallet and key attestations                 | They claim what the issuer asks for, and each can be revoked, see [Attestations](protocols.md#attestations)                                         |
 | ✅  | Batches                                     | Up to 5 copies                                                                                                                                      |
 | ✅  | Notifications                               | `credential_accepted`, `credential_failure` and `credential_deleted`, see [Notifications](protocols.md#notifications)                               |
 | ✅  | Refresh tokens                              | Get new copies of a credential, also while no client is open, but not on Cloudflare, see [Renewing credentials](protocols.md#renewing-credentials)  |
@@ -64,6 +64,7 @@ a message, unless noted otherwise.
 | ✅  | Deliberate mistakes                    | For one request, to test that an issuer or a verifier refuses them, see [Deliberate mistakes](testing.md#deliberate-mistakes)                                                  |
 | ✅  | Settings for each wallet               | Trust lists, untrusted verifiers, client ID and catalogs, see [Settings of a wallet](protocols.md#settings-of-a-wallet)                                                        |
 | ✅  | Sign in with a passkey                 | With backup passkeys, each added or removed after a confirmation with another one. There is no other way to recover a wallet                                                   |
+| ✅  | Revoke the wallet                      | Revokes its attestations, so that issuers can revoke its credentials. For good, see [Revoking a wallet](protocols.md#revoking-a-wallet)                                        |
 | ✅  | Delete the wallet                      | With everything that the server has of it, after a confirmation with the passkey, see [Deleting a wallet](docker.md#deleting-a-wallet)                                         |
 | ⚠️  | Notifications                          | When a credential arrived later or failed: in the activity, and as a message of the browser if the [operator set it up](docker.md#notifications). Not on Android or Cloudflare |
 | ✅  | Abandoned wallets                      | Deleted after a time that the operator sets, by default never, see [Abandoned wallets](docker.md#abandoned-wallets). Not on Cloudflare                                         |

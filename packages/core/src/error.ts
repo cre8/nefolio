@@ -13,6 +13,8 @@ export type WalletErrorCode =
   | 'untrusted'
   /** The user did not confirm the presentation, in the way that the wallet is set to ask for. */
   | 'not_confirmed'
+  /** The user revoked the wallet, so it can't receive or renew anything any more. */
+  | 'wallet_revoked'
   /** The issuer returned an error, or a credential that is not valid. */
   | 'issuer_error'
   /** The verifier did not accept the response. */

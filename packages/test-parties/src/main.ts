@@ -31,6 +31,8 @@ const parties = await createTestParties({
   },
 })
 parties.settings.refreshTokens = true
+// So that a revoked wallet shows once its credentials are looked at
+parties.settings.recheckWallets = true
 parties.settings.encryption = 'supported'
 
 const isMdoc = (format: string | undefined) => format === 'mdoc'
