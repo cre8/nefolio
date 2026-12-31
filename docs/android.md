@@ -20,7 +20,8 @@ wallet then opens over the browser. The origin is what Android reports. It needs
 - **Google Play services** 24.31 or newer, also for presenting. No Google account is needed for it.
 - **Chrome** 155 or newer, where [it is on by default](https://developer.chrome.com/blog/digital-credentials-api-issuance).
   Before that, the website needs the origin trial, or Chrome the feature `WebIdentityDigitalCredentialsCreation`.
-- **A wallet you are signed in to**. When you sign out, Android no longer offers it.
+- **A wallet you are signed in to**. When you sign out, Android no longer offers it. The same goes for a wallet that you
+  revoked: the app tells Android once it knows. Its credentials can still be presented.
 
 When the issuer wants you to sign in, its page opens in a tab over the website. The issuer then sends the browser to
 `/callback` of the wallet, which Android opens in the app, and the app hands it to the screen that waits. This only works

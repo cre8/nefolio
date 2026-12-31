@@ -19,11 +19,13 @@ import { Activity, useHistory } from './history.tsx'
 import { IssuerSheet } from './issuer-sheet.tsx'
 import { type IncomingLink, useIncomingLink } from './links.ts'
 import { reportError } from './monitoring.ts'
+import { useSettings } from './own-setup.tsx'
 import { RequestError } from './protocol-log.tsx'
 import { queryClient } from './query-client.ts'
-import { passAuthorizationResponse, registerReceiving } from './receive-credentials.ts'
+import { passAuthorizationResponse, registerReceiving, unregisterReceiving } from './receive-credentials.ts'
 import { PasteLink, Scanner } from './receive-request.tsx'
 import { AuthorizationResponse, RequestSheet } from './request-sheet.tsx'
+import { RevokedNotice } from './revoke-wallet.tsx'
 import { Settings } from './settings.tsx'
 import { SignIn } from './sign-in.tsx'
 import { useColors } from './theme.ts'
@@ -79,6 +81,9 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
   const [request, setRequest] = useState<{ view: RequestView; fromLink: boolean }>()
   const [response, setResponse] = useState<string>()
   const { data: credentials } = useCredentialList()
+  const { data: settings } = useSettings()
+  const revoked = Boolean(settings?.revokedAt)
+  const settingsLoaded = settings !== undefined
   const news = unseenIn(useHistory().data).length
 
   const receive = useMutation({
@@ -118,11 +123,15 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
     }
   }, [credentials])
   useEffect(() => {
-    registerReceiving().catch((error) => {
-      console.warn('The wallet could not be registered to receive credentials', error)
+    // Until then Android keeps what it was told before
+    if (!settingsLoaded) return
+    // A revoked wallet can still present, so its credentials stay registered
+    const update = revoked ? unregisterReceiving : registerReceiving
+    update().catch((error) => {
+      console.warn('Android could not be told whether the wallet receives credentials', error)
       reportError(error)
     })
-  }, [])
+  }, [settingsLoaded, revoked])
 
   useEffect(() => {
     if (tab === 'overview') return
@@ -152,7 +161,7 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
           <Text size="2xl" weight="600" numberOfLines={1} accessibilityRole="header" style={{ flex: 1 }}>
             {tab === 'overview' ? name : TABS.find(({ id }) => id === tab)?.label}
           </Text>
-          {tab === 'overview' && (
+          {tab === 'overview' && !revoked && (
             <IconButton
               label="Add a credential"
               icon={Plus}
@@ -171,6 +180,7 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
           {tab === 'overview' && (
             <>
               <UpdateNotice />
+              <RevokedNotice />
               <Credentials />
               <DeferredCredentials />
             </>
@@ -239,6 +249,7 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
 
       {sheet === 'scan' && (
         <Scanner
+          revoked={revoked}
           onClose={close}
           onPaste={() => open('paste')}
           onResult={(input) => {
@@ -249,6 +260,7 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
       )}
       {sheet === 'paste' && (
         <PasteLink
+          revoked={revoked}
           onClose={close}
           onInput={(input) => mutate({ input })}
           pending={receive.isPending}

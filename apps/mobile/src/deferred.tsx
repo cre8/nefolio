@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  DEFERRED_REVOKED,
   type DeferredCheck,
   type DeferredView,
   displayOf,
@@ -12,6 +13,7 @@ import Clock from 'lucide-react-native/icons/clock'
 import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { api } from './api.ts'
+import { useRevokedAt } from './revoke-wallet.tsx'
 import { useColors } from './theme.ts'
 import { Button, ErrorMessage, Panel, Row, Text } from './ui.tsx'
 
@@ -45,6 +47,7 @@ export function DeferredCredentials() {
 function Deferred({ deferred, background }: { deferred: DeferredView; background?: boolean }) {
   const colors = useColors()
   const queryClient = useQueryClient()
+  const revokedAt = useRevokedAt()
   const [confirming, setConfirming] = useState(false)
   const cancel = useMutation({
     mutationFn: () => unwrap(api['deferred-credentials'][':id'].$delete({ param: { id: deferred.id } })),
@@ -65,7 +68,7 @@ function Deferred({ deferred, background }: { deferred: DeferredView; background
           <Text weight="600">{deferred.renewal ? `New version of ${name}` : name}</Text>
           <Text size="sm">{issuer} is still preparing it.</Text>
           <Text size="sm" color="muted">
-            {nextCheckTime(deferred, background)}
+            {revokedAt ? DEFERRED_REVOKED : nextCheckTime(deferred, background)}
           </Text>
         </View>
       </View>

@@ -67,6 +67,14 @@ export async function confirmPresentation(id: string, json: PresentationSelectio
   }
 }
 
+/** Asks for the passkey, and then revokes the attestations of the wallet. Returns when that was, in milliseconds. */
+export async function revokeWallet(): Promise<number> {
+  const confirmation = await getPasskey(await unwrap(api.wallet.revocation.$post())).catch((cause) => {
+    throw new Error(`Nothing was revoked. ${(cause as Error).message}`, { cause })
+  })
+  return (await unwrap(api.wallet.revoke.$post({ json: { confirmation } }))).revokedAt
+}
+
 /** Asks for the passkey, and then deletes the wallet on the server. */
 export async function deleteWallet(): Promise<void> {
   const options = await unwrap(api.wallet.deletion.$post())

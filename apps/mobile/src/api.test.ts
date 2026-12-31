@@ -1,3 +1,4 @@
+import { isWalletRevoked, unwrap } from '@wallet/client'
 import { createTestParties } from '@wallet/test-parties'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createAndroidApp } from '../../api/src/android.ts'
@@ -102,6 +103,34 @@ test('says why nothing was shared', async () => {
   await expect(confirm()).rejects.toThrow('Nothing was shared. You cancelled it.')
   native.passkey.get.mockRejectedValue({ error: 'Native error', message: 'The incoming request cannot be validated' })
   await expect(confirm()).rejects.toThrow('The incoming request cannot be validated')
+})
+
+test('revokes the wallet after a confirmation. It then only shares what it has', async () => {
+  const { api, confirmPresentation, revokeWallet, signUp } = await import('./api.ts')
+  await signUp('My phone')
+  const receive = (input: string) => unwrap(api.requests.$post({ json: { input } })) as Promise<{ id: string }>
+  const revokedAt = async () => (await unwrap(api.settings.$get())).revokedAt
+  const offer = await receive(parties.createOffer())
+  await unwrap<unknown>(api.requests[':id'].approve.$post({ param: { id: offer.id }, json: {} }))
+
+  const confirm = native.passkey.get.getMockImplementation()
+  native.passkey.get.mockRejectedValue({ error: 'UserCancelled' })
+  await expect(revokeWallet()).rejects.toThrow('Nothing was revoked. You cancelled it.')
+  expect(await revokedAt()).toBeNull()
+
+  native.passkey.get.mockImplementation(confirm as never)
+  const revoked = await revokeWallet()
+  expect(revoked).toBeGreaterThan(Date.now() - 60_000)
+  expect(await revokedAt()).toBe(revoked)
+  // What the screens recognise it by
+  expect(await receive(parties.createOffer()).catch(isWalletRevoked)).toBe(true)
+
+  const { id, url } = parties.createPresentationRequest()
+  const param = { id: (await receive(url)).id }
+  const selection = { selection: {}, choices: [] }
+  const confirmation = await confirmPresentation(param.id, selection)
+  await unwrap<unknown>(api.requests[':id'].approve.$post({ param, json: { ...selection, confirmation } }))
+  expect(parties.outcome(id)).toMatchObject({ status: 'verified' })
 })
 
 test('deletes the wallet after a confirmation, and tells the password manager', async () => {
