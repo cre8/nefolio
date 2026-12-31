@@ -5,7 +5,9 @@ import {
   failureParty,
   failureTitle,
   hasLog,
+  isProblem,
   mergeActivity,
+  mistakeNote,
   partyName,
   subjectOf,
   timeOf,
@@ -19,6 +21,7 @@ import { ArrowDownLeft, ArrowUpRight, ChevronRight, CircleAlert, Trash2 } from '
 import { useEffect, useState } from 'react'
 import { api } from './api.ts'
 import { useCredentialNames } from './credential-list.ts'
+import { MistakeOutcome } from './mistake.tsx'
 import { LogButton, LogSheet, useFailedRequests } from './protocol-log.tsx'
 import { Transactions } from './transactions.tsx'
 import { Button, ClaimNames, ErrorMessage, Panel, Party, Sheet } from './ui.tsx'
@@ -157,9 +160,9 @@ function describe(item: ActivityItem, namesOf: (entry: HistoryEntry) => string[]
   const { entry } = item
   return {
     Icon: ICONS[entry.type],
-    failed: entry.status === 'failed',
+    failed: isProblem(entry),
     party: partyName(entry.party),
-    text: [titleOf(entry), subjectOf(entry, namesOf(entry))].filter(Boolean).join(' · '),
+    text: [titleOf(entry), mistakeNote(entry), subjectOf(entry, namesOf(entry))].filter(Boolean).join(' · '),
     createdAt: entry.createdAt,
   }
 }
@@ -200,6 +203,7 @@ function Entry({ entry, onClose }: { entry: HistoryEntry; onClose: () => void })
       }
     >
       <p className="text-muted">{timeOf(entry)}</p>
+      <MistakeOutcome mistake={entry.mistake} party={partyName(entry.party)} />
       {entry.reason && <ErrorMessage error={new Error(entry.reason)} />}
       <ErrorMessage error={remove.error} />
       {entry.type === 'deletion' ? (

@@ -6,12 +6,15 @@ import {
   type DcApiResponse,
   deferredMessage,
   type IssuerView,
+  type Mistake,
   type OfferResult,
   type OfferView,
+  type PresentationMistake,
   type PresentationOption,
   type PresentationSelection,
   type PresentationView,
   partyName,
+  possibleMistakes,
   presentationWords,
   type RequestView,
   resultMessage,
@@ -25,11 +28,13 @@ import Check from 'lucide-react-native/icons/check'
 import Clock from 'lucide-react-native/icons/clock'
 import Fingerprint from 'lucide-react-native/icons/fingerprint-pattern'
 import { Fragment, useEffect, useState } from 'react'
-import { Linking, Pressable, StyleSheet, View } from 'react-native'
+import { Linking, StyleSheet, View } from 'react-native'
 import { api, confirmPresentation } from './api.ts'
 import { CredentialCard, StoredCredentialCard } from './credential-card.tsx'
 import { useCredentialNames } from './credential-list.ts'
 import { useProblems } from './credentials.tsx'
+import { MistakeOutcome, MistakePicker, MistakeWarning } from './mistake.tsx'
+import { Options } from './options.tsx'
 import { OwnSetup } from './own-setup.tsx'
 import { RequestError } from './protocol-log.tsx'
 import { useColors } from './theme.ts'
@@ -48,7 +53,7 @@ import {
   UnboundMessage,
 } from './ui.tsx'
 
-export type Selection = Required<PresentationSelection>
+export type Selection = Required<Pick<PresentationSelection, 'selection' | 'choices'>>
 
 export function RequestSheet(props: {
   request: Exclude<RequestView, IssuerView>
@@ -70,15 +75,21 @@ export function RequestSheet(props: {
   const [txCode, setTxCode] = useState('')
   const [selection, setSelection] = useState<Selection['selection']>(picked?.selection ?? {})
   const [choices, setChoices] = useState(picked?.choices ?? [])
+  const [pickedMistake, setMistake] = useState<Mistake>()
   const param = { id: request.id }
   const isOffer = request.type === 'offer'
   const words = presentationWords(isOffer ? {} : request)
   const confirmed = !isOffer && request.transactions !== undefined
+  const possible = possibleMistakes(request, { selection, choices })
+  // With another credential it may not be possible any more
+  const mistake = possible.find((mistake) => mistake === pickedMistake)
 
   const approve = useMutation({
     mutationFn: async () => {
-      const confirmation = isOffer ? undefined : await confirmPresentation(request.id, { selection, choices })
-      const json = { txCode: txCode || undefined, selection, choices, confirmation }
+      const confirmation = isOffer
+        ? undefined
+        : await confirmPresentation(request.id, { selection, choices, mistake: mistake as PresentationMistake })
+      const json = { txCode: txCode || undefined, selection, choices, mistake, confirmation }
       const result = (await unwrap(api.requests[':id'].approve.$post({ param, json }))) as ApproveResult
       if (result.type === 'presentation' && result.response) await onResponse?.(result.response)
       return result
@@ -115,6 +126,7 @@ export function RequestSheet(props: {
       footer={
         <>
           <RequestError error={approve.error ?? decline.error} />
+          <MistakeWarning mistake={mistake} />
           <Row>
             <Button variant="secondary" disabled={pending} onPress={() => decline.mutate()}>
               Decline
@@ -143,6 +155,7 @@ export function RequestSheet(props: {
           onChoose={setChoices}
         />
       )}
+      <MistakePicker possible={possible} mistake={mistake} disabled={pending} onPick={setMistake} />
       <OwnSetup />
     </Sheet>
   )
@@ -199,43 +212,6 @@ function Offer(props: { request: OfferView; txCode: string; onTxCode: (code: str
         </Panel>
       )}
     </>
-  )
-}
-
-export function Options<T>(props: {
-  label: string
-  options: { value: T; label: string }[]
-  /** What is chosen. With `multiple` that can be several. */
-  values: T[]
-  multiple?: boolean
-  onChange: (value: T) => void
-}) {
-  const { label, options, values, multiple = false, onChange } = props
-  const colors = useColors()
-  return (
-    <View accessibilityRole={multiple ? undefined : 'radiogroup'} accessibilityLabel={label} style={{ gap: 8 }}>
-      <Text weight="600">{label}</Text>
-      {options.map((option) => {
-        const checked = values.includes(option.value)
-        // One has to stay chosen
-        const disabled = multiple && checked && values.length === 1
-        return (
-          <Pressable
-            key={String(option.value)}
-            accessibilityRole={multiple ? 'checkbox' : 'radio'}
-            accessibilityState={{ checked, disabled }}
-            disabled={disabled}
-            onPress={() => onChange(option.value)}
-            style={[styles.option, { borderColor: checked ? colors.ink : colors.line }]}
-          >
-            <Text weight={checked ? '600' : '400'} style={{ flex: 1 }}>
-              {option.label}
-            </Text>
-            {checked && <Check size={20} color={colors.ink} />}
-          </Pressable>
-        )
-      })}
-    </View>
   )
 }
 
@@ -385,6 +361,7 @@ function Result(props: {
   const deferred = result.type === 'offer' ? result.deferred : []
   const waiting = result.type === 'offer' && result.credentials.length === 0
   const issued = result.type === 'offer' ? result.response : undefined
+  const { mistake } = result
   useEffect(() => {
     if (issued) onIssued?.(issued)
   }, [issued, onIssued])
@@ -412,13 +389,17 @@ function Result(props: {
       }
     >
       <View style={styles.result}>
-        <View style={[styles.check, { backgroundColor: colors.good }]}>
-          {waiting ? (
-            <Clock size={40} strokeWidth={2.5} color={colors.onGood} />
-          ) : (
-            <Check size={40} strokeWidth={2.5} color={colors.onGood} />
-          )}
-        </View>
+        {mistake ? (
+          <MistakeOutcome mistake={mistake} party={verifier} />
+        ) : (
+          <View style={[styles.check, { backgroundColor: colors.good }]}>
+            {waiting ? (
+              <Clock size={40} strokeWidth={2.5} color={colors.onGood} />
+            ) : (
+              <Check size={40} strokeWidth={2.5} color={colors.onGood} />
+            )}
+          </View>
+        )}
         <Text size="lg" center>
           {resultMessage(result, verifier, confirmed)}
         </Text>
@@ -442,7 +423,6 @@ function Result(props: {
 }
 
 const styles = StyleSheet.create({
-  option: { minHeight: 48, flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 12, padding: 12 },
   result: { alignItems: 'center', gap: 16, paddingVertical: 24 },
   check: { width: 80, height: 80, alignItems: 'center', justifyContent: 'center', borderRadius: 40 },
 })

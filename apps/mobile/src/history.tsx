@@ -6,7 +6,9 @@ import {
   failureTitle,
   type HistoryEntry,
   hasLog,
+  isProblem,
   mergeActivity,
+  mistakeNote,
   partyName,
   subjectOf,
   timeOf,
@@ -24,6 +26,7 @@ import { useEffect, useState } from 'react'
 import { Pressable, StyleSheet, View } from 'react-native'
 import { api } from './api.ts'
 import { useCredentialNames } from './credential-list.ts'
+import { MistakeOutcome } from './mistake.tsx'
 import { LogButton, LogSheet, useFailedRequests } from './protocol-log.tsx'
 import { useColors } from './theme.ts'
 import { Transactions } from './transactions.tsx'
@@ -177,9 +180,9 @@ function describe(item: ActivityItem, namesOf: (entry: HistoryEntry) => string[]
   const { entry } = item
   return {
     Icon: ICONS[entry.type],
-    failed: entry.status === 'failed',
+    failed: isProblem(entry),
     party: partyName(entry.party),
-    text: [titleOf(entry), subjectOf(entry, namesOf(entry))].filter(Boolean).join(' · '),
+    text: [titleOf(entry), mistakeNote(entry), subjectOf(entry, namesOf(entry))].filter(Boolean).join(' · '),
     createdAt: entry.createdAt,
   }
 }
@@ -220,6 +223,7 @@ function Entry({ entry, onClose }: { entry: HistoryEntry; onClose: () => void })
       }
     >
       <Text color="muted">{timeOf(entry)}</Text>
+      <MistakeOutcome mistake={entry.mistake} party={partyName(entry.party)} />
       {entry.reason && <ErrorMessage error={new Error(entry.reason)} />}
       <ErrorMessage error={remove.error} />
       {entry.type === 'deletion' ? (

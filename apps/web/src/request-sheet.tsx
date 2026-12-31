@@ -4,6 +4,7 @@ import {
   claimLabel,
   deferredMessage,
   partyName,
+  possibleMistakes,
   presentationWords,
   resultMessage,
   selectedFor,
@@ -14,8 +15,10 @@ import {
 import type {
   ApproveResult,
   IssuerView,
+  Mistake,
   OfferResult,
   OfferView,
+  PresentationMistake,
   PresentationOption,
   PresentationSelection,
   PresentationView,
@@ -28,6 +31,7 @@ import { CredentialCard, StoredCredentialCard } from './credential-card.tsx'
 import { useCredentialNames } from './credential-list.ts'
 import { useProblems } from './credentials.tsx'
 import { answerExtensionRequest, finishExtensionRequest } from './extension.ts'
+import { MistakeOutcome, MistakePicker, MistakeWarning } from './mistake.tsx'
 import { OwnSetup } from './own-settings.tsx'
 import { RequestError } from './protocol-log.tsx'
 import { Transactions } from './transactions.tsx'
@@ -59,15 +63,19 @@ export function RequestSheet(props: {
   const [txCode, setTxCode] = useState('')
   const [selection, setSelection] = useState<Selection>({})
   const [choices, setChoices] = useState<number[]>([])
+  const [pickedMistake, setMistake] = useState<Mistake>()
   const param = { id: request.id }
   const isOffer = request.type === 'offer'
   const words = presentationWords(isOffer ? {} : request)
   const confirmed = !isOffer && request.transactions !== undefined
+  const possible = possibleMistakes(request, { selection, choices })
+  // With another credential it may not be possible any more
+  const mistake = possible.find((mistake) => mistake === pickedMistake)
 
   const approve = useMutation({
     mutationFn: async () => {
-      const confirmation = isOffer ? undefined : await confirm(request.id, { selection, choices })
-      const json = { txCode: txCode || undefined, selection, choices, confirmation }
+      const confirmation = isOffer ? undefined : await confirm(request.id, { selection, choices, mistake })
+      const json = { txCode: txCode || undefined, selection, choices, mistake, confirmation }
       return (await unwrap(api.requests[':id'].approve.$post({ param, json }))) as ApproveResult
     },
     onSuccess: (result) => {
@@ -105,6 +113,7 @@ export function RequestSheet(props: {
       footer={
         <div className="space-y-3">
           <RequestError error={approve.error ?? decline.error} />
+          <MistakeWarning mistake={mistake} />
           <div className="flex gap-3">
             <Button variant="secondary" disabled={pending} onClick={() => decline.mutate()}>
               Decline
@@ -145,6 +154,7 @@ export function RequestSheet(props: {
             />
           </>
         )}
+        <MistakePicker possible={possible} mistake={mistake} disabled={pending} onPick={setMistake} />
         <OwnSetup />
       </form>
     </Sheet>
@@ -152,7 +162,11 @@ export function RequestSheet(props: {
 }
 
 /** Asks for the passkey. What it signs is only valid for this request with this selection. */
-async function confirm(id: string, json: { selection: Selection; choices: number[] }) {
+async function confirm(
+  id: string,
+  { mistake, ...selected }: { selection: Selection; choices: number[]; mistake?: Mistake }
+) {
+  const json = { ...selected, mistake: mistake as PresentationMistake | undefined }
   const optionsJSON = await unwrap(api.requests[':id'].confirmation.$post({ param: { id }, json }))
   try {
     return await startAuthentication({ optionsJSON })
@@ -390,6 +404,7 @@ function Result(props: {
   const deferred = result.type === 'offer' ? result.deferred : []
   const waiting = result.type === 'offer' && result.credentials.length === 0
   const issued = result.type === 'offer' ? result.response : undefined
+  const { mistake } = result
   useEffect(() => {
     if (issued) answerExtensionRequest(issued)
   }, [issued])
@@ -414,9 +429,13 @@ function Result(props: {
       }
     >
       <div className="flex flex-col items-center gap-4 py-6 text-center" role="status">
-        <span className="grid size-20 animate-pop place-items-center rounded-full bg-good text-on-good">
-          {waiting ? <Clock size={40} strokeWidth={2.5} /> : <Check size={40} strokeWidth={2.5} />}
-        </span>
+        {mistake ? (
+          <MistakeOutcome mistake={mistake} party={verifier} />
+        ) : (
+          <span className="grid size-20 animate-pop place-items-center rounded-full bg-good text-on-good">
+            {waiting ? <Clock size={40} strokeWidth={2.5} /> : <Check size={40} strokeWidth={2.5} />}
+          </span>
+        )}
         <p className="text-balance text-lg">{resultMessage(result, verifier, confirmed)}</p>
         {!waiting && deferred.length > 0 && <p className="text-balance text-muted">{deferredMessage(deferred)}</p>}
       </div>
