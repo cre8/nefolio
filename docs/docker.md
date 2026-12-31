@@ -64,15 +64,19 @@ Docker hides who connects, as it can with IPv6 or when it runs without root.
 
 They are in memory, so a restart resets them. A client that reaches one gets the status 429 and `Retry-After`.
 
-| For each              | At once | Then per minute | What                                                           |
-| --------------------- | ------- | --------------- | -------------------------------------------------------------- |
-| User                  | 1000    | 600             | All requests of a wallet                                       |
-| User                  | 60      | 60              | Receiving and approving requests, and checking the trust lists |
-| User                  | 300     | 120             | Renewing credentials, and asking whether they were revoked     |
-| Address (IPv6: a /64) | 60      | 1               | Starting to create a wallet                                    |
+| For each              | At once | Then per minute | What                                                                                        |
+| --------------------- | ------- | --------------- | ------------------------------------------------------------------------------------------- |
+| User                  | 1000    | 600             | All requests of a wallet                                                                    |
+| User                  | 60      | 60              | Receiving and approving requests, changing the settings, and checking the trust lists again |
+| User                  | 300     | 120             | Renewing credentials, asking whether they were revoked, and showing the trust lists         |
+| Address (IPv6: a /64) | 60      | 1               | Starting to create a wallet                                                                 |
 
 Signing in has the limits of Better Auth. A request can have up to 1 MB. What the wallet loads from others is limited too: 2 MB
-for metadata, catalogs and web pages, 5 MB for an image, 10 MB for a trust list, and at most that for anything else.
+for metadata, catalogs and web pages, 5 MB for an image, 10 MB for a trust list, and at most that for anything else. For what
+users choose themselves it is 512 KB for a trust list and 256 KB for a catalog.
+
+Users can change the trust lists, the client ID and the catalogs for their own wallet. `ALLOW_OWN_SETTINGS=false` turns that off,
+see [Settings of a wallet](protocols.md#settings-of-a-wallet).
 
 ## Update and back up
 

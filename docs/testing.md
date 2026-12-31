@@ -53,8 +53,13 @@ its summary. Start it by hand with `gh workflow run conformance.yml`. It is not 
 
 ### By hand
 
-To use the public instances of both by hand, set this for the wallet, on one line. Their verifiers have certificates of the
-German EUDI sandbox, and Wallet QA expects that the wallet refuses other verifiers:
+To use the public instances of both by hand, open the settings of the wallet, and choose **Use this setup** below **Public test
+services**. This only changes your wallet, and **Back to the settings of the server** undoes it, see
+[Settings of a wallet](protocols.md#settings-of-a-wallet). Their verifiers have certificates of the German EUDI sandbox, and
+Wallet QA expects that the wallet refuses other verifiers.
+
+To have it for all wallets of a server, set the same there, with the lists on one line. It is also in `PRESETS` in
+`apps/api/src/own-settings.ts`, so change both together:
 
 ```bash
 TRUST_LISTS="https://trustlists-sandbox.eudihub.de/wrpac-provider.jwt https://trustlists-sandbox.eudihub.de/wrprc-provider.jwt https://trustlists-sandbox.eudihub.de/pid-provider.jwt access=https://conformance.eudiplo.com/trust/test-root.pem pid=https://conformance.eudiplo.com/trust/test-root.pem attestation=https://conformance.eudiplo.com/trust/test-root.pem"

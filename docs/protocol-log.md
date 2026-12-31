@@ -10,6 +10,8 @@ A log has the steps of a request, also when they are far apart, such as before a
 - **Each HTTP exchange**: method, address, status, duration, and the headers and bodies that say something about the protocol
 - **What goes back to a website** with the Digital Credentials API
 - **The error**, with what caused it. The step that failed is marked
+- **Your settings**, when you changed those of the server for your wallet. Without the addresses of your trust lists, as these
+  can have secrets
 
 JWTs, SD-JWT VCs, mdocs, attestations, DPoP proofs and DCQL are decoded, and so is what was encrypted. `$type` says what it
 was. **Export as JSON** downloads it for a bug report, in the Android app **Share as JSON** passes it to another app.

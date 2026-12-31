@@ -38,6 +38,8 @@ between them, or `none`. Without it, the wallet has some credentials of the EUDI
 - `authorizationServer` is where the user signs in, for an issuer with several. Without it, the wallet uses the first one that
   supports signing in.
 - Being in a catalog doesn't make an issuer trusted. It is checked against the trust lists like any other.
+- Users can have up to 3 catalogs of their own, see [Settings of a wallet](#settings-of-a-wallet). Each can have up to 256 KB,
+  50 credentials and 10 issuers. When one can't be used, the wallet says why.
 - Many issuers have to know the redirect URI of the wallet before a user can sign in without an offer, see below. EUDIPLO has
   `walletInitiatedRedirectUris` for it.
 
@@ -47,12 +49,17 @@ For an offer with the authorization code grant, or without any grant, the wallet
 user approves the offer. The issuer returns the user to `/callback`, and the wallet receives the credential. The user has
 an hour for it, and can sign in to the wallet again when the issuer returns them to another browser.
 
+What was started with a client ID continues with it, also after it was changed: signing in, waiting for a credential, and
+renewing it, as the refresh token only works for that client. For what is from before the wallet kept it, that is the client ID
+of the server. So when you change `CLIENT_ID`, those credentials can't be renewed.
+
 It uses PKCE, pushed authorization requests, `dpop_jkt`, the wallet attestation and the `iss` check when the issuer
 supports them. It asks for credentials by `scope`, or with `authorization_details` when one has no scope.
 
 Many issuers only accept clients they know. Register these there:
 
-- **Client ID**: `nefolio`, or what you set as `CLIENT_ID`
+- **Client ID**: `nefolio`, or what the server has as `CLIENT_ID`. Each user can choose another one in the
+  [settings](#settings-of-a-wallet)
 - **Redirect URI**: the origin of the wallet with `/callback`, such as `https://wallet.example/callback`
 
 ## Notifications
@@ -316,7 +323,8 @@ nothing else. When the CRL can't be loaded or used, the party stays trusted, and
 it, except for a registrar.
 
 None of this blocks a request: the wallet shows the result, and the user decides. With `REQUIRE_TRUSTED_VERIFIERS=true`
-the wallet refuses verifiers that are not trusted. The lists are fetched every 6 hours,
+the wallet refuses verifiers that are not trusted. Each user can change both settings for their own wallet, see
+[Settings of a wallet](#settings-of-a-wallet). The lists are fetched every 6 hours,
 or after a minute when a certificate is not on them, and used until their `NextUpdate`.
 
 What is not checked:
@@ -327,6 +335,28 @@ What is not checked:
   of the certificate, and whether the signer of a trust list was revoked. For the first, the wallet shows no hint.
 - Whether the signer of a credential was revoked after the wallet received it: a credential keeps the trust from when it
   was issued or renewed.
+
+## Settings of a wallet
+
+`TRUST_LISTS`, `REQUIRE_TRUSTED_VERIFIERS`, `CLIENT_ID` and `CATALOGS` are the defaults of the server. Under **Settings → Setup
+for your tests**, each user can change them for their own wallet: use other trust lists and catalogs in addition to those of
+the server or in place of them, refuse verifiers that are not trusted or not, and choose a client ID. What is not changed
+follows the server. A request and its [protocol log](protocol-log.md) say what was changed.
+
+Your own trust lists support the same as `TRUST_LISTS`: a role such as `access=`, fingerprints with `#sha256=`, and `none`. Up to
+10 are possible, with up to 512 KB each. The addresses are checked when you save them. Whether a list can be loaded shows
+right after that in the settings, as it can also change later.
+
+- **Others are not affected.** What the server loads for the lists of a user, including revocation lists, is only used for that
+  user, also when others have the same list. When a party is trusted because of your list, the wallet says so.
+- **You can turn off `REQUIRE_TRUSTED_VERIFIERS` for yourself**, as with your own trust lists you could trust any verifier
+  anyway. An operator who wants to enforce it has to set `ALLOW_OWN_SETTINGS=false`. Then nobody can change settings, and what
+  they changed before is ignored until it is allowed again. Credentials still keep the client ID they were received with.
+- **A change needs no confirmation with the passkey.** Someone with a stolen session could make their verifier look trusted.
+  But they can already see the claims in the wallet, and sharing a credential still needs your passkey. You would see that the
+  verifier is on _your own_ trust list, and that your own settings are used.
+
+The [wallet attestation](#attestations) contains the client ID, so with your own the server attests a wallet with that name.
 
 ## Attestations
 

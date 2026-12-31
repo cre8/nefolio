@@ -21,7 +21,7 @@ a message, unless noted otherwise.
 | ✅  | Encrypted credential requests and responses | `ECDH-ES`, whenever the issuer supports it, see [Encryption](protocols.md#encryption)                                                               |
 | ⚠️  | Used-up copies                              | Renewed when the issuer allows it. Otherwise the copy that was used least is used again, so verifiers could recognize it                            |
 | ✅  | Starting at the wallet                      | Enter the address of an issuer and pick a credential, see [Starting at the wallet](protocols.md#starting-at-the-wallet)                             |
-| ✅  | Catalog                                     | Pick a credential from a list that the server has, see [Catalogs](protocols.md#catalogs)                                                            |
+| ✅  | Catalog                                     | Pick a credential from a list of the server or your own, see [Catalogs](protocols.md#catalogs)                                                      |
 | ✅  | Credentials without a key of the wallet     | SD-JWT VC only, with a warning, see [Credentials without a key](protocols.md#credentials-without-a-key)                                             |
 | ⚠️  | SD-JWT VC type metadata                     | For the look, the names of claims and transactions. Without SVG templates and checks of the claims, see [Type metadata](protocols.md#type-metadata) |
 
@@ -33,7 +33,7 @@ a message, unless noted otherwise.
 | ✅  | Several credentials for one query               | `multiple`: you choose which ones, see [Several credentials for one query](protocols.md#several-credentials-for-one-query)                                                                                                                 |
 | ✅  | Selective disclosure                            | You see the exact claims before they are shared                                                                                                                                                                                            |
 | ✅  | Response modes `direct_post`, `direct_post.jwt` | And `dc_api`, `dc_api.jwt`                                                                                                                                                                                                                 |
-| ✅  | Unsigned requests                               | `redirect_uri`. Refused with `REQUIRE_TRUSTED_VERIFIERS=true`                                                                                                                                                                              |
+| ✅  | Unsigned requests                               | `redirect_uri`. Refused when only trusted verifiers are allowed                                                                                                                                                                            |
 | ✅  | Signed requests                                 | `x509_san_dns` and `x509_hash`. Other client identifier prefixes were not tested                                                                                                                                                           |
 | ✅  | `request_uri_method=post`                       | Tells the verifier what the wallet can do, and refuses a request without its nonce, see [Asking for the request](protocols.md#asking-for-the-request)                                                                                      |
 | ✅  | Confirmation with the passkey                   | Bound to the request and to what you selected                                                                                                                                                                                              |
@@ -44,13 +44,13 @@ a message, unless noted otherwise.
 
 ## Trust and status
 
-|     | Feature                                            | Notes                                                                                                                                                  |
-| --- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| ✅  | Trust lists                                        | For issuers, verifiers and the signers of credentials, see [Trust](protocols.md#trust)                                                                 |
-| ✅  | Registration certificates                          | With a warning when a party asks for or offers more than it registered                                                                                 |
-| ✅  | Status of credentials                              | Expired, revoked and suspended. A change can take 6 minutes to show, see [Status](protocols.md#status-of-credentials)                                  |
-| ⚠️  | Who signed a trust list                            | Checked when `TRUST_LISTS` has the fingerprint of the signer. Otherwise whoever serves the URL decides who is trusted, see [Trust](protocols.md#trust) |
-| ⚠️  | Revoked access certificates and credential signers | With the CRL that a certificate names, not with OCSP. For credentials only when they are received or renewed, see [Trust](protocols.md#trust)          |
+|     | Feature                                            | Notes                                                                                                                                                |
+| --- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ✅  | Trust lists                                        | For issuers, verifiers and the signers of credentials, see [Trust](protocols.md#trust)                                                               |
+| ✅  | Registration certificates                          | With a warning when a party asks for or offers more than it registered                                                                               |
+| ✅  | Status of credentials                              | Expired, revoked and suspended. A change can take 6 minutes to show, see [Status](protocols.md#status-of-credentials)                                |
+| ⚠️  | Who signed a trust list                            | Checked when the setting has the fingerprint of the signer. Otherwise whoever serves the URL decides who is trusted, see [Trust](protocols.md#trust) |
+| ⚠️  | Revoked access certificates and credential signers | With the CRL that a certificate names, not with OCSP. For credentials only when they are received or renewed, see [Trust](protocols.md#trust)        |
 
 ## The wallet itself
 
@@ -61,6 +61,7 @@ a message, unless noted otherwise.
 | ✅  | History                                | What was received, shared, declined, deleted and what failed, without the values                                                  |
 | ✅  | Uses of a credential                   | Each credential shows where it was shared                                                                                         |
 | ✅  | Protocol log                           | What was exchanged and which check failed, without secrets and values, see [Protocol log](protocol-log.md)                        |
+| ✅  | Settings for each wallet               | Trust lists, untrusted verifiers, client ID and catalogs, see [Settings of a wallet](protocols.md#settings-of-a-wallet)           |
 | ✅  | Sign in with a passkey                 | With backup passkeys, each added or removed after a confirmation with another one. There is no other way to recover a wallet      |
 | ✅  | Several clients at once                | Each presentation uses another copy, and only one client renews a credential                                                      |
 | ✅  | Limits against abuse                   | For each user and address, and for the size of what is received, see [Limits](docker.md#limits)                                   |
