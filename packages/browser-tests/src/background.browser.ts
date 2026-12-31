@@ -134,6 +134,16 @@ test('turns notifications on and off, and shows them', async ({ page, context, a
   expect(await page.evaluate(() => localStorage.getItem('subscription'))).toBeNull()
 })
 
+test('says why the notifications could not be loaded', async ({ page, authenticator: _ }) => {
+  await page.route('**/api/push', (route) =>
+    route.fulfill({ status: 429, json: { error: 'too_many_requests', message: 'Too many requests. Try again in 9 s' } })
+  )
+  await createWallet(page)
+  await openTab(page, 'Settings')
+  await expect(page.getByRole('heading', { name: 'Notifications' })).toBeVisible()
+  await expect(page.getByText('Too many requests. Try again in 9 s')).toBeVisible({ timeout: 15_000 })
+})
+
 test('says how to allow notifications when the browser blocks them', async ({ page, authenticator: _ }) => {
   await page.addInitScript(() => {
     Notification.requestPermission = async () => 'denied'

@@ -17,6 +17,8 @@ const TICK_MS = 5000
 const MAX_TASKS = 5
 const MAX_TASKS_PER_ISSUER = 2
 const MAX_PUSHES = 5
+/** After the signer could not be reached. */
+const SIGNER_PAUSE_MS = MINUTE_MS
 /** An open client asks at the time that the issuer says, and comes first. */
 const CLIENT_FIRST_MS = 15 * 1000
 
@@ -66,6 +68,8 @@ export interface BackgroundOptions {
   push?: PushSender
   /** What is done once an hour. It has to end soon once the server is stopping. */
   housekeeping?: (isStopping: () => boolean) => Promise<void>
+  /** Whether the signer can be used, when it is not this server itself. */
+  checkSigner?: () => Promise<boolean>
   reportError?: (error: unknown) => void
 }
 
@@ -75,7 +79,7 @@ export interface BackgroundOptions {
  * do the same at once, as each credential is reserved first.
  */
 export function createBackground(options: BackgroundOptions) {
-  const { db, wallets, push, housekeeping, reportError } = options
+  const { db, wallets, push, housekeeping, checkSigner, reportError } = options
   /** What is running, with the issuer by its user. */
   const tasks = new Map<string, string>()
   const pushes = new Set<string>()
@@ -87,6 +91,7 @@ export function createBackground(options: BackgroundOptions) {
   /** Where the round through all wallets is, and when the next one starts. */
   let round = { last: '', next: 0 }
   let nextHousekeeping = 0
+  let signerPausedUntil = 0
 
   const report = (what: string, error: unknown) => {
     console.error(`${what}:`, error)
@@ -134,8 +139,13 @@ export function createBackground(options: BackgroundOptions) {
   }
 
   async function startTasks(): Promise<Promise<void>[]> {
-    if (tasks.size >= MAX_TASKS) return []
+    if (tasks.size >= MAX_TASKS || signerPausedUntil > Date.now()) return []
     const found = await findTasks()
+    // Without it all of them fail, which would count as attempts, as if their issuers had refused
+    if (found.length > 0 && checkSigner && !(await checkSigner())) {
+      signerPausedUntil = Date.now() + SIGNER_PAUSE_MS
+      return []
+    }
     const started: Promise<void>[] = []
     for (const task of found) {
       if (stopping || tasks.size >= MAX_TASKS) break

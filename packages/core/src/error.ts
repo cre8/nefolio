@@ -47,13 +47,22 @@ export async function withErrorCode<T>(code: WalletErrorCode, message: string, a
   }
 }
 
-/** Errors of the libraries can end with a JSON object, in which the description, or else the code, says the most. */
+/**
+ * Errors of the libraries can end with JSON, in which the description, or else the code, says the most. When the library
+ * can't read the answer of the other side, it is a text with all of it. The rest is left out, as it can be personal data.
+ */
 function describe(error: unknown): string {
   if (!(error instanceof Error)) return String(error)
-  const start = error.message.indexOf('\n{')
+  const start = error.message.search(/\n[{"]/)
   if (start < 0) return error.message
   try {
-    const { error: code, error_description: description } = JSON.parse(error.message.slice(start))
+    let answer = JSON.parse(error.message.slice(start))
+    if (typeof answer === 'string') {
+      // What the library says about an answer that isn't valid, without the values
+      if (answer.startsWith('Invalid credential response')) return `${error.message.slice(0, start)}: ${answer}`
+      answer = JSON.parse(answer)
+    }
+    const { error: code, error_description: description } = answer ?? {}
     if (typeof description === 'string') return description
     if (typeof code === 'string') return `${error.message.slice(0, start)} (${code})`
   } catch {

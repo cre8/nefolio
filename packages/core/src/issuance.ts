@@ -766,7 +766,8 @@ export class IssuanceFlow {
       retrieved = await this.retrieveDeferred(deferred, issuerMetadata)
     } catch (error) {
       if (!isFinal(error)) {
-        console.warn('A deferred credential could not be checked', error)
+        const { host } = new URL(deferred.issuer.identifier)
+        console.warn(`A deferred credential of ${host} could not be checked: ${kindOf(error)}`)
         return postpone(Date.now() + RETRY_MS, error)
       }
       return { status: 'failed', reason: refusal(error), error }
@@ -1248,6 +1249,14 @@ const nextCheck = (interval = DEFAULT_INTERVAL_SECONDS) => Date.now() + interval
 
 const statusOf = (error: unknown) =>
   error instanceof Openid4vciRetrieveCredentialsError ? error.response.response.status : undefined
+
+/** For the log of the server. The text of an error can have the answer of the issuer in it, and with it the credential. */
+function kindOf(error: unknown): string {
+  const cause = error instanceof WalletError ? (error.cause ?? error) : error
+  const status = statusOf(cause)
+  const name = cause instanceof Error ? cause.name : 'unknown error'
+  return status === undefined ? name : `${name}, status ${status}`
+}
 
 /** What the issuer says about a credential request that it refused. */
 function errorResponseOf(error: unknown): { error?: string; error_description?: string } {

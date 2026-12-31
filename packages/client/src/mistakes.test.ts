@@ -1,7 +1,7 @@
 import { ISSUANCE_MISTAKES, PRESENTATION_MISTAKES } from '@wallet/core'
 import { describe, expect, test } from 'vitest'
 import type { HistoryEntry, OfferView, PresentationOption, PresentationView } from './index.ts'
-import { describeMistake, isProblem, mistakeDetail, mistakeName, mistakeNote, possibleMistakes } from './mistakes.ts'
+import { describeMistake, markOf, mistakeDetail, mistakeName, mistakeNote, possibleMistakes } from './mistakes.ts'
 
 test.each([...PRESENTATION_MISTAKES, ...ISSUANCE_MISTAKES])('explains %s', (mistake) => {
   expect(mistakeName(mistake)).not.toBe(mistake)
@@ -44,14 +44,14 @@ describe('offers the mistakes', () => {
 test('shows a mistake that was accepted as the problem, and not one that was refused', () => {
   const entry = (status: HistoryEntry['status'], outcome?: 'accepted' | 'refused' | 'unknown') =>
     ({ status, mistake: outcome && { type: 'wrong_nonce', outcome } }) as HistoryEntry
-  expect(isProblem(entry('completed', 'accepted'))).toBe(true)
-  expect(isProblem(entry('failed', 'refused'))).toBe(false)
-  expect(isProblem(entry('failed', 'unknown'))).toBe(true)
-  expect(isProblem(entry('completed', 'unknown'))).toBe(false)
-  expect(isProblem(entry('failed'))).toBe(true)
-  expect(isProblem(entry('completed'))).toBe(false)
+  expect(markOf(entry('completed', 'accepted'))).toBe('bad')
+  expect(markOf(entry('failed', 'refused'))).toBeUndefined()
+  expect(markOf(entry('failed', 'unknown'))).toBe('unclear')
+  expect(markOf(entry('completed', 'unknown'))).toBe('unclear')
+  expect(markOf(entry('failed'))).toBe('bad')
+  expect(markOf(entry('completed'))).toBeUndefined()
 
-  expect(mistakeNote(entry('failed', 'refused'))).toBe('Test: Wrong nonce, refused as expected')
+  expect(mistakeNote(entry('failed', 'refused'))).toBe('Mistake refused: Wrong nonce')
   expect(mistakeNote(entry('failed'))).toBeUndefined()
   expect(describeMistake({ type: 'wrong_nonce', outcome: 'accepted' }, 'Shop')).toEqual({
     kind: 'finding',

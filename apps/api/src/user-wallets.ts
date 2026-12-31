@@ -49,6 +49,9 @@ export function createUserWallets(options: UserWalletOptions): UserWallets {
   const { db, webUrl, android, allowMistakes } = options
   const vault = createKeyVault(db, options.keyEncryptionSecret)
   const signers = options.signers ?? createLocalSigners({ db, vault, webUrl, android, allowMistakes })
+  // A signer of its own is asked for each key, and can be down. So only `background.ts` does it then, and not the user who
+  // happens to be next
+  const cleanUp = !options.signers
   const deleteKey = (userId: string, keyId: string) => signers(userId).signer.deleteKey(keyId)
   const provider = createProvider(vault, webUrl, options.providerCache)
   const setupOf = createSetups(options)
@@ -60,7 +63,7 @@ export function createUserWallets(options: UserWalletOptions): UserWallets {
     provider,
     async open(userId, { fetch = options.fetch } = {}) {
       const signer = signers(userId)
-      const { storage } = createStores(db, userId, vault, deleteKey)
+      const { storage } = createStores(db, userId, vault, deleteKey, { cleanUp })
       const protocolLog = createProtocolLog(db, userId)
       const setup = await setupOf(userId)
       const wallet = new Wallet({

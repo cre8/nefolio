@@ -29,7 +29,8 @@ import { createPushIdentity } from './web-push.ts'
 
 /**
  * To receive a credential, the wallet asks the issuer for a token, a nonce and the credential, and each of them can take 15
- * seconds. What the server does by itself ends sooner, see `background.ts`. `stop_grace_period` in compose.yaml has to be longer.
+ * seconds. What the server does by itself usually ends sooner, see `TASK_MS` in `background.ts`. `stop_grace_period` in
+ * compose.yaml has to be longer.
  */
 const STOP_WITHIN_MS = 50_000
 
@@ -114,6 +115,7 @@ const abandoned: AbandonedWalletOptions = {
   signers: wallets.signers,
   afterDays: env.ABANDONED_WALLET_DAYS,
   emptyAfterDays: env.ABANDONED_EMPTY_WALLET_DAYS,
+  checkSigner: remote?.checkHealth,
   reportError: Sentry.captureException,
 }
 if (remote && (abandoned.emptyAfterDays ?? MIN_ABANDONED_DAYS) < MIN_ABANDONED_DAYS) {
@@ -131,6 +133,7 @@ const background = createBackground({
   wallets,
   fetch: fetchFromOthers,
   push: pushIdentity && createPushSender({ db, vault: wallets.vault, identity: pushIdentity, fetch: fetchFromOthers }),
+  checkSigner: remote?.checkHealth,
   reportError: Sentry.captureException,
   async housekeeping(isStopping) {
     await deleteExpiredRows(db, (userId, keyId) => wallets.signers(userId).signer.deleteKey(keyId))

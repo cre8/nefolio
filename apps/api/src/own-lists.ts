@@ -10,6 +10,21 @@ const MAX_PER_USER = 40
 /** Anyone can create wallets, so also for all users together. What is removed is only loaded again. */
 const MAX_ROWS = 400
 
+/** Runs what one user starts one after the other, and what others start at the same time. */
+export function createTurns() {
+  const last = new Map<string, Promise<void>>()
+  return <T>(userId: string, action: () => Promise<T>): Promise<T> => {
+    const result = (last.get(userId) ?? Promise.resolve()).then(action)
+    const done: Promise<void> = result
+      .catch(() => {})
+      .then(() => {
+        if (last.get(userId) === done) last.delete(userId)
+      })
+    last.set(userId, done)
+    return result
+  }
+}
+
 /** What was loaded for the lists of one user. Others never get it, not even when they have the same list. */
 export function createOwnListCache(db: Database, userId: string): TrustListCache & { clear: () => Promise<void> } {
   const prefix = `${PREFIX}${userId}:`
@@ -44,17 +59,22 @@ export function createOwnTrust(options: {
   serverLists: string[]
   ownLists: string[]
   fetch: WalletOptions['fetch']
+  /** A check can take a second when the user fills the lists for that, so they can't start many at once. */
+  inTurn: ReturnType<typeof createTurns>
 }): TrustLists {
-  const { db, userId, serverLists, ownLists, fetch } = options
+  const { db, userId, serverLists, ownLists, fetch, inTurn } = options
   const own = ownLists.filter((source) => !serverLists.includes(source))
   const shared = createListCache(db)
   const separate = createOwnListCache(db, userId)
   const cacheFor = (url: string) => (serverLists.includes(url) ? shared : separate)
-  return new TrustLists({
+  const lists = new TrustLists({
     urls: [...serverLists, ...own],
     own,
     fetch,
     crypto: webCrypto,
     cache: { get: (url) => cacheFor(url).get(url), put: (state) => cacheFor(state.url).put(state) },
   })
+  const evaluate = lists.evaluate.bind(lists)
+  lists.evaluate = (party) => inTurn(userId, () => evaluate(party))
+  return lists
 }

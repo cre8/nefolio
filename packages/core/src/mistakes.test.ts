@@ -251,19 +251,26 @@ describe('a presentation with a mistake', () => {
     expect(log.get(kept?.id ?? '')?.at(-1)?.mistake).toEqual(kept?.mistake)
   })
 
-  test.each(['offer', 'presentation'])('stays in the history when the %s is then declined', async (type) => {
+  test('is all that is in the history when the request is then declined, as the response was sent', async () => {
     await receive()
-    const input = type === 'offer' ? parties.createOffer() : parties.createPresentationRequest().url
-    const view = await wallet.receiveRequest(input)
-    await failure(wallet.approve(view.id, { mistake: type === 'offer' ? 'expired_proof' : 'wrong_nonce' }))
+    const view = await wallet.receiveRequest(parties.createPresentationRequest().url)
+    await failure(wallet.approve(view.id, { mistake: 'wrong_nonce' }))
+    // The verifier only takes one answer, so it refuses this one
+    await wallet.decline(view.id)
+    const [entry, ...others] = (await wallet.listHistory()).filter(({ type }) => type === 'presentation')
+    expect(entry).toMatchObject({ id: view.id, status: 'failed', mistake: { outcome: 'refused' } })
+    expect(others).toEqual([])
+  })
+
+  test('stays in the history when the offer is then declined', async () => {
+    await receive()
+    const view = await wallet.receiveRequest(parties.createOffer())
+    await failure(wallet.approve(view.id, { mistake: 'expired_proof' }))
     // One entry, with its log
     const [entry] = await wallet.listHistory()
     expect(entry).toMatchObject({ id: view.id, mistake: { outcome: 'refused' } })
     expect(log.get(view.id)).toHaveLength(2)
-    // The verifier only takes one answer, and already has a wrong one. It is declined nonetheless
-    const declined = wallet.decline(view.id)
-    if (type === 'offer') await declined
-    else await failure(declined)
+    await wallet.decline(view.id)
     const statuses = (await wallet.listHistory()).map(({ status, mistake }) => [status, mistake?.outcome])
     expect(statuses.sort()).toEqual([
       ['completed', undefined],

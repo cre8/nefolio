@@ -14,6 +14,8 @@ export const LIMITS = {
    * also loads two images for each credential, or for each of up to 200 in a catalog.
    */
   api: { burst: 1000, perMinute: 600 },
+  /** The images of credentials. The server has to keep those with a hash in memory until it checked them. */
+  images: { burst: 200, perMinute: 200 },
   /** What the user starts and what makes the wallet send requests to others. A credential takes two or three of these. */
   requests: { burst: 60, perMinute: 60 },
   /** What clients do by themselves for each credential, or once a minute, and what also asks the issuers. */
@@ -58,6 +60,7 @@ export function createRateLimiter({ burst, perMinute }: Limit, maxKeys = MAX_KEY
 /** In memory, so each server and each isolate of Cloudflare counts for itself, and a restart forgets it. */
 export const createRateLimits = (): RateLimits => ({
   api: createRateLimiter(LIMITS.api),
+  images: createRateLimiter(LIMITS.images),
   requests: createRateLimiter(LIMITS.requests),
   background: createRateLimiter(LIMITS.background),
   newWallets: createRateLimiter(LIMITS.newWallets),

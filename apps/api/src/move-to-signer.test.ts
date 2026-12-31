@@ -351,6 +351,15 @@ test('refuses when the signer has something else in its place', async () => {
   expect(existsSync(join(folder, 'missing.db'))).toBe(false)
 })
 
+test('shows what it would move also for a database from before an update', async () => {
+  const db = await startWithoutSigner()
+  await receive(await signUp('alice'))
+  // Only the move brings it up to date
+  for (const column of ['last_used_at', 'abandoned_at']) await db.run(sql.raw(`ALTER TABLE user DROP COLUMN ${column}`))
+  stop()
+  expect(await move({ move: false })).toMatchObject({ users: { found: 1, missing: 1 } })
+})
+
 test('leaves nothing in a write-ahead log', async () => {
   const db = await startWithoutSigner()
   await db.$client.execute('PRAGMA journal_mode = WAL')

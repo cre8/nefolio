@@ -5,6 +5,9 @@ export const DELETION_EFFECTS = [
   'Issuers and verifiers keep what they know about you. They are not told, except for an issuer that is just renewing a credential.',
 ]
 
+/** For the start page, as it looks the same after signing out. */
+export const WALLET_DELETED = 'Your wallet was deleted'
+
 /** The server can't delete it, and it would be offered again the next time. */
 export const passkeyHint = (host: string) =>
   `The passkey itself is kept by your device or password manager. Some remove it now, but not all do. Look there for ${host}, and delete it. It no longer opens anything.`

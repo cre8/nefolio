@@ -3,6 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   claimLabel,
   deferredMessage,
+  logIdOf,
+  mistakeOf,
+  mistakeTitle,
   partyName,
   possibleMistakes,
   presentationWords,
@@ -33,7 +36,7 @@ import { useProblems } from './credentials.tsx'
 import { answerExtensionRequest, finishExtensionRequest } from './extension.ts'
 import { MistakeOutcome, MistakePicker, MistakeWarning } from './mistake.tsx'
 import { OwnSetup } from './own-settings.tsx'
-import { RequestError } from './protocol-log.tsx'
+import { LogButton, RequestError } from './protocol-log.tsx'
 import { Transactions } from './transactions.tsx'
 import {
   Button,
@@ -72,6 +75,7 @@ export function RequestSheet(props: {
   // With another credential it may not be possible any more
   const mistake = possible.find((mistake) => mistake === pickedMistake)
 
+  const refreshHistory = () => void queryClient.invalidateQueries({ queryKey: ['history'] })
   const approve = useMutation({
     mutationFn: async () => {
       const confirmation = isOffer ? undefined : await confirm(request.id, { selection, choices, mistake })
@@ -85,10 +89,12 @@ export function RequestSheet(props: {
       else queryClient.invalidateQueries({ queryKey: ['credentials'] })
       if (result.type === 'presentation' && (result.response || result.redirectUri)) finishExtensionRequest(result)
     },
+    onSettled: refreshHistory,
   })
   const decline = useMutation({
     mutationFn: () => unwrap(api.requests[':id'].decline.$post({ param })),
     onSuccess: onClose,
+    onSettled: refreshHistory,
   })
   const leaving = approve.data?.type === 'authorization'
   const pending = approve.isPending || decline.isPending || leaving
@@ -99,9 +105,15 @@ export function RequestSheet(props: {
     const verifier = request.type === 'presentation' ? partyName(request.verifier) : undefined
     return <Result verifier={verifier} confirmed={confirmed} result={approve.data} onClose={onClose} />
   }
+  if (approve.error && mistakeOf(approve.error)) {
+    const party = partyName(isOffer ? request.issuer : request.verifier)
+    return <FailedMistake error={approve.error} party={party} onClose={onClose} />
+  }
 
+  // Only the error of the last action is shown
   const submit = (event: FormEvent) => {
     event.preventDefault()
+    decline.reset()
     approve.mutate()
   }
 
@@ -115,7 +127,14 @@ export function RequestSheet(props: {
           <RequestError error={approve.error ?? decline.error} />
           <MistakeWarning mistake={mistake} />
           <div className="flex gap-3">
-            <Button variant="secondary" disabled={pending} onClick={() => decline.mutate()}>
+            <Button
+              variant="secondary"
+              disabled={pending}
+              onClick={() => {
+                approve.reset()
+                decline.mutate()
+              }}
+            >
               Decline
             </Button>
             {(isOffer || request.satisfiable) && (
@@ -340,12 +359,12 @@ function Presentation(props: {
                 </select>
               </Field>
             ) : (
-              <h3 className="font-semibold">From {nameOf(first)}</h3>
+              <h3 className="break-words font-semibold">From {nameOf(first)}</h3>
             )}
             <p className="mt-1 text-muted text-sm">Only this will be shared:</p>
             {selected.map((option) => (
               <div key={option.credentialId} className="mt-4 space-y-4">
-                {selected.length > 1 && <h3 className="mb-3 font-semibold">From {numbered(option)}</h3>}
+                {selected.length > 1 && <h3 className="mb-3 break-words font-semibold">From {numbered(option)}</h3>}
                 <Claims format={option.format} claims={option.disclosedClaims} labels={option.claimLabels} />
                 <ProblemMessage problem={problem(option.credentialId)} />
                 <UnboundMessage unbound={option.unbound} sharing />
@@ -372,9 +391,11 @@ export function AuthorizationResponse({ url, onClose }: { url: string; onClose: 
   })
   useEffect(() => {
     if (data) queryClient.invalidateQueries({ queryKey: ['credentials'] })
-  }, [data, queryClient])
+    if (data || error) queryClient.invalidateQueries({ queryKey: ['history'] })
+  }, [data, error, queryClient])
 
   if (data) return <Result result={data} onClose={onClose} />
+  if (error && mistakeOf(error)) return <FailedMistake error={error} onClose={onClose} />
   return (
     <Sheet title={error ? 'Not added' : 'Adding to your wallet'} onClose={onClose} busy={!error}>
       {error ? (
@@ -387,6 +408,24 @@ export function AuthorizationResponse({ url, onClose }: { url: string; onClose: 
           Receiving your credential…
         </p>
       )}
+    </Sheet>
+  )
+}
+
+/** The end of a request with a mistake that didn't work. The other side takes no other answer, so there is nothing to retry. */
+function FailedMistake({ error, party, onClose }: { error: Error; party?: string; onClose: () => void }) {
+  const mistake = mistakeOf(error)
+  const logId = logIdOf(error)
+  if (!mistake) return null
+  return (
+    <Sheet title={mistakeTitle(mistake)} onClose={onClose} footer={<Button onClick={onClose}>Done</Button>}>
+      <div className="space-y-4" role="status">
+        <MistakeOutcome mistake={mistake} party={party} />
+        <Panel>
+          <p className="break-words text-sm">{error.message}</p>
+        </Panel>
+      </div>
+      {logId && <LogButton id={logId} />}
     </Sheet>
   )
 }

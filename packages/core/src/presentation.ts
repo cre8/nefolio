@@ -399,6 +399,7 @@ export class PresentationFlow {
   }
 
   private matchDcql(dcqlQuery: unknown): Promise<Matches | undefined> {
+    const isListed = this.options.trust.createListCheck?.()
     return this.match((credentials, chainOf) =>
       matchCredentials(dcqlQuery, credentials, async (credential, authority) => {
         const x5c = chainOf(credential)
@@ -408,7 +409,7 @@ export class PresentationFlow {
           return authority.values.some((value) => identifiers.includes(hex.encode(base64url.decode(value))))
         }
         if (authority.type !== 'etsi_tl') return false
-        for (const url of authority.values) if (await this.options.trust.isListed?.({ url, x5c })) return true
+        for (const url of authority.values) if (await isListed?.({ url, x5c })) return true
         return false
       })
     )

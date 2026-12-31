@@ -1,6 +1,6 @@
 import { DEFAULT_CLIENT_ID, type TrustLists, WalletError, type WalletOptions } from '@wallet/core'
 import { type CatalogCache, createCatalogs, forgetOwnCatalogs, type parseCatalogs } from './catalog.ts'
-import { createOwnListCache, createOwnTrust } from './own-lists.ts'
+import { createOwnListCache, createOwnTrust, createTurns } from './own-lists.ts'
 import {
   checkSettings,
   createSettingsStore,
@@ -66,6 +66,7 @@ export function createSetups(options: {
     trust: createTrust({ db, urls: trustLists, fetch }),
     catalogs: createCatalogs({ sources: catalogs, cache, fetch }),
   }
+  const inTurn = createTurns()
   const remaining = <T>(all: T[], own: OwnSources | undefined) => (own?.mode === 'replace' ? [] : all)
 
   return async (userId: string): Promise<Setup> => {
@@ -86,7 +87,7 @@ export function createSetups(options: {
     const ownCatalogs = own.catalogs !== undefined || own.trustLists !== undefined
 
     return {
-      trust: own.trustLists ? createOwnTrust({ db, userId, serverLists, ownLists, fetch }) : server.trust,
+      trust: own.trustLists ? createOwnTrust({ db, userId, serverLists, ownLists, fetch, inTurn }) : server.trust,
       catalogs: ownCatalogs
         ? createCatalogs({
             sources: remaining(catalogs, own.catalogs),

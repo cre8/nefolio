@@ -38,7 +38,7 @@ recognize as yours into an error.
 ## How long it is kept
 
 The server deletes a log after seven days, and with its entry in the activity. Each user has up to 4 MB, then the oldest go
-first. Expired logs are deleted when any wallet writes the next one. Nothing of a log goes to [Sentry](monitoring.md).
+first. Expired logs are deleted once an hour, on Cloudflare when any wallet writes the next one. Nothing of a log goes to [Sentry](monitoring.md).
 
 Not logged are:
 

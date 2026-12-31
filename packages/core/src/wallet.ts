@@ -44,7 +44,7 @@ import type {
   WalletProvider,
   WalletStorage,
 } from './types.ts'
-import { createStatusReader } from './validity.ts'
+import { createStatusReader, type StatusReference } from './validity.ts'
 import { MistakeMaker } from './wrong-issuance.ts'
 
 export const DEFAULT_CLIENT_ID = 'nefolio'
@@ -52,6 +52,9 @@ export const DEFAULT_CLIENT_ID = 'nefolio'
 const MINUTE_MS = 60 * 1000
 /** Signing in at an issuer can take a while, for example with an eID card. */
 const REQUEST_LIFETIME_MS = { offer: 10 * MINUTE_MS, presentation: 10 * MINUTE_MS, authorization: 60 * MINUTE_MS }
+
+/** How many status lists are read at the same time. */
+const LISTS_AT_ONCE = 5
 
 export interface WalletOptions {
   storage: WalletStorage
@@ -476,11 +479,19 @@ export class Wallet {
     }
 
     const { verifier, transactions } = request.view
-    const credentials = presented(selectedOptions(request.view).map(({ option }) => option))
-    await this.log({ id, type: 'presentation', status: 'declined', party: verifier, credentials, transactions })
+    // Then the verifier may have the data already, and the entry has to go on saying so
+    const wasSent = (await this.storage.listHistory()).some((entry) => entry.id === id)
+    if (!wasSent) {
+      const credentials = presented(selectedOptions(request.view).map(({ option }) => option))
+      await this.log({ id, type: 'presentation', status: 'declined', party: verifier, credentials, transactions })
+    }
     // The offer that the presentation is for is over as well
     if (request.authorizationId) await this.abandon(request.authorizationId)
-    await this.record({ id, flow: 'presentation', action: 'decline' }, (flows) => flows.presentation.decline(request))
+    const told = this.record({ id, flow: 'presentation', action: 'decline' }, (flows) =>
+      flows.presentation.decline(request)
+    )
+    // Most verifiers take only one answer. That they refuse this one means nothing to the user, who is done with it
+    await (wasSent ? told.catch(() => {}) : told)
   }
 
   private async abandon(authorizationId: string): Promise<void> {
@@ -509,14 +520,24 @@ export class Wallet {
 
   /** Whether the issuers revoked or suspended credentials. Those without a status are left out. */
   async credentialStatuses(): Promise<Record<string, CredentialStatus>> {
-    const readStatus = this.statusReader()
-    const statuses = await Promise.all(
-      (await this.storage.listCredentials()).map(async (credential) => {
-        const status = this.statusReference(credential)
-        return status ? [[credential.id, await readStatus(status)] as const] : []
-      })
-    )
-    return Object.fromEntries(statuses.flat())
+    const lists = new Map<string, { id: string; status: StatusReference }[]>()
+    for (const credential of await this.storage.listCredentials()) {
+      const status = this.statusReference(credential)
+      if (!status) continue
+      const others = lists.get(status.uri) ?? []
+      lists.set(status.uri, [...others, { id: credential.id, status }])
+    }
+    const waiting = [...lists.values()]
+    const statuses: Record<string, CredentialStatus> = {}
+    // A small list can unpack to many megabytes. So only a few are in memory at once, each with a reader of its own
+    const readLists = async () => {
+      for (let list = waiting.shift(); list; list = waiting.shift()) {
+        const readStatus = this.statusReader()
+        for (const { id, status } of list) statuses[id] = await readStatus(status)
+      }
+    }
+    await Promise.all(Array.from({ length: LISTS_AT_ONCE }, readLists))
+    return statuses
   }
 
   /** Asks the issuer now, for a user who doesn't want to wait. `undefined` when the credential has no status. */
@@ -579,7 +600,8 @@ export class Wallet {
     const credential = (await this.storage.listCredentials()).find((credential) => credential.id === id)
     if (!credential) throw new WalletError('request_not_found', 'The credential does not exist')
     if (isNeeded && !isNeeded(credential)) return undefined
-    const entryId = await randomId(this.crypto)
+    // What the server does by itself has one entry for each credential, as it can be every hour
+    const entryId = isNeeded ? `renewal-${id}` : await randomId(this.crypto)
     const renewed = await this.record<StoredCredential | DeferredCredential | undefined>(
       {
         // A failure has no entry in the history. The next one replaces it, as the wallet tries it again by itself

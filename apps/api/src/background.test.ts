@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { ACTIVE_DAYS, createBackground } from './background.ts'
 import { openDatabase } from './db.ts'
 import { createRemoteSigners } from './remote-signer.ts'
-import { backgroundTask, credential, type Database, deferredCredential, lease, user } from './schema.ts'
+import { backgroundTask, credential, type Database, deferredCredential, lease, pendingRequest, user } from './schema.ts'
 import { createSignerApp } from './signer-app.ts'
 import { createUserWallets, type UserWallets } from './user-wallets.ts'
 
@@ -418,6 +418,57 @@ test('works with a signer of its own, which signs that without the user', async 
   }
   expect(await list('alice')).toMatchObject([{ unusedCopies: 3 }, { unusedCopies: 3 }])
   expect(reported).toEqual([])
+})
+
+test('waits for the signer without counting it as attempts', async () => {
+  await receive('alice')
+  await receive('bob', { deferSeconds: 1 })
+  await useUp('alice')
+  const checkSigner = vi.fn(async () => false)
+  const background = start({ checkSigner })
+  await background.tick()
+  const before = requests.length
+  for (let day = 0; day < 6; day++) {
+    wait(DAY)
+    await background.tick()
+    // It is not asked again at once
+    await background.tick()
+  }
+  expect(requests).toHaveLength(before)
+  expect(checkSigner).toHaveBeenCalledTimes(6)
+  expect(await db.select().from(backgroundTask)).toMatchObject([{ userId: 'alice', attempts: 0 }])
+
+  checkSigner.mockResolvedValue(true)
+  wait(2 * MINUTE)
+  await background.tick()
+  expect(await list('alice')).toMatchObject([{ unusedCopies: 3 }])
+  expect(await list('bob')).toHaveLength(1)
+  expect((await history('alice')).filter(({ status }) => status === 'failed')).toEqual([])
+})
+
+test('has one entry in the activity for all renewals of a credential, with the last log', async () => {
+  await receive('alice')
+  const background = start()
+  for (let round = 0; round < 3; round++) {
+    await useUp('alice')
+    for (let hour = 0; hour < 3; hour++) {
+      wait(HOUR)
+      await background.tick()
+    }
+    expect(await list('alice')).toMatchObject([{ unusedCopies: 3 }])
+  }
+  const [entry, ...others] = (await history('alice')).filter(({ renewed }) => renewed)
+  expect(others).toEqual([])
+  expect(entry).toMatchObject({ status: 'completed' })
+  expect(await (await wallets.open('alice')).protocolLog.get(entry?.id ?? '')).toHaveLength(1)
+})
+
+test('a request can be saved while the signer is down and one of someone else expired', async () => {
+  const signers = () => ({ signer: { deleteKey: () => Promise.reject(new Error('The signer is down')) } }) as never
+  const data = { type: 'authorization', key: { keyId: 'key' } } as never
+  await db.insert(pendingRequest).values({ id: 'old', userId: 'bob', data, createdAt: Date.now() - 2 * DAY })
+  wallets = createUserWallets({ ...options(), signers })
+  expect(await (await walletOf('alice')).receiveRequest(parties.createOffer())).toMatchObject({ type: 'offer' })
 })
 
 test('does the housekeeping once an hour, and tells it to stop', async () => {

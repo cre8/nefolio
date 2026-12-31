@@ -44,15 +44,19 @@ export function MistakePicker(props: {
 }
 
 /** Next to the button that does it, also when the section to pick it is closed. */
-export const MistakeWarning = ({ mistake }: { mistake?: Mistake }) =>
-  mistake && (
-    <p className="flex gap-3 rounded-2xl bg-warn p-4 text-on-warn text-sm" role="note">
-      <FlaskConical size={20} className="shrink-0" />
-      <span className="min-w-0 break-words">
-        <strong className="font-semibold">With a mistake: {mistakeName(mistake)}.</strong> {mistakeDetail(mistake)}
-      </span>
-    </p>
-  )
+export const MistakeWarning = ({ mistake }: { mistake?: Mistake }) => (
+  // Always there, as a screen reader only says what changes in it
+  <div role="status" className={mistake ? undefined : 'sr-only'}>
+    {mistake && (
+      <p className="flex gap-3 rounded-2xl bg-warn p-4 text-on-warn text-sm">
+        <FlaskConical size={20} className="shrink-0" />
+        <span className="min-w-0 break-words">
+          <strong className="font-semibold">With a mistake: {mistakeName(mistake)}.</strong> {mistakeDetail(mistake)}
+        </span>
+      </p>
+    )}
+  </div>
+)
 
 const VERDICTS = {
   finding: { Icon: CircleAlert, color: 'bg-bad text-on-bad' },

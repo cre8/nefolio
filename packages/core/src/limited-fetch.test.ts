@@ -1,7 +1,8 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { findPresentationRequest } from './authorization-page.ts'
 import type { WalletFetch } from './callbacks.ts'
-import { fetchImage, limitedFetch } from './limited-fetch.ts'
+import { fetchCheckedImage, fetchImage, limitedFetch } from './limited-fetch.ts'
+import { webCrypto } from './webcrypto.ts'
 
 const url = 'https://issuer.example/'
 
@@ -78,6 +79,22 @@ test('passes an image on without keeping it in memory, and cuts it off when it i
   await expect(large?.arrayBuffer()).rejects.toThrow('The image is larger than 5120 KB')
   expect(sent.cancelled).toBe(true)
   expect(sent.bytes).toBeLessThan(6 * 1024 * 1024)
+})
+
+test('leaves out a larger image with a hash, as it has to be kept in memory', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const load = async (size: number) => {
+    const bytes = new Uint8Array(size)
+    const hash = Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('base64')
+    return fetchCheckedImage(
+      answers(() => new Response(bytes)),
+      url,
+      `sha256-${hash}`,
+      webCrypto
+    )
+  }
+  expect((await (await load(512 * 1024))?.arrayBuffer())?.byteLength).toBe(512 * 1024)
+  expect(await load(512 * 1024 + 1)).toBeUndefined()
 })
 
 test('does not read an authorization page without an end', async () => {

@@ -6,7 +6,10 @@ import {
   type DcApiResponse,
   deferredMessage,
   type IssuerView,
+  logIdOf,
   type Mistake,
+  mistakeOf,
+  mistakeTitle,
   type OfferResult,
   type OfferView,
   type PresentationMistake,
@@ -36,7 +39,7 @@ import { useProblems } from './credentials.tsx'
 import { MistakeOutcome, MistakePicker, MistakeWarning } from './mistake.tsx'
 import { Options } from './options.tsx'
 import { OwnSetup } from './own-setup.tsx'
-import { RequestError } from './protocol-log.tsx'
+import { LogButton, RequestError } from './protocol-log.tsx'
 import { useColors } from './theme.ts'
 import { Transactions } from './transactions.tsx'
 import {
@@ -84,6 +87,7 @@ export function RequestSheet(props: {
   // With another credential it may not be possible any more
   const mistake = possible.find((mistake) => mistake === pickedMistake)
 
+  const refreshHistory = () => void queryClient.invalidateQueries({ queryKey: ['history'] })
   const approve = useMutation({
     mutationFn: async () => {
       const confirmation = isOffer
@@ -103,10 +107,12 @@ export function RequestSheet(props: {
       } else if (result.type === 'presentation_required') onNext(result.request)
       else queryClient.invalidateQueries({ queryKey: ['credentials'] })
     },
+    onSettled: refreshHistory,
   })
   const decline = useMutation({
     mutationFn: () => unwrap(api.requests[':id'].decline.$post({ param })),
     onSuccess: () => onClose(),
+    onSettled: refreshHistory,
   })
   const pending = approve.isPending || decline.isPending
 
@@ -115,6 +121,11 @@ export function RequestSheet(props: {
     return (
       <Result verifier={verifier} confirmed={confirmed} result={approve.data} onIssued={onIssued} onClose={onClose} />
     )
+  }
+
+  if (approve.error && mistakeOf(approve.error)) {
+    const party = partyName(isOffer ? request.issuer : request.verifier)
+    return <FailedMistake error={approve.error} party={party} onClose={() => onClose()} />
   }
 
   const approveLabel = isOffer ? (request.signIn ? 'Continue' : 'Add') : words.approve
@@ -128,14 +139,25 @@ export function RequestSheet(props: {
           <RequestError error={approve.error ?? decline.error} />
           <MistakeWarning mistake={mistake} />
           <Row>
-            <Button variant="secondary" disabled={pending} onPress={() => decline.mutate()}>
+            <Button
+              variant="secondary"
+              disabled={pending}
+              onPress={() => {
+                // Only the error of the last action is shown
+                approve.reset()
+                decline.mutate()
+              }}
+            >
               Decline
             </Button>
             {(isOffer || request.satisfiable) && (
               <Button
                 icon={isOffer || approve.isPending ? undefined : Fingerprint}
                 disabled={pending || (isOffer && !!request.txCode && !txCode)}
-                onPress={() => approve.mutate()}
+                onPress={() => {
+                  decline.reset()
+                  approve.mutate()
+                }}
               >
                 {approve.isPending ? 'One moment…' : approveLabel}
               </Button>
@@ -327,9 +349,11 @@ export function AuthorizationResponse(props: {
   })
   useEffect(() => {
     if (data) queryClient.invalidateQueries({ queryKey: ['credentials'] })
-  }, [data, queryClient])
+    if (data || error) queryClient.invalidateQueries({ queryKey: ['history'] })
+  }, [data, error, queryClient])
 
   if (data) return <Result result={data} onIssued={onIssued} onClose={onClose} />
+  if (error && mistakeOf(error)) return <FailedMistake error={error} onClose={onClose} />
   return (
     <Sheet title={error ? 'Not added' : 'Adding to your wallet'} onClose={onClose} busy={!error}>
       {error ? (
@@ -342,6 +366,32 @@ export function AuthorizationResponse(props: {
           Receiving your credential…
         </Text>
       )}
+    </Sheet>
+  )
+}
+
+/** The end of a request with a mistake that didn't work. The other side takes no other answer, so there is nothing to retry. */
+function FailedMistake({ error, party, onClose }: { error: Error; party?: string; onClose: () => void }) {
+  const mistake = mistakeOf(error)
+  const logId = logIdOf(error)
+  if (!mistake) return null
+  return (
+    <Sheet
+      title={mistakeTitle(mistake)}
+      onClose={onClose}
+      footer={
+        <Row>
+          <Button onPress={onClose}>Done</Button>
+        </Row>
+      }
+    >
+      <View style={{ gap: 16 }} accessibilityLiveRegion="polite">
+        <MistakeOutcome mistake={mistake} party={party} />
+        <Panel>
+          <Text size="sm">{error.message}</Text>
+        </Panel>
+      </View>
+      {logId && <LogButton id={logId} />}
     </Sheet>
   )
 }

@@ -19,6 +19,7 @@ const MAX_REQUESTS = 6
 interface Limits {
   signal: AbortSignal
   requests: number
+  maxBytes: number
 }
 
 /** Neither is set when no certificate was revoked, or when none names a CRL. */
@@ -36,12 +37,13 @@ export interface Revocation {
 export function createRevocationCheck(options: { cache: TrustListCache; fetch: WalletFetch; crypto: WalletCrypto }) {
   const { cache } = options
   const verifier = createSignatureVerifier(options.crypto)
-  const fetchCrl = createFetcher({ fetch: options.fetch, fetchLimits: { maxResponseBytes: MAX_BYTES } }, 'jwks')
 
   async function download(url: string, limits: Limits): Promise<Crl> {
     // CRLs are usually named with http, as they are signed. But the wallet may only be able to use https, and most
     // servers offer both
     const urls = [...new Set([url.replace(/^http:/i, 'https:'), url])]
+    const fetchLimits = { maxResponseBytes: limits.maxBytes }
+    const fetchCrl = createFetcher({ fetch: options.fetch, fetchLimits }, 'jwks')
     let failure: unknown
     for (const candidate of urls) {
       if (limits.requests-- <= 0) break
@@ -104,8 +106,8 @@ export function createRevocationCheck(options: { cache: TrustListCache; fetch: W
     return { unchecked }
   }
 
-  return async (path: ChainLink[]): Promise<Revocation> => {
-    const limits: Limits = { signal: AbortSignal.timeout(TIMEOUT_MS), requests: MAX_REQUESTS }
+  return async (path: ChainLink[], maxBytes = MAX_BYTES): Promise<Revocation> => {
+    const limits: Limits = { signal: AbortSignal.timeout(TIMEOUT_MS), requests: MAX_REQUESTS, maxBytes }
     const results = await Promise.all(
       path.map(async (link, index) => {
         const { subject } = link.certificate

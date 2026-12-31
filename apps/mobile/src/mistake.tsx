@@ -68,9 +68,11 @@ export function MistakePicker(props: {
 /** Next to the button that does it, also when the section to pick it is closed. */
 export const MistakeWarning = ({ mistake }: { mistake?: Mistake }) =>
   mistake && (
-    <Notice color="warn" icon={FlaskConical}>
-      {`With a mistake: ${mistakeName(mistake)}. ${mistakeDetail(mistake) ?? ''}`}
-    </Notice>
+    <View accessibilityLiveRegion="polite">
+      <Notice color="warn" icon={FlaskConical}>
+        {`With a mistake: ${mistakeName(mistake)}. ${mistakeDetail(mistake) ?? ''}`}
+      </Notice>
+    </View>
   )
 
 const COLORS = { finding: 'bad', expected: 'good', unknown: 'warn' } as const

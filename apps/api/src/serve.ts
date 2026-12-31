@@ -8,6 +8,15 @@ export interface NodeEnv {
 }
 
 /**
+ * Lets the rest of a body be read that nobody wants, as when a request is refused. The stream of the `Request` would pause it.
+ * Then `@hono/node-server` closes the connection after half a second, which fails the next request that a client or a proxy
+ * sends on it.
+ */
+function skipBody(incoming: IncomingMessage) {
+  if (!incoming.readableEnded) incoming.removeAllListeners('data')
+}
+
+/**
  * Serves `fetch` until the process is told to stop. Then it accepts nothing new and finishes what it started, as an
  * issuance has already used up its one-time code, and a presentation may already be sent. That can take up to `stopWithinMs`.
  */
@@ -38,6 +47,7 @@ export function serve(options: {
         try {
           return await fetch(request, env as NodeEnv)
         } finally {
+          skipBody((env as NodeEnv).incoming)
           done(handling)
         }
       },

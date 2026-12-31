@@ -88,7 +88,9 @@ for it in the same way as for a request.
 
 - What it does for a credential has to be safe when a client or another server does it at the same time. So reserve it first, as
   `renewIfNeeded` and `checkDeferredCredential` of the `Wallet` do.
-- It has to end within 50 seconds when the server stops. A task sends nothing new after 30 seconds.
+- It should end within 50 seconds when the server stops. A task sends nothing new after 30 seconds, except for trust lists that
+  are due, which can take longer when they are slow.
+- Without the signer it does nothing, so that an outage doesn't count as an attempt. Pass `checkSigner` for that.
 - `needsRenewal` in `packages/core` says what is renewed, for the clients and the server.
 - What the user has to know gets an entry in the history with `unseen`. Saving one also notes a push message, which is sent later.
   Never put anything about the user, a credential or an issuer into that message.

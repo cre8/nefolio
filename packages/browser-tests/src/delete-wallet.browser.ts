@@ -11,6 +11,7 @@ test('deletes the wallet with the passkey, and says what stays', async ({ page, 
   await asked.getByRole('button', { name: 'Confirm and delete everything' }).click()
 
   await expect(page.getByRole('button', { name: 'Create with a passkey' })).toBeVisible()
+  await expect(page.getByRole('status')).toContainText('Your wallet was deleted')
   expect(await authenticator.uses()).toBe(1)
   await page.reload()
   await expect(page.getByRole('button', { name: 'Create with a passkey' })).toBeVisible()
@@ -54,6 +55,7 @@ test('does not claim that a wallet was deleted when the browser was only signed 
   expect(await authenticator.count()).toBe(1)
   await signedOut.getByRole('button', { name: 'Go to the start page' }).click()
   await expect(page.getByRole('button', { name: 'Create with a passkey' })).toBeVisible()
+  await expect(page.getByText('Your wallet was deleted')).toHaveCount(0)
 
   await context.addCookies(session)
   await page.reload()
