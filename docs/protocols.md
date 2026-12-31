@@ -195,9 +195,9 @@ from, as that can be another one than the issuer.
 - **Metadata in the offer** (`credential_issuer_metadata`, `authorization_server_metadata`) is ignored. The wallet gets it from
   the issuer itself.
 - **The offer has to be in the request**. A `credential_offer_uri` is refused.
-- It works with the [browser extension](browser-extension.md), not with the Android app.
+- It works with the [browser extension](browser-extension.md) and the [Android app](android.md#receive-from-a-website).
 
-To try it, open <http://localhost:3100> with the extension.
+To try it, open <http://localhost:3100> with the extension, or in Chrome on a phone with the app.
 
 ## Asking for the request
 

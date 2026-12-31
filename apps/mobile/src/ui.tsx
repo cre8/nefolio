@@ -19,8 +19,9 @@ import CircleAlert from 'lucide-react-native/icons/circle-alert'
 import ShieldAlert from 'lucide-react-native/icons/shield-alert'
 import ShieldCheck from 'lucide-react-native/icons/shield-check'
 import X from 'lucide-react-native/icons/x'
-import { createContext, type ReactNode, useContext } from 'react'
+import { createContext, type ReactNode, useContext, useEffect } from 'react'
 import {
+  BackHandler,
   KeyboardAvoidingView,
   Linking,
   Modal,
@@ -159,6 +160,15 @@ export function Sheet(props: {
   const close = () => {
     if (!busy) onClose()
   }
+  // A modal does this itself. Without it, going back would close the screen while something is sent
+  useEffect(() => {
+    if (kind !== 'inline') return
+    const { remove } = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!busy) onClose()
+      return true
+    })
+    return remove
+  }, [kind, busy, onClose])
 
   const sheet = (
     <KeyboardAvoidingView behavior="padding" style={styles.backdrop}>

@@ -21,6 +21,7 @@ import { type IncomingLink, useIncomingLink } from './links.ts'
 import { reportError } from './monitoring.ts'
 import { RequestError } from './protocol-log.tsx'
 import { queryClient } from './query-client.ts'
+import { passAuthorizationResponse, registerReceiving } from './receive-credentials.ts'
 import { PasteLink, Scanner } from './receive-request.tsx'
 import { AuthorizationResponse, RequestSheet } from './request-sheet.tsx'
 import { Settings } from './settings.tsx'
@@ -94,7 +95,12 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
     if (link.type === 'request') mutate({ input: link.url, fromLink: true })
     else {
       setRequest(undefined)
-      setResponse(link.url)
+      // The offer can also be from a website, see `receive-screen.tsx`
+      passAuthorizationResponse(link.url)
+        .catch(() => false)
+        .then((passed) => {
+          if (!passed) setResponse(link.url)
+        })
     }
   }, [link, onLinkOpened, mutate])
   useEffect(() => {
@@ -105,6 +111,12 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
       })
     }
   }, [credentials])
+  useEffect(() => {
+    registerReceiving().catch((error) => {
+      console.warn('The wallet could not be registered to receive credentials', error)
+      reportError(error)
+    })
+  }, [])
 
   useEffect(() => {
     if (tab === 'overview') return

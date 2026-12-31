@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   type ApproveResult,
   claimLabel,
+  type DcApiIssuanceResponse,
   type DcApiResponse,
   deferredMessage,
   type IssuerView,
@@ -59,8 +60,12 @@ export function RequestSheet(props: {
   onClose: (shared?: boolean) => void
   /** Returns the response over the Digital Credentials API. */
   onResponse?: (response: DcApiResponse) => Promise<void>
+  /** The same for an offer. The user still sees what they received. */
+  onIssued?: (response: DcApiIssuanceResponse) => void
+  /** Opens the website of the issuer. By default the user then leaves this request. */
+  onSignIn?: (url: string) => Promise<void>
 }) {
-  const { request, picked, onNext, onClose, onResponse } = props
+  const { request, picked, onNext, onClose, onResponse, onIssued, onSignIn } = props
   const queryClient = useQueryClient()
   const [txCode, setTxCode] = useState('')
   const [selection, setSelection] = useState<Selection['selection']>(picked?.selection ?? {})
@@ -79,7 +84,8 @@ export function RequestSheet(props: {
       return result
     },
     onSuccess: async (result) => {
-      if (result.type === 'authorization') {
+      if (result.type === 'authorization' && onSignIn) await onSignIn(result.url)
+      else if (result.type === 'authorization') {
         // The issuer returns the user to `/callback`, which opens the app again, see `AuthorizationResponse`
         await WebBrowser.openBrowserAsync(result.url)
         onClose()
@@ -95,7 +101,9 @@ export function RequestSheet(props: {
 
   if (approve.data && approve.data.type !== 'authorization' && approve.data.type !== 'presentation_required') {
     const verifier = request.type === 'presentation' ? partyName(request.verifier) : undefined
-    return <Result verifier={verifier} confirmed={confirmed} result={approve.data} onClose={onClose} />
+    return (
+      <Result verifier={verifier} confirmed={confirmed} result={approve.data} onIssued={onIssued} onClose={onClose} />
+    )
   }
 
   const approveLabel = isOffer ? (request.signIn ? 'Continue' : 'Add') : words.approve
@@ -174,7 +182,7 @@ function Offer(props: { request: OfferView; txCode: string; onTxCode: (code: str
           />
         </Panel>
       )}
-      <Party label="Offered by" party={request.issuer} />
+      <Party label="Offered by" party={request.issuer} website={request.website} />
       {request.signIn && (
         <Panel>
           <Text weight="600">You will sign in at the issuer</Text>
@@ -325,7 +333,12 @@ function Presentation(props: {
 }
 
 /** Finishes an issuance when the user is back from the issuer. `url` is where the issuer redirected them to. */
-export function AuthorizationResponse({ url, onClose }: { url: string; onClose: () => void }) {
+export function AuthorizationResponse(props: {
+  url: string
+  onIssued?: (response: DcApiIssuanceResponse) => void
+  onClose: () => void
+}) {
+  const { url, onIssued, onClose } = props
   const queryClient = useQueryClient()
   // A query, as it has to run once by itself. It can't be repeated: the code of the issuer can only be used once
   const { data, error } = useQuery({
@@ -340,7 +353,7 @@ export function AuthorizationResponse({ url, onClose }: { url: string; onClose: 
     if (data) queryClient.invalidateQueries({ queryKey: ['credentials'] })
   }, [data, queryClient])
 
-  if (data) return <Result result={data} onClose={onClose} />
+  if (data) return <Result result={data} onIssued={onIssued} onClose={onClose} />
   return (
     <Sheet title={error ? 'Not added' : 'Adding to your wallet'} onClose={onClose} busy={!error}>
       {error ? (
@@ -363,13 +376,18 @@ function Result(props: {
   /** Whether the user confirmed a transaction with it. */
   confirmed?: boolean
   result: Exclude<ApproveResult, { type: 'authorization' | 'presentation_required' }>
+  onIssued?: (response: DcApiIssuanceResponse) => void
   onClose: (shared?: boolean) => void
 }) {
-  const { verifier, confirmed = false, result, onClose } = props
+  const { verifier, confirmed = false, result, onIssued, onClose } = props
   const colors = useColors()
   const redirectUri = result.type === 'presentation' ? result.redirectUri : undefined
   const deferred = result.type === 'offer' ? result.deferred : []
   const waiting = result.type === 'offer' && result.credentials.length === 0
+  const issued = result.type === 'offer' ? result.response : undefined
+  useEffect(() => {
+    if (issued) onIssued?.(issued)
+  }, [issued, onIssued])
 
   return (
     <Sheet

@@ -2,7 +2,7 @@ import Constants from 'expo-constants'
 import LogOut from 'lucide-react-native/icons/log-out'
 import { View } from 'react-native'
 import { auth, WALLET_URL } from './api.ts'
-import { unregisterCredentials } from './dc-api.ts'
+import { unregisterWallet } from './dc-api.ts'
 import { OwnSettings } from './own-settings.tsx'
 import { Button, Link, Panel, Row, Text } from './ui.tsx'
 import { useNewerBuild } from './update.tsx'
@@ -47,7 +47,7 @@ export function Settings() {
           variant="secondary"
           icon={LogOut}
           onPress={async () => {
-            await unregisterCredentials()
+            await unregisterWallet()
             await auth.signOut()
           }}
         >
