@@ -6,7 +6,7 @@ import { type AppOptions, createApp } from './app.ts'
 import type { Auth } from './auth.ts'
 import { type CatalogCache, parseCatalogs } from './catalog.ts'
 import { openDatabase } from './db.ts'
-import { createOwnListCache } from './own-lists.ts'
+import { createOwnListCache, createOwnTrust, createTurns } from './own-lists.ts'
 import { checkSettings, PRESETS } from './own-settings.ts'
 import { createRateLimits } from './rate-limits.ts'
 import { credential, type Database, trustList, user, walletSettings } from './schema.ts'
@@ -442,6 +442,28 @@ test('can only be changed as often as the server allows', async () => {
   expect(statuses.slice(0, 60)).toEqual(Array(60).fill(200))
   expect(statuses.at(-1)).toBe(429)
   expect(await call('bob', 'PATCH', '/settings', { clientId: 'mine' })).toMatchObject({ status: 200 })
+})
+
+test('check one party at a time for each user, as filled lists make that slow', async () => {
+  const running: Record<string, number> = { alice: 0, bob: 0 }
+  let most = 0
+  let together = false
+  const inTurn = createTurns()
+  const evaluate = (userId: User, path: string) =>
+    createOwnTrust({
+      ...{ db, userId, inTurn, serverLists: [], ownLists: [`access=https://own.example/${path}`] },
+      fetch: async () => {
+        most = Math.max(most, ++(running[userId] as number))
+        together ||= Object.values(running).every((count) => count > 0)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        running[userId] = (running[userId] as number) - 1
+        throw new Error('Offline')
+      },
+    }).evaluate({ role: 'access', x5c: ['not a certificate'] })
+  const all = [evaluate('alice', 'a'), evaluate('alice', 'b'), evaluate('alice', 'c'), evaluate('bob', 'a')]
+  expect(await Promise.all(all)).toMatchObject(all.map(() => ({ trusted: false })))
+  expect(most).toBe(1)
+  expect(together).toBe(true)
 })
 
 test('are deleted with the user', async () => {

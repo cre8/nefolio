@@ -1,5 +1,5 @@
 import type { RegistrationResponseJSON } from '@simplewebauthn/server'
-import type { PresentationRequest, PresentationSelection, Signer } from '@wallet/core'
+import { checkMistakesAllowed, type PresentationRequest, type PresentationSelection, type Signer } from '@wallet/core'
 import { createSigner } from '@wallet/core/signer'
 import { webCrypto } from '@wallet/core/webcrypto'
 import type { AndroidApp } from './android.ts'
@@ -39,10 +39,12 @@ export interface LocalSignerOptions {
   vault: KeyVault
   webUrl: string
   android?: AndroidApp
+  /** Do something wrong in a presentation when the user chose and confirmed that, to test a verifier. */
+  allowMistakes?: boolean
 }
 
 /** Signs in this process, with the keys and passkeys in `db`. */
-export function createLocalSigners({ db, vault, webUrl, android }: LocalSignerOptions) {
+export function createLocalSigners({ db, vault, webUrl, android, allowMistakes }: LocalSignerOptions) {
   return (userId: string): UserSigner => {
     const own = { db, webUrl, android, userId }
     const confirmations = createConfirmations(own)
@@ -51,8 +53,13 @@ export function createLocalSigners({ db, vault, webUrl, android }: LocalSignerOp
         keys: createKeyStore(vault, userId),
         crypto: webCrypto,
         verifyConfirmation: confirmations.verify,
+        allowMistakes,
       }),
-      startConfirmation: confirmations.start,
+      async startConfirmation(request, selection) {
+        // Before the user is asked for something that is then refused
+        checkMistakesAllowed(selection.mistake, allowMistakes)
+        return confirmations.start(request, selection)
+      },
       passkeys: createPasskeys(own),
       deletion: createDeletion(own),
     }

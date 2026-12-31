@@ -1,6 +1,7 @@
 import type { D1Database } from '@cloudflare/workers-types'
 import * as Sentry from '@sentry/cloudflare'
 import { setGlobalConfig } from '@wallet/core'
+import type { ProviderCache } from '@wallet/core/provider'
 import { MONITORING_OPTIONS } from '@wallet/monitoring'
 import { drizzle } from 'drizzle-orm/d1'
 import { createAndroidApp } from './android.ts'
@@ -23,6 +24,7 @@ export interface Env {
   REQUIRE_TRUSTED_VERIFIERS: string
   CLIENT_ID: string
   ALLOW_OWN_SETTINGS: string
+  ALLOW_MISTAKES: string
   ANDROID_CERT_SHA256: string
   COMMIT: string
   SENTRY_DSN: string
@@ -32,6 +34,7 @@ const TIMEOUT_MS = 15_000
 
 const catalogCache: CatalogCache = new Map()
 const limits = createRateLimits()
+const providerCache: ProviderCache = {}
 
 /** Cloudflare itself blocks requests from a deployed Worker to internal addresses, so only https is left to check. */
 const publicFetch = (async (url: string | URL, init?: RequestInit) => {
@@ -65,10 +68,12 @@ const worker = {
       requireTrustedVerifiers: env.REQUIRE_TRUSTED_VERIFIERS === 'true',
       // So that a typo doesn't allow what the operator wanted to forbid
       forbidOwnSettings: env.ALLOW_OWN_SETTINGS !== 'true',
+      allowMistakes: env.ALLOW_MISTAKES === 'true',
       trustLists: parseTrustLists(env.TRUST_LISTS),
       catalogs: parseCatalogs(env.CATALOGS),
       catalogCache,
       limits,
+      providerCache,
       // Cloudflare sets it, whatever the client sends
       clientAddress: ({ headers }) => headers.get('cf-connecting-ip') ?? undefined,
       // A request only gets here through a host name of this Worker, so the origin can be trusted

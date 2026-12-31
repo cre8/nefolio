@@ -3,8 +3,12 @@ import { DELETION_EFFECTS, isSignedOut, passkeyHint, SIGNED_OUT, unwrap } from '
 import { Fingerprint, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { api, auth } from './api.ts'
+import { signOut } from './notifications.tsx'
 import { confirm } from './passkeys.tsx'
 import { Button, ErrorMessage, Panel, Sheet } from './ui.tsx'
+
+/** Whether a wallet was just deleted here, for the start page. */
+export const lastDeletion = { done: false }
 
 export function DeleteWallet() {
   const [open, setOpen] = useState(false)
@@ -23,7 +27,7 @@ function DeleteSheet({ onClose }: { onClose: () => void }) {
   const queryClient = useQueryClient()
   /** The session is gone already. This removes its cookie, and shows the start page. */
   const leave = async () => {
-    await auth.signOut().catch(() => {})
+    await signOut().catch(() => {})
     auth.$store.notify('$sessionSignal')
     queryClient.clear()
   }
@@ -32,6 +36,7 @@ function DeleteSheet({ onClose }: { onClose: () => void }) {
       const options = await unwrap(api.wallet.deletion.$post())
       const confirmation = await confirm(options)
       await unwrap<unknown>(api.wallet.delete.$post({ json: { confirmation } }))
+      lastDeletion.done = true
       await forgetPasskeys(options)
       await leave()
     },

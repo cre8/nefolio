@@ -1,11 +1,13 @@
 import type { EncryptedValue, KeyVault } from './key-vault.ts'
 
-/** What gives access to an issuer, as paths in the JSON of a row. A new field that does has to be added here. */
+/** What gives access to an issuer or a browser, as paths in the JSON of a row. A new field that does has to be added here. */
 const SECRETS = {
   credential: [['refresh', 'token']],
   deferred_credential: [['accessToken'], ['refreshToken']],
   // The grants of an offer have the pre-authorized code and the state at the issuer
   pending_request: [['offer', 'grants'], ['pkceCodeVerifier']],
+  // Whoever has the address can try to send to the browser
+  push_subscription: [['endpoint'], ['keys']],
 }
 
 type Json = Record<string, unknown>

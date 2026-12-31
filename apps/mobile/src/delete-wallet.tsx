@@ -9,6 +9,9 @@ import { reportError } from './monitoring.ts'
 import { queryClient } from './query-client.ts'
 import { Button, ErrorMessage, Panel, Row, Sheet, Text } from './ui.tsx'
 
+/** Whether a wallet was just deleted here, for the start page. */
+export const lastDeletion = { done: false }
+
 export function DeleteWallet() {
   const [open, setOpen] = useState(false)
   return (
@@ -31,6 +34,7 @@ function DeleteSheet({ onClose }: { onClose: () => void }) {
   const remove = useMutation({
     mutationFn: async () => {
       await deleteWallet()
+      lastDeletion.done = true
       await leave()
     },
     // A part can be deleted already

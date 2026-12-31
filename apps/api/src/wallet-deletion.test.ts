@@ -8,9 +8,20 @@ import { createAuth } from './auth.ts'
 import { openDatabase } from './db.ts'
 import { createKeyVault } from './key-vault.ts'
 import { createOwnListCache } from './own-lists.ts'
+import { createPushReceiver } from './push-receiver.ts'
 import { createRemoteSigners } from './remote-signer.ts'
 import * as schema from './schema.ts'
-import { type Database, holderKey, lease, passkey, protocolLog, trustList, user, verification } from './schema.ts'
+import {
+  backgroundTask,
+  type Database,
+  holderKey,
+  lease,
+  passkey,
+  protocolLog,
+  trustList,
+  user,
+  verification,
+} from './schema.ts'
 import { createSignerApp, UNUSED_DAYS } from './signer-app.ts'
 import { createLocalSigners, type Signers } from './signers.ts'
 import { createSoftwarePasskey } from './software-passkey.ts'
@@ -58,7 +69,7 @@ async function start(separate: boolean) {
   })
   parties.settings.refreshTokens = true
   app = createApp({
-    ...{ db, signers, webUrl: origin, trustLists: [], reportError: (error) => reported.push(error) },
+    ...{ db, signers, webUrl: origin, trustLists: [], pushKey: 'key', reportError: (error) => reported.push(error) },
     auth: createAuth({
       ...{ db, secret: 'x'.repeat(32), webUrl: origin },
       enroll: separate ? remote.enroll : undefined,
@@ -168,6 +179,9 @@ describe.each([
       parties.settings.deferSeconds = undefined
       await call('POST', '/requests', { input: parties.createOffer() })
       await db.insert(lease).values({ name: 'old', userId, expiresAt: 0 })
+      await db.insert(backgroundTask).values({ type: 'renewal', userId, id: 'credential' })
+      const subscription = await createPushReceiver(`https://push.example/${userId}`)
+      expect(await call('POST', '/push/subscriptions', subscription.subscription)).toMatchObject({ status: 204 })
       await call('POST', '/passkeys/registration', { name: 'x' })
       const { id } = (await call('POST', '/requests', { input: parties.createPresentationRequest().url })).body
       await call('POST', `/requests/${id}/confirmation`, {})

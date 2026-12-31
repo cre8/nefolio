@@ -128,9 +128,14 @@ export function createConfirmations(options: ConfirmationOptions) {
  * The selection is hashed as the client sent it, as JSON. There one id, a list with it and a longer list all differ, so a
  * confirmation is only for exactly these credentials.
  */
-function presentationOf(request: PresentationRequest, { selection, choices }: PresentationSelection): ConfirmedAction {
+function presentationOf(
+  request: PresentationRequest,
+  { selection, choices, mistake }: PresentationSelection
+): ConfirmedAction {
   const selected = Object.entries(selection ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))
-  return { type: 'presentation', id: request.id, details: [request, selected, choices ?? []] }
+  // Only when there is one, so that a confirmation without a mistake is what it always was
+  const details = [request, selected, choices ?? [], ...(mistake ? [mistake] : [])]
+  return { type: 'presentation', id: request.id, details }
 }
 
 export const notConfirmed = (cause?: unknown) =>

@@ -1,4 +1,4 @@
-import { WalletError, type WalletErrorCode } from '@wallet/core'
+import { type PresentationMistake, WalletError, type WalletErrorCode } from '@wallet/core'
 import { and, eq } from 'drizzle-orm'
 import { fromBase64, toBase64 } from './base64.ts'
 import type { ConfirmationOptions } from './confirmation.ts'
@@ -59,13 +59,16 @@ export function createRemoteSigners({ url, token, fetch = globalThis.fetch, ...o
         signForIssuance: async (keyId, data) =>
           fromBase64(await call<string>(userId, { method: 'signForIssuance', keyId, data: toBase64(data) })),
         async approve(request, selection, confirmation) {
-          const approvalId = await call<string>(userId, {
+          const approval = await call<string | { id: string; mistake: PresentationMistake }>(userId, {
             method: 'approve',
             request: request as never,
             selection,
             confirmation,
           })
+          const { id: approvalId, mistake } =
+            typeof approval === 'string' ? { id: approval, mistake: undefined } : approval
           return {
+            mistake,
             present: (copy) => call(userId, { method: 'present', approvalId, copy: copy as never }),
             respond: (copies) => call(userId, { method: 'respond', approvalId, copies: copies as never }),
           }

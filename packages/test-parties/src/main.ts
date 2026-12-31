@@ -23,6 +23,12 @@ const parties = await createTestParties({
     if (!response.ok) throw new Error(`Could not get the certificate of the wallet provider: ${response.status}`)
     return [await response.text()]
   },
+  loadStatusList: async (uri) => {
+    // The address comes from the attestation, which was verified before
+    const response = await fetch(uri)
+    if (!response.ok) throw new Error(`Could not get the status list of the wallet provider: ${response.status}`)
+    return response.text()
+  },
 })
 parties.settings.refreshTokens = true
 parties.settings.encryption = 'supported'
@@ -68,6 +74,7 @@ parties.app
         post: c.req.query('post') !== undefined,
         dcqlQuery: c.req.query('multiple') !== undefined ? withMultiple(accepted) : accepted,
         transactionData: transactions.length > 0 ? transactions : undefined,
+        careless: c.req.query('careless') !== undefined,
       }).url
     )
   })
@@ -155,7 +162,7 @@ serve({ fetch: parties.app.fetch, port }, () => {
     `Credential offer:      curl http://localhost:${port}/offer   (?tx_code=1234 for a code, ?signin to sign in at the issuer, ?attested to require a key attestation, ?unbound for a credential without a key, ?card for a payment card, ?deferred=60 to issue it a minute later)`
   )
   console.log(
-    `Presentation request:  curl http://localhost:${port}/request   (?signed for a signed request, ?post for one that the wallet asks for with POST, ?signed&overask to ask for more than registered, ?signed&payment to confirm a payment, ?signed&payment&card to do it with the payment card, ?signed&login&card for a login that the card is not for, ?multiple to allow several credentials, ?unbound to accept credentials without a key)`
+    `Presentation request:  curl http://localhost:${port}/request   (?signed for a signed request, ?post for one that the wallet asks for with POST, ?signed&overask to ask for more than registered, ?signed&payment to confirm a payment, ?signed&payment&card to do it with the payment card, ?signed&login&card for a login that the card is not for, ?multiple to allow several credentials, ?unbound to accept credentials without a key, ?careless for a verifier that accepts everything)`
   )
   console.log(`Website that uses both:  http://localhost:${port}/`)
   console.log('Add format=mdoc to either for an mdoc instead of an SD-JWT VC')

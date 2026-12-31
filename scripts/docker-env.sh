@@ -15,7 +15,7 @@ WEB_URL=${1:-http://localhost:8480}
 AUTH_SECRET=$(secret)
 SIGNER_TOKEN=$(secret)
 
-# These encrypt the private keys. Keep a copy: all keys are lost without them, and they can't be replaced
+# These encrypt the private keys, and that of the wallet also the tokens for issuers. Keep a copy: all keys are lost without them, and they can't be replaced
 WALLET_KEY_ENCRYPTION_SECRET=$(secret)
 SIGNER_KEY_ENCRYPTION_SECRET=$(secret)
 
@@ -24,7 +24,11 @@ SIGNER_KEY_ENCRYPTION_SECRET=$(secret)
 # CATALOGS=
 # REQUIRE_TRUSTED_VERIFIERS=true
 # ALLOW_OWN_SETTINGS=false
+# ALLOW_MISTAKES=false
 # SENTRY_DSN=
+# ABANDONED_WALLET_DAYS=
+# ABANDONED_EMPTY_WALLET_DAYS=
+# VAPID_PRIVATE_KEY=
 # TRUSTED_PROXIES=1
 END
 echo "Created .env. Keep a copy of it in a safe place"

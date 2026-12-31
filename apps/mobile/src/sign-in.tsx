@@ -1,15 +1,22 @@
 import { useMutation } from '@tanstack/react-query'
+import { passkeyHint, WALLET_DELETED } from '@wallet/client'
 import Fingerprint from 'lucide-react-native/icons/fingerprint-pattern'
 import { useState } from 'react'
 import { Image, KeyboardAvoidingView, ScrollView, StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { signIn, signUp } from './api.ts'
-import { Button, ErrorMessage, Field, Row, Text } from './ui.tsx'
+import { signIn, signUp, WALLET_URL } from './api.ts'
+import { lastDeletion } from './delete-wallet.tsx'
+import { Button, ErrorMessage, Field, Panel, Row, Text } from './ui.tsx'
 
 export function SignIn() {
   const insets = useSafeAreaInsets()
   const [name, setName] = useState('')
-  const enter = useMutation({ mutationFn: (create: boolean) => (create ? signUp(name.trim()) : signIn()) })
+  const enter = useMutation({
+    mutationFn: async (create: boolean) => {
+      await (create ? signUp(name.trim()) : signIn())
+      lastDeletion.done = false
+    },
+  })
 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
@@ -27,6 +34,14 @@ export function SignIn() {
           </Text>
         </View>
         <View style={{ gap: 16 }}>
+          {lastDeletion.done && (
+            <Panel>
+              <Text weight="600">{WALLET_DELETED}</Text>
+              <Text size="sm" color="muted">
+                {passkeyHint(new URL(WALLET_URL).hostname)}
+              </Text>
+            </Panel>
+          )}
           <Row>
             <Button icon={Fingerprint} disabled={enter.isPending} onPress={() => enter.mutate(false)}>
               Open my wallet

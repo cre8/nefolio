@@ -1,6 +1,6 @@
 import { DEFAULT_CLIENT_ID, type TrustLists, WalletError, type WalletOptions } from '@wallet/core'
 import { type CatalogCache, createCatalogs, forgetOwnCatalogs, type parseCatalogs } from './catalog.ts'
-import { createOwnListCache, createOwnTrust } from './own-lists.ts'
+import { createOwnListCache, createOwnTrust, createTurns } from './own-lists.ts'
 import {
   checkSettings,
   createSettingsStore,
@@ -45,10 +45,15 @@ export interface SettingsView {
 export function createSetups(options: {
   db: Database
   fetch: WalletOptions['fetch']
+  /** The URLs of the trust lists. Without any, nobody is trusted. */
   trustLists: string[]
+  /** The lists of credentials that users can pick from. Without any, there is nothing to pick. */
   catalogs?: ReturnType<typeof parseCatalogs>
+  /** Set when an app only lives for one request. */
   catalogCache?: CatalogCache
+  /** Refuse verifiers that are not on a trust list, instead of leaving it to the user. */
   requireTrustedVerifiers?: boolean
+  /** The `client_id` at issuers where the user signs in, for those that only accept registered clients. */
   clientId?: string
   /** Ignore what users changed, and don't let them change anything. */
   forbidOwnSettings?: boolean
@@ -61,6 +66,7 @@ export function createSetups(options: {
     trust: createTrust({ db, urls: trustLists, fetch }),
     catalogs: createCatalogs({ sources: catalogs, cache, fetch }),
   }
+  const inTurn = createTurns()
   const remaining = <T>(all: T[], own: OwnSources | undefined) => (own?.mode === 'replace' ? [] : all)
 
   return async (userId: string): Promise<Setup> => {
@@ -81,7 +87,7 @@ export function createSetups(options: {
     const ownCatalogs = own.catalogs !== undefined || own.trustLists !== undefined
 
     return {
-      trust: own.trustLists ? createOwnTrust({ db, userId, serverLists, ownLists, fetch }) : server.trust,
+      trust: own.trustLists ? createOwnTrust({ db, userId, serverLists, ownLists, fetch, inTurn }) : server.trust,
       catalogs: ownCatalogs
         ? createCatalogs({
             sources: remaining(catalogs, own.catalogs),

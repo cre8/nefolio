@@ -55,7 +55,12 @@ export default defineConfig(({ mode }) => ({
         ],
       },
       // Only the app itself is cached. Credentials stay on the server
-      workbox: { navigateFallbackDenylist: [/^\/(api|\.well-known)\//], sourcemap: false },
+      workbox: {
+        navigateFallbackDenylist: [/^\/(api|\.well-known)\//],
+        // Shows the messages of `web-push.ts` in the API
+        importScripts: ['push.js'],
+        sourcemap: false,
+      },
     }),
     uploadSourceMaps &&
       sentryVitePlugin({

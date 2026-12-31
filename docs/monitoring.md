@@ -27,7 +27,8 @@ for the build.
 
 ## What is reported
 
-- **Server**: errors that a client sees as `server_error`. Not when an issuer or verifier does something wrong, as that is
+- **Server**: errors that a client sees as `server_error`, and what fails unexpectedly in what it does without a client, such as
+  the clean-up. Not when an issuer or verifier does something wrong, as that is
   what this wallet is there to show.
 - **Web app and Android app**: crashes and mistakes in the code. Not when there is no connection, or when the user cancels.
 - **Android app**: also crashes of the native part, before JavaScript starts and on the screen of the Digital Credentials API.

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { openDatabase } from './db.ts'
-import { createDatabaseCheck, createHealthCheck } from './health.ts'
+import { createDatabaseCheck, createHealthCheck, createWriteCheck } from './health.ts'
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -42,4 +42,13 @@ test('notices a database that can not be used', async () => {
   db.$client.close()
   vi.advanceTimersByTime(5000)
   expect(await isHealthy()).toBe(false)
+})
+
+test('notices a database that can only be read', async () => {
+  const db = await openDatabase(':memory:')
+  const [canRead, canWrite] = [createDatabaseCheck(db), createWriteCheck(db)]
+  expect(await Promise.all([canRead(), canWrite()])).toEqual([true, true])
+  await db.run('PRAGMA query_only = ON')
+  vi.advanceTimersByTime(5000)
+  expect(await Promise.all([canRead(), canWrite()])).toEqual([true, false])
 })
