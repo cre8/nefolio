@@ -226,7 +226,8 @@ export class TrustLists implements TrustPolicy {
       state.error = error instanceof Error ? (error.message.split('\n')[0] ?? '') : String(error)
       // All that `fetch` says
       if (state.error === 'fetch failed') state.error = 'The server could not be reached'
-      console.warn(`Could not load the trust list ${url}: ${state.error}`)
+      // The user sees it in the settings. The address is theirs, and can have a secret
+      if (!this.isOwn(url)) console.warn(`Could not load the trust list ${url}: ${state.error}`)
     }
     await cache.put(state)
     return state

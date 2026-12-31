@@ -225,6 +225,8 @@ test('say when a list can not be loaded, and load it again after a change', asyn
   expect(states[0]).toMatchObject({ own: false, list: { role: 'pid' } })
   expect(states[3]).toMatchObject({ url, own: true, error: 'The server returned status 404' })
   expect((await call('bob', 'GET', '/trust-lists')).body).toHaveLength(3)
+  // Its address can have a secret
+  expect(console.warn).not.toHaveBeenCalled()
 
   served[url] = async () => other.app.request('/trust/access.jwt')
   await change('alice', add(url))

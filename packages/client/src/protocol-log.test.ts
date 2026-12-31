@@ -64,3 +64,9 @@ test('finds the log of an error', async () => {
   expect(logIdOf(new Error('x'))).toBeUndefined()
   expect(logIdOf(null)).toBeUndefined()
 })
+
+test('says which settings the user had changed', () => {
+  const [usual, changed] = describeLog([part([]), { ...part([]), setup: ['No trust lists', 'Client ID mine'] }])
+  expect(usual?.setup).toBeUndefined()
+  expect(changed?.setup).toBe('Your settings: No trust lists · Client ID mine')
+})

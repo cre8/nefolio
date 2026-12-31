@@ -95,7 +95,9 @@ test('uses the settings of each user on Cloudflare, where every request has an a
   expect((await bob('GET', '/settings')).body).toMatchObject({ allowed: true, own: {} })
   expect((await bob('GET', '/trust-lists')).body).toHaveLength(3)
 
-  env.ALLOW_OWN_SETTINGS = 'false'
-  expect(await trusts(alice)).toBe(false)
+  for (const value of ['0', 'false']) {
+    env.ALLOW_OWN_SETTINGS = value
+    expect(await trusts(alice)).toBe(false)
+  }
   expect(await alice('PATCH', '/settings', { clientId: 'mine' })).toMatchObject({ status: 422 })
 })

@@ -63,7 +63,8 @@ const worker = {
       sentryDsn: env.SENTRY_DSN,
       reportError: Sentry.captureException,
       requireTrustedVerifiers: env.REQUIRE_TRUSTED_VERIFIERS === 'true',
-      forbidOwnSettings: env.ALLOW_OWN_SETTINGS === 'false',
+      // So that a typo doesn't allow what the operator wanted to forbid
+      forbidOwnSettings: env.ALLOW_OWN_SETTINGS !== 'true',
       trustLists: parseTrustLists(env.TRUST_LISTS),
       catalogs: parseCatalogs(env.CATALOGS),
       catalogCache,
