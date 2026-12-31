@@ -15,3 +15,10 @@ export async function openDatabase(url: string, { timeout = BUSY_TIMEOUT_MS } = 
   await migrate(db, { migrationsFolder: fileURLToPath(new URL('../drizzle', import.meta.url)) })
   return db
 }
+
+/** For a command next to the server. It changes nothing, also not the schema. Don't use a transaction, as that has its own connection. */
+export async function openToRead(url: string) {
+  const db = drizzle({ connection: { url, timeout: BUSY_TIMEOUT_MS }, schema })
+  await db.run('PRAGMA query_only = on')
+  return db
+}

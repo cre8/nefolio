@@ -1,9 +1,34 @@
 # Monitoring
 
+- [How much it is used](#how-much-it-is-used): a command on the server
+- [Errors](#errors): in Sentry, once you turn it on
+
+## How much it is used
+
+This prints how many wallets and credentials there are:
+
+```bash
+docker compose exec wallet node apps/api/src/stats-main.ts
+```
+
+Without Docker, it is `pnpm --filter @wallet/api stats`. It only reads the database, so the server can go on running, and it sends
+nothing to anyone. It has totals only, without users, issuers or verifiers. It doesn't work with D1 on Cloudflare.
+
+- **Empty** wallets never had a credential or any activity.
+- **Used** is any request of a client that is signed in. The server notes it about once a day, so there is no number for a
+  single day. A new wallet counts as used.
+- **Waiting for the issuer** are credentials that the issuer is still preparing.
+- **Renewals given up** are those that failed too often or that the issuer refused, see
+  [Without a client](protocols.md#without-a-client). The user was told.
+
+Wallets that were deleted are not counted, so the numbers can go down.
+
+## Errors
+
 The server, the web app and the Android app can report errors to [Sentry](https://sentry.io). It is off until `SENTRY_DSN` is
 set, so your own deployment never reports to anyone else. The browser extension doesn't report anything.
 
-## Turn it on
+### Turn it on
 
 1. Create a project in Sentry. Choose the **EU** as the data region when you create the organization, as it can't be changed
    later. One project is enough: the tag `part` is `api`, `web` or `android`.
@@ -25,7 +50,7 @@ The next build of the app uses them. For the server, set `SENTRY_DSN` when you s
 images are built without source maps. On Cloudflare the server doesn't serve the web app, so there `SENTRY_DSN` is also needed
 for the build.
 
-## What is reported
+### What is reported
 
 - **Server**: errors that a client sees as `server_error`, and what fails unexpectedly in what it does without a client, such as
   the clean-up. Not when an issuer or verifier does something wrong, as that is

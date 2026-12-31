@@ -24,6 +24,14 @@ export interface AbandonedWalletOptions {
   reportError?: (error: unknown) => void
 }
 
+/** For a query of `user`: the wallets that never had a credential or any activity. */
+export const isEmpty = (db: Database) =>
+  and(
+    ...[credential, deferredCredential, historyEntry].map((table) =>
+      notExists(db.select({ id: table.id }).from(table).where(eq(table.userId, user.id)))
+    )
+  )
+
 /**
  * Deletes the wallets that nobody used for the time that the operator set. Each one is first marked, in one step with the
  * check that it wasn't used. From then on it can't be used any more, and before that a use keeps it. So nobody can come
@@ -57,14 +65,9 @@ export async function deleteAbandonedWallets(
       .where(and(eq(session.userId, user.id), gte(session.updatedAt, before)))
     return and(lt(user.lastUsedAt, before), notExists(recent))
   }
-  const isEmpty = and(
-    ...[credential, deferredCredential, historyEntry].map((table) =>
-      notExists(db.select({ id: table.id }).from(table).where(eq(table.userId, user.id)))
-    )
-  )
   const abandoned: (SQL | undefined)[] = [
     ...(afterDays === undefined ? [] : [unusedFor(afterDays)]),
-    ...(emptyAfterDays === undefined ? [] : [and(unusedFor(emptyAfterDays), isEmpty)]),
+    ...(emptyAfterDays === undefined ? [] : [and(unusedFor(emptyAfterDays), isEmpty(db))]),
   ]
   const toMark = and(isNull(user.abandonedAt), or(...abandoned))
 
