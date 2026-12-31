@@ -15,12 +15,14 @@ export async function deleteExpiredRequests(
   deleteKey: (owner: string, keyId: string) => Promise<void>
 ): Promise<void> {
   const expired = await db
-    .delete(pendingRequest)
+    .select()
+    .from(pendingRequest)
     .where(lt(pendingRequest.createdAt, Date.now() - DAY_MS))
-    .returning()
   // Without decrypting them, as they are of others
-  for (const { userId: owner, data } of expired) {
+  for (const { id, userId: owner, data } of expired) {
+    // First, as nothing would know of the key any more when that fails
     if (data.type === 'authorization') await deleteKey(owner, data.key.keyId)
+    await db.delete(pendingRequest).where(and(eq(pendingRequest.userId, owner), eq(pendingRequest.id, id)))
   }
 }
 
@@ -30,7 +32,9 @@ export function createStores(
   userId: string,
   vault: KeyVault,
   /** Also for keys of others, as what expired is cleaned up for all users at once. */
-  deleteKey = (owner: string, keyId: string) => vault.deleteHolderKey(owner, keyId)
+  deleteKey = (owner: string, keyId: string) => vault.deleteHolderKey(owner, keyId),
+  /** Whether saving a request deletes those of all users that expired. */
+  { cleanUp = true } = {}
 ): { storage: WalletStorage; keys: KeyStore } {
   const ownCredential = (id: string) => and(eq(credential.userId, userId), eq(credential.id, id))
 
@@ -168,7 +172,7 @@ export function createStores(
       },
       async saveRequest(plain) {
         const data = await secrets.request.seal(plain.id, plain)
-        await deleteExpiredRequests(db, deleteKey)
+        if (cleanUp) await deleteExpiredRequests(db, deleteKey)
         await db.insert(pendingRequest).values({ id: data.id, userId, data, createdAt: data.createdAt })
       },
       async takeRequest(id) {

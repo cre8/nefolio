@@ -12,6 +12,11 @@ const UNDERSTOOD_CRITICAL_EXTENSIONS = new Set([
   '2.5.29.37', // extended key usage
 ])
 
+/** Each certificate is checked with each anchor, and the party chooses how many it sends. Usually these are two or three. */
+const MAX_CHAIN_LENGTH = 10
+/** After reading so many certificates, others get their turn. A list can have hundreds, and reading one takes a third of a millisecond. */
+const READ_AT_ONCE = 50
+
 const isValid = ({ notBefore, notAfter, extensions }: Certificate, now: Date) =>
   notBefore <= now &&
   now <= notAfter &&
@@ -55,16 +60,18 @@ export async function findTrustPath<Anchor extends { certificate: string }>(opti
   now?: Date
 }): Promise<{ anchor: Anchor; path: ChainLink[] } | undefined> {
   const { x5c, crypto, now = new Date() } = options
+  if (x5c.length > MAX_CHAIN_LENGTH) return undefined
   const chain = x5c.map((certificate) => parseCertificate(certificate))
-  const anchors = options.anchors.flatMap((anchor) => {
+  const anchors: { anchor: Anchor; certificate: Certificate; der: string }[] = []
+  for (const [index, anchor] of options.anchors.entries()) {
+    if (index > 0 && index % READ_AT_ONCE === 0) await new Promise((resolve) => setTimeout(resolve))
     try {
       const certificate = parseCertificate(anchor.certificate)
-      return isValid(certificate, now) ? [{ anchor, certificate, der: base64.encode(certificate.der) }] : []
+      if (isValid(certificate, now)) anchors.push({ anchor, certificate, der: base64.encode(certificate.der) })
     } catch {
       // One certificate that can't be read should not make the rest of the list useless
-      return []
     }
-  })
+  }
   const verifier = createSignatureVerifier(crypto)
   /** The first certificates of the chain. Each was issued by the next one. */
   const pathTo = (length: number): ChainLink[] =>

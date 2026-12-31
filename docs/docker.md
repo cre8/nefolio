@@ -48,11 +48,15 @@ in front of it, such as a CDN, set `TRUSTED_PROXIES` in `.env` to how many there
 it is too high, clients can choose their address, and when it is too low, all of them share one. They also share one when
 Docker hides who connects, as it can with IPv6 or when it runs without root.
 
+The proxy next to the wallet also has to trust the one in front of it. Otherwise it replaces the header, and the wallet only sees
+the address of the CDN. For Caddy that is `trusted_proxies`, which needs a Caddyfile in place of the command in `compose.yaml`,
+and for Traefik `forwardedHeaders.trustedIPs`.
+
 ## Health and restarts
 
 - `/api/health` is for monitoring. It answers with 503 when the database or the signer can't be used, and the log says why. The
-  result is kept for five seconds.
-- `/api/health/live` leaves out the signer, and the health check of the wallet container uses it. A restart of the wallet
+  result is kept for five seconds. It also writes to the database of the wallet, so it notices a full disk there.
+- `/api/health/live` leaves out the signer and only reads, and the health check of the wallet container uses it. A restart of the wallet
   doesn't bring the signer back, but would interrupt what users do. Without the signer they can still see their credentials.
 - Docker only shows that a container is unhealthy, and doesn't restart it. Podman can, with `--health-on-failure`. Both
   start one again that exits.
@@ -64,19 +68,26 @@ Docker hides who connects, as it can with IPv6 or when it runs without root.
 
 They are in memory, so a restart resets them. A client that reaches one gets the status 429 and `Retry-After`.
 
-| For each              | At once | Then per minute | What                                                                                                                                                                |
-| --------------------- | ------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| User                  | 1000    | 600             | All requests of a wallet                                                                                                                                            |
-| User                  | 60      | 60              | Receiving and approving requests, changing the settings, turning on notifications, and checking the trust lists again                                               |
-| User                  | 300     | 120             | Renewing credentials, asking whether they were revoked, showing the trust lists, and with own trust lists or catalogs each catalog, image and issuer that is loaded |
-| Address (IPv6: a /64) | 60      | 1               | Starting to create a wallet                                                                                                                                         |
+| For each              | At once | Then per minute | What                                                                                                                                                                  |
+| --------------------- | ------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| User                  | 1000    | 600             | All requests of a wallet                                                                                                                                              |
+| User                  | 60      | 60              | Receiving and approving requests, changing the settings, turning on notifications, checking the trust lists again, checking a status by hand, and deleting the wallet |
+| User                  | 200     | 200             | The images of the credentials                                                                                                                                         |
+| User                  | 300     | 120             | Renewing credentials, asking whether they were revoked, showing the trust lists, and with own trust lists or catalogs each catalog, image and issuer that is loaded   |
+| Address (IPv6: a /64) | 300     | 120             | The status list of the wallet provider, for issuers                                                                                                                   |
+| Address (IPv6: a /64) | 60      | 1               | Starting to create a wallet                                                                                                                                           |
 
 Signing in has the limits of Better Auth. A request can have up to 1 MB. What the wallet loads from others is limited too: 2 MB
-for metadata, catalogs and web pages, 5 MB for an image, 10 MB for a trust list, and at most that for anything else. For what
-users choose themselves it is 512 KB for a trust list and 256 KB for a catalog.
+for metadata, catalogs and web pages, 5 MB for an image or 512 KB when the issuer gave a hash for it, 10 MB for a trust list, and at most that for anything else. For
+what users choose themselves it is 512 KB and 100 certificates for a trust list, and 256 KB for a catalog. With own trust
+lists, the server checks one party at a time for each user.
 
 Users can change the trust lists, the client ID and the catalogs for their own wallet. `ALLOW_OWN_SETTINGS=false` turns that off,
 see [Settings of a wallet](protocols.md#settings-of-a-wallet).
+
+They can also let the wallet do something wrong in a request, to [test an issuer or a verifier](testing.md#deliberate-mistakes).
+`ALLOW_MISTAKES=false` turns that off. The wallet and the signer both need it, as `compose.yaml` does it: the signer decides for
+itself what it signs.
 
 ## Notifications
 
@@ -94,28 +105,42 @@ but can't read it. The address that a browser gives to the server is stored like
 
 ## Update and back up
 
-```bash
-docker compose pull
-docker compose up -d
-```
+In this order, as the new version changes the databases when it starts, and there is no way back then:
+
+1. Stop both containers with `docker compose stop`, and back up the volumes `nefolio_wallet-data` and `nefolio_signer-data`. They
+   belong together. Keep `.env` somewhere else than the backups.
+2. Download `compose.yaml` [again](#start-it), as it can have new settings.
+3. Check the settings in `.env`. New are `TRUSTED_PROXIES`, without which all users share the [limits](#limits) of the proxy, and
+   `ALLOW_MISTAKES=false`, if you don't want the [deliberate mistakes](testing.md#deliberate-mistakes).
+4. Get the new images, and start both together:
+
+   ```bash
+   docker compose pull
+   docker compose up -d
+   ```
+
+Without Compose, such as with Podman, change the settings of both containers yourself before the update. The wallet also needs 60
+seconds to stop: `StopTimeout=60` in a Quadlet, or `--stop-timeout 60` for `podman run`. The time given to `podman stop` doesn't
+count when `AutoUpdate` restarts it.
 
 A merge to `main` publishes new images once the tests passed. With this `compose.yaml` your server only takes them when you run
 these commands. <https://nefolio.eudi-wallet.dev> runs them with Podman and `AutoUpdate=registry` instead, so there each merge
-is live within about an hour, with only the nightly backup before it.
+is live within about an hour, with only the nightly backup before it. What an update needs has to be done there before the merge.
 
 The wallet and the signer have to be of the same version, as `docker compose pull` gets them. While only one of them is updated,
-sharing can fail.
+sharing can fail. A signer from before the deliberate mistakes makes none, and the wallet then says so.
 
-Now and then `compose.yaml` changes too, for example for a new setting, so download it again when something is missing. Without
-`TRUSTED_PROXIES` all users share the [limits](#limits) of the proxy, for example for new wallets. A server that doesn't use
-`compose.yaml`, such as with Podman, needs this setting before the update. For another version, set `NEFOLIO_VERSION` in `.env` to the commit, such as `1a2b3c4`, as the settings of the wallet show it.
+After the update that brought renewals [without a client](protocols.md#without-a-client), all wallets count as just used. So the
+server also renews the credentials of those that nobody opens, for up to 30 days.
+
+For another version, set `NEFOLIO_VERSION` in `.env` to the commit, such as `1a2b3c4`, as the settings of the wallet show it.
 Don't go back to a version from before a change to the database, as it is only ever migrated forward, or to one from before the
 tokens were encrypted, as it can't read them.
 
 With your own code, it is `git pull` and `COMMIT=$(git rev-parse HEAD) docker compose up -d --build`.
 
-Back up the volumes `nefolio_wallet-data` and `nefolio_signer-data` at the same time, while the containers are stopped, and
-keep `.env` somewhere else than the backups. `docker compose down -v` **deletes both volumes**, and with them all wallets.
+A program that copies a database while the server runs blocks it. The server waits for up to five seconds, and what it wanted to
+save fails after that. `docker compose down -v` **deletes both volumes**, and with them all wallets.
 
 ## Deleting a wallet
 
@@ -131,8 +156,16 @@ This stays:
 - **Backups.** They are not changed, so a wallet is in them until you delete them. When you restore one, the wallet is back.
   Restore the wallet and the signer from the same time.
 - **The database files.** SQLite marks the space as free and uses it again later. Until then a copy of the file can still have
-  what was deleted. To clean it, stop both containers and run `VACUUM` on each database. On Cloudflare, Time Travel of D1 has
-  the old state for a while.
+  what was deleted. To clean it, stop both containers and write the files anew. On Cloudflare, Time Travel of D1 has the old
+  state for a while.
+
+  ```bash
+  docker compose stop
+  docker compose run --rm --no-deps wallet node -e "new (require('node:sqlite').DatabaseSync)('/data/wallet.db').exec('VACUUM')"
+  docker compose run --rm --no-deps signer node -e "new (require('node:sqlite').DatabaseSync)('/data/signer.db').exec('VACUUM')"
+  docker compose up -d
+  ```
+
 - **The log of the server**, which can have the texts of errors, and the log of your proxy, which can have addresses.
 - **Reports in [Sentry](monitoring.md)**, if you use it. They have no user in them, so they can't be found by one.
 - **What issuers and verifiers know.** They are [not told](protocols.md#notifications), except for an issuer that is just
@@ -162,7 +195,7 @@ last 90 days. [Renewals](protocols.md#without-a-client) count for it, and they g
 take 120 until such a wallet is deleted.
 
 Expired sessions, sign-ins that were not finished, old requests and [protocol logs](protocol-log.md) are always deleted, also once an
-hour.
+hour. On Cloudflare that only happens when someone uses a wallet.
 
 ## What the separation protects
 

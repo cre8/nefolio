@@ -19,6 +19,8 @@ export interface AbandonedWalletOptions {
   afterDays?: number
   /** The same for wallets without a credential and without any activity. */
   emptyAfterDays?: number
+  /** Whether the signer can be used, when it is not this server itself. */
+  checkSigner?: () => Promise<boolean>
   reportError?: (error: unknown) => void
 }
 
@@ -31,7 +33,7 @@ export async function deleteAbandonedWallets(
   options: AbandonedWalletOptions,
   isStopping = () => false
 ): Promise<{ deleted: number; refused: number }> {
-  const { db, signers, afterDays, emptyAfterDays, reportError } = options
+  const { db, signers, afterDays, emptyAfterDays, checkSigner, reportError } = options
   const result = { deleted: 0, refused: 0 }
   const now = Date.now()
   const daysAgo = (days: number) => new Date(now - days * DAY_MS)
@@ -77,6 +79,8 @@ export async function deleteAbandonedWallets(
       .limit(PAGE_SIZE)
     for (const { id, abandonedAt } of page) {
       if (isStopping()) return result
+      // Otherwise all of them would be marked, and nobody could use theirs until the signer is back
+      if (checkSigner && !(await checkSigner())) return result
       last = id
       if (!abandonedAt) {
         const marked = await db

@@ -1,13 +1,20 @@
 import type { RegistrationResponseJSON } from '@simplewebauthn/server'
-import { type TrustListState, WalletError, type WalletErrorCode } from '@wallet/core'
+import {
+  checkMistakesAllowed,
+  ISSUANCE_MISTAKES,
+  PRESENTATION_MISTAKES,
+  type TrustListState,
+  WalletError,
+  type WalletErrorCode,
+} from '@wallet/core'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { createMiddleware } from 'hono/factory'
 import { validator } from 'hono/validator'
 import { z } from 'zod'
 import type { Auth } from './auth.ts'
-import { CLIENT_ADDRESS_HEADER } from './client-address.ts'
-import { createDatabaseCheck } from './health.ts'
+import { CLIENT_ADDRESS_HEADER, networkOf } from './client-address.ts'
+import { createDatabaseCheck, createWriteCheck } from './health.ts'
 import { KeyVaultError } from './key-vault.ts'
 import { zSettingsChange } from './own-settings.ts'
 import { listPasskeys } from './passkeys.ts'
@@ -56,6 +63,8 @@ const zSelection = z.object({
     .refine((selection) => Object.keys(selection).length <= 100, { error: 'Too many queries' })
     .optional(),
   choices: z.array(z.int().min(0)).max(100).optional(),
+  /** What to do wrong in this request, to test the other side. */
+  mistake: z.enum(PRESENTATION_MISTAKES).optional(),
 })
 /** The response of a passkey to the options it was asked to confirm. */
 const zConfirmation = z.object({
@@ -66,6 +75,7 @@ const zConfirmation = z.object({
 })
 const zApprove = zSelection.extend({
   txCode: z.string().max(100).optional(),
+  mistake: z.enum([...PRESENTATION_MISTAKES, ...ISSUANCE_MISTAKES]).optional(),
   /** For the options of `/requests/:id/confirmation`. A presentation needs it. */
   confirmation: zConfirmation.optional(),
 })
@@ -156,9 +166,17 @@ export interface AppOptions extends UserWalletOptions {
 }
 
 export function createApp(options: AppOptions) {
-  const { db, auth, webUrl, android } = options
+  const { db, auth, webUrl, android, allowMistakes } = options
   const { signers, vault, provider, open } = options.wallets ?? createUserWallets(options)
   const checkDatabase = createDatabaseCheck(db)
+  const checkWriting = createWriteCheck(db)
+  /** By user. What asks at the same time gets the same answer, as reading the lists can take a lot of memory. */
+  const statuses = new Map<string, ReturnType<UserWallet['wallet']['credentialStatuses']>>()
+  const statusesOf = ({ user, wallet }: Variables) => {
+    const running = statuses.get(user.id) ?? wallet.credentialStatuses().finally(() => void statuses.delete(user.id))
+    statuses.set(user.id, running)
+    return running
+  }
   const limits = options.limits ?? createRateLimits()
   const noteUse = createUses(db)
   const headers = Object.entries(securityHeaders(options.sentryDsn))
@@ -168,8 +186,8 @@ export function createApp(options: AppOptions) {
     sessions: ReturnType<typeof createSessions>
     pushSubscriptions: ReturnType<typeof createPushSubscriptions>
   }
-  const takeFrom = (limit: keyof RateLimits, userId: string) => {
-    const retryAfter = limits[limit](userId)
+  const takeFrom = (limit: keyof RateLimits, key: string) => {
+    const retryAfter = limits[limit](key)
     if (retryAfter !== undefined) throw new TooManyRequestsError(retryAfter)
   }
   /** For what is limited further, as it makes the wallet send requests to others. */
@@ -231,12 +249,12 @@ export function createApp(options: AppOptions) {
       await c.var.wallet.cancelDeferred(c.req.param('id'))
       return c.body(null, 204)
     })
-    .get('/credentials/statuses', limited('background'), async (c) => c.json(await c.var.wallet.credentialStatuses()))
+    .get('/credentials/statuses', limited('background'), async (c) => c.json(await statusesOf(c.var)))
     .post('/credentials/:id/status/check', limited('requests'), async (c) =>
       c.json({ status: (await c.var.wallet.checkCredentialStatus(c.req.param('id'))) ?? null })
     )
     // Not loaded from the issuer by the browser, as the issuer would then see when a user opens the wallet
-    .get('/credentials/:id/image', async (c) => {
+    .get('/credentials/:id/image', limited('images'), async (c) => {
       return imageResponse(await c.var.wallet.fetchImage(c.req.param('id'), c.req.query('url') ?? ''))
     })
     .get('/history', async (c) => c.json(await c.var.wallet.listHistory()))
@@ -334,16 +352,18 @@ export function createApp(options: AppOptions) {
     .post('/requests/dc-api', limited('requests'), json(zReceiveDcApi), async (c) =>
       c.json(await c.var.wallet.receiveDcApiRequest(c.req.valid('json')), 201)
     )
-    .get('/requests/:id/image', async (c) =>
+    .get('/requests/:id/image', limited('images'), async (c) =>
       imageResponse(await c.var.wallet.fetchOfferImage(c.req.param('id'), c.req.query('url') ?? ''))
     )
     // The user confirms with a passkey what they are about to share
     .post('/requests/:id/confirmation', json(zSelection), async (c) => {
+      const selection = c.req.valid('json')
+      checkMistakesAllowed(selection.mistake, allowMistakes)
       const request = await c.var.storage.getRequest(c.req.param('id'))
       if (request?.type !== 'presentation') {
         throw new WalletError('request_not_found', 'The request expired or was already handled')
       }
-      return c.json(await c.var.signer.startConfirmation(request, c.req.valid('json')))
+      return c.json(await c.var.signer.startConfirmation(request, selection))
     })
     .post('/requests/:id/approve', limited('requests'), json(zApprove), async (c) =>
       c.json(await c.var.wallet.approve(c.req.param('id'), c.req.valid('json')))
@@ -366,7 +386,8 @@ export function createApp(options: AppOptions) {
           return c.json(DELETED, 401)
         }
         if (error instanceof WalletError) {
-          return c.json({ error: error.code, message: error.message, log: error.logId }, ERROR_STATUS[error.code])
+          const { code, message, logId: log, mistake } = error
+          return c.json({ error: code, message, log, mistake }, ERROR_STATUS[code])
         }
         if (error instanceof TooManyRequestsError) {
           c.header('Retry-After', String(error.retryAfter))
@@ -392,11 +413,13 @@ export function createApp(options: AppOptions) {
         })
       )
       .get('/api/health', async (c) => {
-        const healthy = (await Promise.all([checkDatabase(), options.checkSigner?.() ?? true])).every(Boolean)
+        const healthy = (await Promise.all([checkDatabase(), checkWriting(), options.checkSigner?.() ?? true])).every(
+          Boolean
+        )
         const commit = options.commit?.slice(0, 7) || null
         return c.json({ status: healthy ? 'ok' : 'unavailable', commit }, healthy ? 200 : 503)
       })
-      // For what restarts the server when it is unhealthy. That doesn't help when only the signer is down
+      // For what restarts the server when it is unhealthy. That doesn't help when only the signer is down, or the disk is full
       .get('/api/health/live', async (c) => {
         const healthy = await checkDatabase()
         return c.json({ status: healthy ? 'ok' : 'unavailable' }, healthy ? 200 : 503)
@@ -434,12 +457,13 @@ export function createApp(options: AppOptions) {
       .get('/api/wallet-provider/certificate.pem', async (c) =>
         c.body(await provider.rootCertificate(), 200, { 'Content-Type': 'application/x-pem-file' })
       )
-      .get('/api/wallet-provider/status-list', async (c) =>
-        c.body(await provider.statusListJwt(), 200, {
+      .get('/api/wallet-provider/status-list', async (c) => {
+        takeFrom('statusList', networkOf(options.clientAddress?.(c.req.raw, c.env) ?? ''))
+        return c.body(await provider.statusListJwt(), 200, {
           'Content-Type': 'application/statuslist+jwt',
           'Cache-Control': 'public, max-age=3600',
         })
-      )
+      })
       .route('/api', wallet)
   )
 }

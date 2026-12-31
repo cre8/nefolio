@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { Agent, request } from 'node:http'
 import { type AddressInfo, connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -353,6 +354,32 @@ test(
     expect(limited.headers.get('Retry-After')).toMatch(/^\d+$/)
     expect(await limited.json()).toMatchObject({ error: 'too_many_requests' })
     expect((await send('/get-session', '1.1.1.2', 1)).status).toBe(200)
+  },
+  TIMEOUT_MS
+)
+
+test(
+  'keeps the connection after it refused a body, as a proxy sends the requests of others on it',
+  async () => {
+    const { origin } = await startWallet()
+    // Has only one connection, as long as the server doesn't close it
+    const agent = new Agent({ keepAlive: true, maxSockets: 1 })
+    stopped.push(() => agent.destroy())
+    const send = (headers: Record<string, string | number>, body: Buffer) =>
+      new Promise((resolve, reject) => {
+        const sent = request(`${origin}/api/requests`, { method: 'POST', agent, headers }, (response) => {
+          response.resume()
+          response.on('end', () => resolve({ status: response.statusCode, reused: sent.reusedSocket }))
+        })
+        sent.on('error', reject)
+        sent.end(body)
+      })
+    const large = Buffer.alloc(1.25 * 1024 * 1024, ' ')
+    expect(await send({ 'Content-Length': large.length }, large)).toEqual({ status: 413, reused: false })
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    expect(await send({ 'Transfer-Encoding': 'chunked' }, large)).toEqual({ status: 413, reused: true })
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    expect(await send({ 'Content-Length': 2 }, Buffer.from('{}'))).toEqual({ status: 401, reused: true })
   },
   TIMEOUT_MS
 )

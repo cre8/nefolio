@@ -29,7 +29,8 @@ import { createPushIdentity } from './web-push.ts'
 
 /**
  * To receive a credential, the wallet asks the issuer for a token, a nonce and the credential, and each of them can take 15
- * seconds. What the server does by itself ends sooner, see `background.ts`. `stop_grace_period` in compose.yaml has to be longer.
+ * seconds. What the server does by itself usually ends sooner, see `TASK_MS` in `background.ts`. `stop_grace_period` in
+ * compose.yaml has to be longer.
  */
 const STOP_WITHIN_MS = 50_000
 
@@ -51,6 +52,7 @@ const env = z
     REQUIRE_TRUSTED_VERIFIERS: z.stringbool().default(false),
     CLIENT_ID: z.string().optional(),
     ALLOW_OWN_SETTINGS: z.stringbool().default(true),
+    ALLOW_MISTAKES: z.stringbool().default(true),
     ANDROID_CERT_SHA256: z.string().optional(),
     COMMIT: z.string().optional(),
     SENTRY_DSN: z.string().optional(),
@@ -100,6 +102,7 @@ const settings = {
   clientId: env.CLIENT_ID,
   requireTrustedVerifiers: env.REQUIRE_TRUSTED_VERIFIERS,
   forbidOwnSettings: !env.ALLOW_OWN_SETTINGS,
+  allowMistakes: env.ALLOW_MISTAKES,
   trustLists: parseTrustLists(env.TRUST_LISTS),
   catalogs: parseCatalogs(env.CATALOGS),
   fetch: fetchFromOthers,
@@ -112,6 +115,7 @@ const abandoned: AbandonedWalletOptions = {
   signers: wallets.signers,
   afterDays: env.ABANDONED_WALLET_DAYS,
   emptyAfterDays: env.ABANDONED_EMPTY_WALLET_DAYS,
+  checkSigner: remote?.checkHealth,
   reportError: Sentry.captureException,
 }
 if (remote && (abandoned.emptyAfterDays ?? MIN_ABANDONED_DAYS) < MIN_ABANDONED_DAYS) {
@@ -129,6 +133,7 @@ const background = createBackground({
   wallets,
   fetch: fetchFromOthers,
   push: pushIdentity && createPushSender({ db, vault: wallets.vault, identity: pushIdentity, fetch: fetchFromOthers }),
+  checkSigner: remote?.checkHealth,
   reportError: Sentry.captureException,
   async housekeeping(isStopping) {
     await deleteExpiredRows(db, (userId, keyId) => wallets.signers(userId).signer.deleteKey(keyId))

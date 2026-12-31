@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -37,4 +39,25 @@ test('adds the settings of users to a database from before they had any', async 
   expect(await settings.read()).toEqual({ own: {}, revision: 0 })
   await settings.change({ clientId: 'mine' })
   expect(await settings.read()).toEqual({ own: { clientId: 'mine' }, revision: 1 })
+})
+
+test('waits while another program uses the file', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'nefolio-db-'))
+  onTestFinished(() => rmSync(folder, { recursive: true }))
+  const path = join(folder, 'wallet.db')
+  const db = await openDatabase(`file:${path}`)
+  onTestFinished(() => db.$client.close())
+  // Another process, as this one does nothing else while it waits
+  const script = `
+    const db = new (require('node:sqlite').DatabaseSync)(process.argv[1])
+    db.exec('BEGIN EXCLUSIVE')
+    console.log('locked')
+    setTimeout(() => db.exec('COMMIT'), 300)`
+  const other = spawn(process.execPath, ['--no-warnings', '-e', script, path])
+  await once(other.stdout, 'data')
+  await createSettingsStore(db, 'nobody').read()
+  await db.run(sql`insert into user (id, name, email, email_verified, created_at, updated_at)
+    values ('alice', 'alice', 'alice@wallet.invalid', 0, 0, 0)`)
+  if (other.exitCode === null) await once(other, 'exit')
+  expect(other.exitCode).toBe(0)
 })

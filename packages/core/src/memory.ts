@@ -21,7 +21,7 @@ export function createMemoryTrustListCache(): TrustListCache {
 }
 
 /** In-memory storage and keys, for tests. The signer doesn't ask for a confirmation. */
-export function createMemoryStores(): {
+export function createMemoryStores({ allowMistakes }: { allowMistakes?: boolean } = {}): {
   storage: WalletStorage
   keys: KeyStore
   signer: Signer
@@ -54,7 +54,7 @@ export function createMemoryStores(): {
   return {
     keyCount: () => privateJwks.size,
     keys,
-    signer: createSigner({ keys, crypto: webCrypto, verifyConfirmation: async () => {} }),
+    signer: createSigner({ keys, crypto: webCrypto, verifyConfirmation: async () => {}, allowMistakes }),
     storage: {
       listCredentials: async () => structuredClone([...credentials.values()]),
       saveCredential: async (credential) => void credentials.set(credential.id, structuredClone(credential)),

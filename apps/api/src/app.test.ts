@@ -1,4 +1,4 @@
-import type { PresentationSelection } from '@wallet/core'
+import { type PresentationSelection, Wallet } from '@wallet/core'
 import {
   createTestParties,
   DEFAULT_DCQL_QUERY,
@@ -327,6 +327,16 @@ test('serves what the issuer says about a credential: its images and status', as
   const { id, display } = (await call('alice', 'GET', '/api/credentials')).body[0]
   parties.faults.credentialStatus = 1
   expect((await call('alice', 'GET', '/api/credentials/statuses')).body).toEqual({ [id]: 'revoked' })
+  // Clients that ask at once wait for the same answer
+  const read = vi.spyOn(Wallet.prototype, 'credentialStatuses').mockImplementation(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    return { [id]: 'valid' }
+  })
+  const ask = () => call('alice', 'GET', '/api/credentials/statuses')
+  expect(await Promise.all([ask(), ask()])).toMatchObject([{ body: { [id]: 'valid' } }, { body: { [id]: 'valid' } }])
+  expect(read).toHaveBeenCalledTimes(1)
+  read.mockRestore()
+  expect((await ask()).body).toEqual({ [id]: 'revoked' })
 
   const image = (userId: string, url: string) =>
     app.request(`/api/credentials/${id}/image?url=${encodeURIComponent(url)}`, { headers: { 'x-user': userId } })
@@ -591,6 +601,14 @@ test('has a problem without a database', async () => {
   log.mockRestore()
 })
 
+test('has a problem when nothing can be saved, which a restart does not help with', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  await db.run('PRAGMA query_only = ON')
+  expect(await call(undefined, 'GET', '/api/health')).toMatchObject({ status: 503 })
+  expect(await call(undefined, 'GET', '/api/health/live')).toMatchObject({ status: 200 })
+  log.mockRestore()
+})
+
 test('limits what a user can make the wallet request, and nobody else', async () => {
   // However long the requests take
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -608,6 +626,21 @@ test('limits what a user can make the wallet request, and nobody else', async ()
   // The clients can still show the credentials
   expect(await call('alice', 'GET', '/api/credentials')).toMatchObject({ status: 200 })
   expect(await receive('bob')).toMatchObject({ status: 400 })
+})
+
+test('limits the images of credentials more than other requests, as the server can have to keep them', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  onTestFinished(() => void vi.useRealTimers())
+  const load = async (path: string) =>
+    (await app.request(`/api/${path}/x/image?url=https://issuer.example/logo.png`, { headers: { 'x-user': 'alice' } }))
+      .status
+  // Both count together
+  for (let count = 0; count < 200; count++) {
+    expect(await load(count % 2 ? 'credentials' : 'requests')).not.toBe(429)
+  }
+  expect(await load('credentials')).toBe(429)
+  expect(await load('requests')).toBe(429)
+  expect(await call('alice', 'GET', '/api/credentials')).toMatchObject({ status: 200 })
 })
 
 test('refuses a body that is too large', async () => {

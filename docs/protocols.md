@@ -141,6 +141,8 @@ so there it only happens while the overview of a client is open.
 - **Not for everyone at once**: 5 wallets at a time, 2 for the same issuer, and one credential of each wallet. Who is next is random.
   An issuer that doesn't answer is left alone for a minute up to an hour, for all wallets.
 - **Not for wallets that nobody uses**: it ends 30 days after a client last used the wallet, and goes on when one does again.
+  All wallets from before this was added count as used when the server was updated.
+- **Not without the signer**: when it is one of its own and is down, the server waits for it. That doesn't count as an attempt.
 
 Clients and servers reserve what they do, so it is never done twice. When the server stops, it starts nothing new and finishes
 what it began, as a refresh token can be valid only once.
@@ -148,7 +150,8 @@ what it began, as a refresh token can be valid only once.
 ### What the user is told
 
 The activity marks as **New** that a deferred credential arrived or failed, and that the server gave up on a renewal. The number is
-also at its tab, until the user opens it. A renewal that worked is only listed.
+also at its tab, until the user opens it. A renewal that worked is only listed, and only the
+last one of each credential when the server did it.
 
 The web app can also show a notification, when the [operator set it up](docker.md#notifications) and the user turns it on in the
 settings, for each browser. It only says that something arrived or that there is a problem, not which credential or issuer.
@@ -333,7 +336,8 @@ TRUST_LISTS="https://lists.example/pid.jwt#sha256=9f86d081…"
 - Before the signer changes, name both with a comma in between: `#sha256=<old>,<new>`.
 - For the URL of a root certificate, it is the fingerprint of that certificate.
 - When a verifier asks for credentials of the issuers on a list (`etsi_tl`), the list can be signed by anyone, unless you
-  configured the same URL with a fingerprint.
+  configured the same URL with a fingerprint. The wallet loads up to 5 of them for a request within 10 seconds. Those
+  that you didn't configure can have up to 512 KB and 100 certificates. The others don't match.
 
 The lists of the European Commission are used without a fingerprint: they are signed with certificates that change, which
 are not the same for all lists, and which come without their authority.
@@ -363,7 +367,7 @@ What is not checked:
 
 - Whether access certificates follow their ETSI profile. An authority with certificates that rely on name constraints is
   not trusted.
-- Certificates that only offer OCSP and no CRL, CRLs that are larger than 512 KB or signed by someone else than the issuer
+- Certificates that only offer OCSP and no CRL, CRLs that are larger than 512 KB (32 KB with your own trust lists) or signed by someone else than the issuer
   of the certificate, and whether the signer of a trust list was revoked. For the first, the wallet shows no hint.
 - Whether the signer of a credential was revoked after the wallet received it: a credential keeps the trust from when it
   was issued or renewed.
@@ -376,8 +380,9 @@ the server or in place of them, refuse verifiers that are not trusted or not, an
 follows the server. A request and its [protocol log](protocol-log.md) say what was changed.
 
 Your own trust lists support the same as `TRUST_LISTS`: a role such as `access=`, fingerprints with `#sha256=`, and `none`. Up to
-10 are possible, with up to 512 KB each. The addresses are checked when you save them. Whether a list can be loaded shows
-right after that in the settings, as it can also change later.
+10 are possible, with up to 512 KB and 100 certificates each. For a certificate that leads to one of them, a CRL can have up to
+32 KB, as it is read again for each check. The addresses are checked when you save them, and the server stores them in the
+clear. Whether a list can be loaded shows right after that in the settings, as it can also change later.
 
 - **Others are not affected.** What the server loads for the lists of a user, including revocation lists, is only used for that
   user, also when others have the same list. When a party is trusted because of your list, the wallet says so.
@@ -389,6 +394,18 @@ right after that in the settings, as it can also change later.
   verifier is on _your own_ trust list, and that your own settings are used.
 
 The [wallet attestation](#attestations) contains the client ID, so with your own the server attests a wallet with that name.
+
+## Doing something wrong on purpose
+
+The user can pick a mistake for one request, see [Deliberate mistakes](testing.md#deliberate-mistakes). A client gets those that are
+possible in `mistakes`, of an offer or of each credential that could be shared, and sends one back as `mistake`, for a presentation
+with `confirmation` as well as with `approve`. The result, the error and the entry in the history then have
+`mistake: { type, outcome }`, with `accepted`, `refused` or `unknown`.
+
+- **It never goes further than a right answer.** The verifier gets the claims that were shown and no others, and nothing that is valid
+  for anyone else. What is wrong is random, or signed by a key that is thrown away.
+- **A presentation with a mistake uses a copy** like any other, as the verifier has seen it.
+- **When an issuer accepts it, the credential is right.** Only the proof was wrong, and not the key in it.
 
 ## Attestations
 
@@ -405,5 +422,7 @@ An issuer that checks them has to trust the certificate of your server first. Do
 or from `/api/wallet-provider/certificate.pem`. It is created on first use and kept in the database.
 
 The attestations say what the issuer wants to hear: the first `key_storage` and `user_authentication` level it accepts,
-although the keys are software keys that the server can use by itself. The status list they refer to never revokes anything.
+although the keys are software keys that the server can use by itself. The status list they refer to never revokes
+a wallet. It has one revoked entry, which no wallet gets: only an attestation that is sent as a
+[deliberate mistake](testing.md#deliberate-mistakes) refers to it.
 The wallet doesn't check that an access token is bound to its DPoP key.

@@ -1,5 +1,5 @@
 import { Wallet, type WalletOptions, type WalletStorage } from '@wallet/core'
-import type { TestWalletProvider } from '@wallet/core/provider'
+import type { ProviderCache, TestWalletProvider } from '@wallet/core/provider'
 import { webCrypto } from '@wallet/core/webcrypto'
 import type { AndroidApp } from './android.ts'
 import { createKeyVault, type KeyVault } from './key-vault.ts'
@@ -21,6 +21,10 @@ export interface UserWalletOptions extends SetupOptions {
   keyEncryptionSecret?: string
   /** What signs, when it is not this server itself. See `remote-signer.ts`. */
   signers?: Signers
+  /** Let users choose something that the wallet does wrong in a request, to test an issuer or a verifier. */
+  allowMistakes?: boolean
+  /** Set when an app only lives for one request. */
+  providerCache?: ProviderCache
 }
 
 /** The wallet of one user, with what it is made of. */
@@ -42,11 +46,14 @@ export interface UserWallets {
 
 /** Opens the wallets of users, for their requests in `app.ts` and for what the server does by itself in `background.ts`. */
 export function createUserWallets(options: UserWalletOptions): UserWallets {
-  const { db, webUrl, android } = options
+  const { db, webUrl, android, allowMistakes } = options
   const vault = createKeyVault(db, options.keyEncryptionSecret)
-  const signers = options.signers ?? createLocalSigners({ db, vault, webUrl, android })
+  const signers = options.signers ?? createLocalSigners({ db, vault, webUrl, android, allowMistakes })
+  // A signer of its own is asked for each key, and can be down. So only `background.ts` does it then, and not the user who
+  // happens to be next
+  const cleanUp = !options.signers
   const deleteKey = (userId: string, keyId: string) => signers(userId).signer.deleteKey(keyId)
-  const provider = createProvider(vault, webUrl)
+  const provider = createProvider(vault, webUrl, options.providerCache)
   const setupOf = createSetups(options)
   const statusLists = createStatusListCache(db)
 
@@ -56,7 +63,7 @@ export function createUserWallets(options: UserWalletOptions): UserWallets {
     provider,
     async open(userId, { fetch = options.fetch } = {}) {
       const signer = signers(userId)
-      const { storage } = createStores(db, userId, vault, deleteKey)
+      const { storage } = createStores(db, userId, vault, deleteKey, { cleanUp })
       const protocolLog = createProtocolLog(db, userId)
       const setup = await setupOf(userId)
       const wallet = new Wallet({
@@ -73,6 +80,7 @@ export function createUserWallets(options: UserWalletOptions): UserWallets {
         statusLists,
         log: protocolLog,
         setup: setup.changes.length > 0 ? setup.changes : undefined,
+        allowMistakes,
       })
       return { wallet, storage, protocolLog, signer, setup }
     },

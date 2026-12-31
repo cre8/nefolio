@@ -57,7 +57,7 @@ export async function signUp(name: string): Promise<void> {
 }
 
 /** Asks for the passkey. What it signs is only valid for this request with this selection. */
-export async function confirmPresentation(id: string, json: Required<PresentationSelection>) {
+export async function confirmPresentation(id: string, json: PresentationSelection) {
   const options = await unwrap(api.requests[':id'].confirmation.$post({ param: { id }, json }))
   try {
     return await getPasskey(options)
