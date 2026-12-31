@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { findNewerBuild } from '@wallet/client'
 import Constants from 'expo-constants'
-import { PUBLISHED_WALLET_URL, WALLET_URL } from './api.ts'
+import { BUILD_WALLET_URL, PUBLISHED_WALLET_URL, WALLET_URL } from './server.ts'
 import { Link, Panel, Text } from './ui.tsx'
 
-// An app for another server has the build numbers of another repository
-const build = WALLET_URL === PUBLISHED_WALLET_URL ? Constants.expoConfig?.android?.versionCode : undefined
+// An app that was built for another server has the build numbers of another repository
+const build = BUILD_WALLET_URL === PUBLISHED_WALLET_URL ? Constants.expoConfig?.android?.versionCode : undefined
 
 /** The number of a newer build that can be downloaded. When the check fails there is none, and nobody has to know. */
 export function useNewerBuild() {
