@@ -113,7 +113,8 @@ test('asks less and less often when the issuer needs days', async () => {
   // Every 5 seconds it would be 34,560
   expect(count('/deferred')).toBeGreaterThan(30)
   expect(count('/deferred')).toBeLessThan(70)
-})
+  // These are 288 rounds, which takes a while on a busy computer
+}, 20_000)
 
 test('says why a deferred credential did not arrive', async () => {
   await receive('alice', { deferSeconds: 60 })

@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   AFTER_REVOCATION,
+  NO_NEW_WALLET,
   REVOCATION_EFFECTS,
   REVOCATION_HINT,
   REVOKED_HINT,
@@ -15,6 +16,7 @@ import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { revokeWallet } from './api.ts'
 import { useSettings } from './own-setup.tsx'
+import { useSignUpAllowed } from './sign-up.ts'
 import { useColors } from './theme.ts'
 import { Button, ErrorMessage, Notice, Panel, Row, Sheet, Text } from './ui.tsx'
 
@@ -41,6 +43,8 @@ export function RevokeWallet() {
   const { isPending } = useSettings()
   const revokedAt = useRevokedAt()
   const [open, setOpen] = useState(false)
+  // Already here, so that the answer is there when the sheet opens
+  const noNewWallet = useSignUpAllowed() === false
   return (
     <Panel>
       <Text weight="600">{revokedAt ? WALLET_REVOKED : 'Revoke this wallet'}</Text>
@@ -68,12 +72,12 @@ export function RevokeWallet() {
           </Row>
         </>
       )}
-      {open && <RevokeSheet onClose={() => setOpen(false)} />}
+      {open && <RevokeSheet noNewWallet={noNewWallet} onClose={() => setOpen(false)} />}
     </Panel>
   )
 }
 
-function RevokeSheet({ onClose }: { onClose: () => void }) {
+function RevokeSheet({ noNewWallet, onClose }: { noNewWallet: boolean; onClose: () => void }) {
   const queryClient = useQueryClient()
   const knownRevokedAt = useRevokedAt()
   const revoke = useMutation({
@@ -110,6 +114,7 @@ function RevokeSheet({ onClose }: { onClose: () => void }) {
           </Text>
         ))}
       </Panel>
+      {noNewWallet && <Notice color="warn">{NO_NEW_WALLET}</Notice>}
     </Sheet>
   )
 }

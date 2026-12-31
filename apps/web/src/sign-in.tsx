@@ -1,13 +1,15 @@
 import { useMutation } from '@tanstack/react-query'
-import { passkeyHint, WALLET_DELETED } from '@wallet/client'
+import { passkeyHint, SIGN_UP_CLOSED, WALLET_DELETED } from '@wallet/client'
 import { Fingerprint } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 import { auth } from './api.ts'
 import { lastDeletion } from './delete-wallet.tsx'
+import { useSignUpAllowed } from './sign-up.ts'
 import { Button, ErrorMessage, Field, INPUT, Panel } from './ui.tsx'
 
 export function SignIn() {
   const [name, setName] = useState('')
+  const signUpAllowed = useSignUpAllowed()
 
   const signIn = useMutation({
     mutationFn: async (action: 'sign-in' | 'sign-up') => {
@@ -43,23 +45,30 @@ export function SignIn() {
             </div>
           </Panel>
         )}
-        <form onSubmit={signUp} className="space-y-4">
-          <Field label="Name of the wallet">
-            <input
-              className={INPUT}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              maxLength={64}
-              placeholder="My test wallet"
-              required
-            />
-          </Field>
-          <Button type="submit" disabled={signIn.isPending}>
-            <Fingerprint size={20} />
-            Create with a passkey
-          </Button>
-        </form>
-        <Button variant="secondary" disabled={signIn.isPending} onClick={() => signIn.mutate('sign-in')}>
+        {signUpAllowed && (
+          <form onSubmit={signUp} className="space-y-4">
+            <Field label="Name of the wallet">
+              <input
+                className={INPUT}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                maxLength={64}
+                placeholder="My test wallet"
+                required
+              />
+            </Field>
+            <Button type="submit" disabled={signIn.isPending}>
+              <Fingerprint size={20} />
+              Create with a passkey
+            </Button>
+          </form>
+        )}
+        {signUpAllowed === false && <p className="text-center">{SIGN_UP_CLOSED}</p>}
+        <Button
+          variant={signUpAllowed === false ? 'primary' : 'secondary'}
+          disabled={signIn.isPending}
+          onClick={() => signIn.mutate('sign-in')}
+        >
           I already have a wallet
         </Button>
         <ErrorMessage error={signIn.error} />

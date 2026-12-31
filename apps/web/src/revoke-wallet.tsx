@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   AFTER_REVOCATION,
+  NO_NEW_WALLET,
   REVOCATION_EFFECTS,
   REVOCATION_HINT,
   REVOKED_HINT,
@@ -16,6 +17,7 @@ import { flushSync } from 'react-dom'
 import { api } from './api.ts'
 import { useSettings } from './own-settings.tsx'
 import { confirm } from './passkeys.tsx'
+import { useSignUpAllowed } from './sign-up.ts'
 import { Button, ErrorMessage, Panel, Sheet } from './ui.tsx'
 
 /** When the user revoked the wallet, if they did. */
@@ -40,6 +42,8 @@ export function RevokeWallet() {
   const { isPending } = useSettings()
   const revokedAt = useRevokedAt()
   const [open, setOpen] = useState(false)
+  // Already here, so that the answer is there when the sheet opens
+  const noNewWallet = useSignUpAllowed() === false
   const heading = useRef<HTMLHeadingElement>(null)
   const close = () => {
     // The browser gives the focus back to the button that opened the sheet, but that is gone once the wallet is revoked
@@ -66,12 +70,12 @@ export function RevokeWallet() {
           </Button>
         </>
       )}
-      {open && <RevokeSheet onClose={close} />}
+      {open && <RevokeSheet noNewWallet={noNewWallet} onClose={close} />}
     </Panel>
   )
 }
 
-function RevokeSheet({ onClose }: { onClose: () => void }) {
+function RevokeSheet({ noNewWallet, onClose }: { noNewWallet: boolean; onClose: () => void }) {
   const queryClient = useQueryClient()
   const knownRevokedAt = useRevokedAt()
   const revoke = useMutation({
@@ -97,6 +101,7 @@ function RevokeSheet({ onClose }: { onClose: () => void }) {
           ))}
         </ul>
       </Panel>
+      {noNewWallet && <p className="rounded-2xl bg-warn p-4 text-on-warn text-sm">{NO_NEW_WALLET}</p>}
       <ErrorMessage error={revoke.error} />
       <Button variant="danger" disabled={revoke.isPending} onClick={() => revoke.mutate()}>
         <Fingerprint size={20} />

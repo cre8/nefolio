@@ -151,6 +151,8 @@ export interface AppOptions extends UserWalletOptions {
   auth: Auth
   /** Set when something else opens wallets too, see `background.ts`. By default they are made from these options. */
   wallets?: UserWallets
+  /** What `auth` does, so that clients don't offer to create a wallet. */
+  forbidSignUp?: boolean
   /** Whether this server also asks for deferred credentials when no client is open. */
   background?: boolean
   /** What browsers bind their subscriptions to, when the server can send messages to them. See `web-push.ts`. */
@@ -443,6 +445,8 @@ export function createApp(options: AppOptions) {
         return c.json({ status: healthy ? 'ok' : 'unavailable' }, healthy ? 200 : 503)
       })
       .get('/.well-known/assetlinks.json', (c) => c.json(android?.assetLinks ?? []))
+      // For the start page, so without a session
+      .get('/api/sign-up', (c) => c.json({ allowed: !options.forbidSignUp }))
       // These are only for new wallets. `/api/passkeys` adds one to a wallet, and asks for a confirmation. `auth.ts` refuses
       // it too, whatever the path looks like
       .on(

@@ -10,6 +10,10 @@ export const REVOCATION_EFFECTS = [
   "You can't undo this. To go on, delete this wallet and create a new one.",
 ]
 
+/** Also before revoking, on a server with `ALLOW_SIGN_UP=false`. */
+export const NO_NEW_WALLET =
+  "This server doesn't accept new wallets. After you revoke this one, you can't create another one here."
+
 export const WALLET_REVOKED = 'This wallet is revoked'
 
 /** For the overview, below `WALLET_REVOKED`. */

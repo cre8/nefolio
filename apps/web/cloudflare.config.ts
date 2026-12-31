@@ -29,6 +29,8 @@ export default defineConfig({
       REQUIRE_TRUSTED_VERIFIERS: bindings.text(process.env.REQUIRE_TRUSTED_VERIFIERS ?? 'false'),
       // For issuers that only accept registered clients. When empty, `nefolio`
       CLIENT_ID: bindings.text(process.env.CLIENT_ID ?? ''),
+      // Whether people can create a wallet, or only use one that exists
+      ALLOW_SIGN_UP: bindings.text(process.env.ALLOW_SIGN_UP ?? 'true'),
       // Whether users can use other settings than the four above for their own wallet
       ALLOW_OWN_SETTINGS: bindings.text(process.env.ALLOW_OWN_SETTINGS ?? 'true'),
       ALLOW_MISTAKES: bindings.text(process.env.ALLOW_MISTAKES ?? 'true'),

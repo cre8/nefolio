@@ -229,3 +229,20 @@ for (const width of [320, 375]) {
     await fits()
   })
 }
+
+test('warns when there is no new wallet to go on with', async ({ page, authenticator: _ }) => {
+  await createWallet(page)
+  await openTab(page, 'Settings')
+  await revokeButton(page).click()
+  const asked = sheet(page, 'Revoke this wallet?')
+  await expect(asked.getByRole('button', { name: 'Confirm and revoke' })).toBeEnabled()
+  await expect(asked.getByText("doesn't accept new wallets")).toHaveCount(0)
+  await asked.getByRole('button', { name: 'Close' }).click()
+
+  await page.route('**/api/sign-up', (route) => route.fulfill({ json: { allowed: false } }))
+  await openTab(page, 'Overview')
+  await openTab(page, 'Settings')
+  await revokeButton(page).click()
+  await expect(asked.getByText("This server doesn't accept new wallets")).toBeVisible()
+  await expect(asked.getByRole('button', { name: 'Confirm and revoke' })).toBeEnabled()
+})

@@ -23,6 +23,7 @@ export interface Env {
   CATALOGS: string
   REQUIRE_TRUSTED_VERIFIERS: string
   CLIENT_ID: string
+  ALLOW_SIGN_UP: string
   ALLOW_OWN_SETTINGS: string
   ALLOW_MISTAKES: string
   ANDROID_CERT_SHA256: string
@@ -56,6 +57,8 @@ const worker = {
     const db = drizzle(env.DB, { schema })
     const webUrl = new URL(request.url).origin
     const android = createAndroidApp(env.ANDROID_CERT_SHA256)
+    // So that a typo doesn't allow what the operator wanted to forbid
+    const forbidSignUp = env.ALLOW_SIGN_UP !== 'true'
     const app = createApp({
       db,
       webUrl,
@@ -66,7 +69,8 @@ const worker = {
       sentryDsn: env.SENTRY_DSN,
       reportError: Sentry.captureException,
       requireTrustedVerifiers: env.REQUIRE_TRUSTED_VERIFIERS === 'true',
-      // So that a typo doesn't allow what the operator wanted to forbid
+      forbidSignUp,
+      // As above
       forbidOwnSettings: env.ALLOW_OWN_SETTINGS !== 'true',
       allowMistakes: env.ALLOW_MISTAKES === 'true',
       trustLists: parseTrustLists(env.TRUST_LISTS),
@@ -82,6 +86,7 @@ const worker = {
         secret: env.AUTH_SECRET,
         webUrl,
         android,
+        forbidSignUp,
         limitNewWallets: limits.newWallets,
         reportError: Sentry.captureException,
       }),
