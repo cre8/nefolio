@@ -10,7 +10,7 @@ import { type DeferredResult, ISSUANCE_PROTOCOL, IssuanceFlow, type ReceivedCred
 import { fetchCheckedImage, fetchImage } from './limited-fetch.ts'
 import { MdocFormat } from './mdoc.ts'
 import { isUnbound, PresentationFlow, type PresentationSelection, selectedOptions, userClaims } from './presentation.ts'
-import { FlowLog, type LogFlow, type ProtocolLog, type RecordOptions } from './protocol-log.ts'
+import { FlowLog, type LogFlow, type Parties, type ProtocolLog, type RecordOptions } from './protocol-log.ts'
 import { SdJwtVcFormat } from './sd-jwt-vc.ts'
 import { noTrustAnchors } from './trust.ts'
 import type { TrustListCache } from './trust-lists.ts'
@@ -83,7 +83,7 @@ export class Wallet {
   private readonly fetch: WalletFetch
   private readonly statusLists?: TrustListCache
   private readonly issuance: IssuanceFlow
-  private readonly createFlows: (options: Pick<WalletOptions, 'fetch' | 'crypto'>) => Flows
+  private readonly createFlows: (options: Parties) => Flows
   private readonly protocolLog: FlowLog
 
   constructor(options: WalletOptions) {
@@ -97,7 +97,7 @@ export class Wallet {
     this.statusLists = options.statusLists
     this.protocolLog = new FlowLog(options.log)
     this.formats = createFormats({ crypto, fetch })
-    this.createFlows = ({ crypto, fetch }) => {
+    this.createFlows = ({ crypto, fetch, onEncrypted }) => {
       const callbacks = createCallbacks({ signer, crypto, fetch, clientId })
       const formats = createFormats({ crypto, fetch })
       return {
@@ -122,6 +122,7 @@ export class Wallet {
           trust,
           crypto,
           requireTrustedVerifiers: options.requireTrustedVerifiers,
+          onEncrypted,
         }),
       }
     }

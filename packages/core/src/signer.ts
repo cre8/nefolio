@@ -1,10 +1,11 @@
 import { base64url, bytesToString } from '@owf/identity-common'
+import { encryptResponse, isEncrypted, type SignedPresentation } from './encrypted-response.ts'
 import { WalletError } from './error.ts'
 import type { CredentialFormats } from './format.ts'
 import { MdocFormat } from './mdoc.ts'
 import { createBindings, type PresentationSelection, selectedOptions, userClaims } from './presentation.ts'
 import { SdJwtVcFormat } from './sd-jwt-vc.ts'
-import type { KeyStore, PresentationRequest, Signer, WalletCrypto } from './types.ts'
+import type { CopyToPresent, KeyStore, PresentationRequest, Signer, WalletCrypto } from './types.ts'
 
 /**
  * What the wallet signs without the user, to receive and renew credentials. A presentation is never one of these: an
@@ -47,30 +48,64 @@ export function createSigner({ keys, crypto, verifyConfirmation }: SignerOptions
     },
 
     async approve(request, selection, confirmation) {
-      await verifyConfirmation(request, selection, confirmation)
-      const selected = selectedOptions(request.view, selection)
-      const bindingFor = await createBindings(request, selected, crypto)
+      // A copy, so that nothing in it can change after the confirmation, such as the key to encrypt to
+      const confirmed = structuredClone(request)
+      await verifyConfirmation(confirmed, selection, confirmation)
+      const selected = selectedOptions(confirmed.view, selection)
+      const bindingFor = await createBindings(confirmed, selected, crypto)
+      const encrypted = isEncrypted(confirmed)
       const pending = new Set(selected)
 
-      return {
-        async present({ queryId, credentialId, encoded, keyId, claims }) {
-          const entry = [...pending].find(
-            (entry) => entry.queryId === queryId && entry.option.credentialId === credentialId
-          )
-          if (!entry) throw new Error('The user did not confirm to share this credential, or it was signed already')
-          // Before anything else happens, so that it can't be signed twice at once
-          pending.delete(entry)
+      /** Before anything else happens with it, so that it can't be signed twice at once. */
+      const take = ({ queryId, credentialId }: CopyToPresent) => {
+        const entry = [...pending].find(
+          (entry) => entry.queryId === queryId && entry.option.credentialId === credentialId
+        )
+        if (!entry) throw new Error('The user did not confirm to share this credential, or it was signed already')
+        pending.delete(entry)
+        return entry
+      }
 
-          const { format, disclosedClaims } = entry.option
-          const handler = formats[format]
-          const disclosed = await handler.claims(await handler.present(encoded, claims))
-          if (canonical(userClaims({ format, claims: disclosed })) !== canonical(disclosedClaims)) {
-            throw new WalletError(
-              'request_not_found',
-              'The credential changed since it was shown. Open the request again'
-            )
+      async function sign(
+        { option }: ReturnType<typeof take>,
+        { queryId, encoded, keyId, claims }: CopyToPresent
+      ): Promise<SignedPresentation> {
+        const { format, disclosedClaims, unbound } = option
+        if (keyId === undefined && !unbound) throw new Error('The credential has a key, so it has to be proven')
+        const handler = formats[format]
+        const unsigned = await handler.present(encoded, claims)
+        const disclosed = await handler.claims(unsigned)
+        if (canonical(userClaims({ format, claims: disclosed })) !== canonical(disclosedClaims)) {
+          throw new WalletError(
+            'request_not_found',
+            'The credential changed since it was shown. Open the request again'
+          )
+        }
+        if (keyId === undefined) return { queryId, presentation: unsigned, unsigned }
+        const presentation = await handler.present(encoded, claims, bindingFor(queryId, keyId))
+        return {
+          queryId,
+          presentation,
+          // What the proof of an SD-JWT VC says is worth to log
+          unsigned: format === 'mso_mdoc' ? unsigned : presentation.replace(/[^.~]+$/, 'withheld'),
+        }
+      }
+
+      return {
+        async present(copy) {
+          if (encrypted) throw new Error('The signer only gives out the encrypted response for this request')
+          return (await sign(take(copy), copy)).presentation
+        },
+
+        async respond(copies) {
+          if (!encrypted) throw new Error('The response for this request is not encrypted')
+          const taken = copies.map((copy) => ({ copy, entry: take(copy) }))
+          if (taken.length === 0 || pending.size > 0) {
+            throw new Error('The response needs all credentials that the user confirmed to share')
           }
-          return handler.present(encoded, claims, bindingFor(queryId, keyId))
+          const presentations: SignedPresentation[] = []
+          for (const { copy, entry } of taken) presentations.push(await sign(entry, copy))
+          return encryptResponse(confirmed, presentations, crypto)
         },
       }
     },

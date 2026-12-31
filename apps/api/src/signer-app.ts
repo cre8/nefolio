@@ -13,8 +13,8 @@ import { createLocalSigners, type LocalSignerOptions } from './signers.ts'
 
 /** The wallet presents right after the approval, so this is only as long as that can take. */
 const APPROVAL_LIFETIME_MS = 60 * 1000
-/** A credential can have a portrait, and a request the certificates and metadata of a verifier. */
-const MAX_BYTES = 5 * 1024 * 1024
+/** A response can have several credentials with a portrait each, and a request the metadata of a verifier. */
+const MAX_BYTES = 10 * 1024 * 1024
 
 const zText = z.string().min(1).max(1000)
 /** Not checked further, as the user confirmed exactly this. */
@@ -24,6 +24,15 @@ const zPresentation = z.object({
     selection: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional(),
     choices: z.array(z.int().min(0)).optional(),
   }),
+})
+
+const zCopy = z.object({
+  queryId: z.string(),
+  credentialId: z.string(),
+  encoded: z.string(),
+  /** Only a credential without a key has none, see `createSigner`. */
+  keyId: zText.optional(),
+  claims: z.array(z.looseObject({ path: z.array(z.union([z.string(), z.number(), z.null()])) })),
 })
 
 const zCall = z.discriminatedUnion('method', [
@@ -43,17 +52,8 @@ const zCall = z.discriminatedUnion('method', [
   z.object({ method: z.literal('signForIssuance'), keyId: zText, data: z.base64() }),
   zPresentation.extend({ method: z.literal('startConfirmation') }),
   zPresentation.extend({ method: z.literal('approve'), confirmation: z.unknown().optional() }),
-  z.object({
-    method: z.literal('present'),
-    approvalId: zText,
-    copy: z.object({
-      queryId: z.string(),
-      credentialId: z.string(),
-      encoded: z.string(),
-      keyId: zText,
-      claims: z.array(z.looseObject({ path: z.array(z.union([z.string(), z.number(), z.null()])) })),
-    }),
-  }),
+  z.object({ method: z.literal('present'), approvalId: zText, copy: zCopy.extend({ keyId: zText }) }),
+  z.object({ method: z.literal('respond'), approvalId: zText, copies: z.array(zCopy) }),
   z.object({ method: z.literal('startAddingPasskey'), name: zText, userName: zText }),
   z.object({
     method: z.literal('addPasskey'),
@@ -90,6 +90,14 @@ export function createSignerApp({ token, keyEncryptionSecret, ...options }: Sign
     return (await db.select().from(passkey).where(own))[0]?.id ?? ''
   }
 
+  function approvalOf(userId: string, id: string): ApprovedPresentation {
+    const approval = approvals.get(id)
+    if (approval?.userId !== userId || approval.expiresAt < Date.now()) {
+      throw new WalletError('not_confirmed', 'The confirmation expired. Try again')
+    }
+    return approval.approved
+  }
+
   async function handle(userId: string, call: z.output<typeof zCall>): Promise<unknown> {
     const own = signers(userId)
     switch (call.method) {
@@ -111,13 +119,10 @@ export function createSignerApp({ token, keyEncryptionSecret, ...options }: Sign
         approvals.set(id, { userId, approved, expiresAt: now + APPROVAL_LIFETIME_MS })
         return id
       }
-      case 'present': {
-        const approval = approvals.get(call.approvalId)
-        if (approval?.userId !== userId || approval.expiresAt < Date.now()) {
-          throw new WalletError('not_confirmed', 'The confirmation expired. Try again')
-        }
-        return approval.approved.present(call.copy)
-      }
+      case 'present':
+        return approvalOf(userId, call.approvalId).present(call.copy)
+      case 'respond':
+        return approvalOf(userId, call.approvalId).respond(call.copies)
       case 'startAddingPasskey':
         return own.passkeys.startAdding(call)
       case 'addPasskey':

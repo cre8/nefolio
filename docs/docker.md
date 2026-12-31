@@ -85,6 +85,9 @@ A merge to `main` publishes new images once the tests passed. With this `compose
 these commands. <https://nefolio.eudi-wallet.dev> runs them with Podman and `AutoUpdate=registry` instead, so there each merge
 is live within about an hour, with only the nightly backup before it.
 
+The wallet and the signer have to be of the same version, as `docker compose pull` gets them. While only one of them is updated,
+sharing can fail.
+
 Now and then `compose.yaml` changes too, for example for a new setting, so download it again when something is missing. Without
 `TRUSTED_PROXIES` all users share the [limits](#limits) of the proxy, for example for new wallets. A server that doesn't use
 `compose.yaml`, such as with Podman, needs this setting before the update. For another version, set `NEFOLIO_VERSION` in `.env` to the commit, such as `1a2b3c4`, as the settings of the wallet show it.
@@ -106,12 +109,33 @@ without the user. They can still:
   database
 - receive, renew and delete credentials, which the signer doesn't ask the user about
 - show a user one request and let them confirm another, as the passkey prompt doesn't say what it is for
-- share more of an mdoc than was shown once the user confirmed, as its signature doesn't cover that
+- share more of an mdoc than was shown once the user confirmed, but only when the response is
+  [not encrypted](#encrypted-responses)
 - attest anything as the wallet provider, as that key is in the wallet container
 - enroll their own passkey for a wallet that is created from then on
 
 Both containers are on one host, so whoever controls that has everything. To protect against that too, run the signer on another
 host. Then set `SIGNER_URL`, and only connect them over a private network or HTTPS, as `SIGNER_TOKEN` is sent with each call.
+
+### Encrypted responses
+
+The signature of an mdoc doesn't cover which of its data is shared. So whoever has the signature can add more from the mdoc, and
+the wallet container has all of it.
+
+When the verifier asks for an encrypted response (`direct_post.jwt`, `dc_api.jwt` and `org-iso-mdoc`), the signer therefore
+creates the whole response. It checks that it has all credentials that the user selected, with exactly the claims in the request
+that they confirmed, and encrypts it to the key in that request. The wallet container only gets the encrypted response, and for
+the [protocol log](protocol-log.md) what is in it without the signatures.
+
+This doesn't change that:
+
+- With `direct_post` and `dc_api` the response is not encrypted. The wallet container then gets the signature, and could add to an
+  mdoc. An SD-JWT VC is safe from that, as its signature covers what is disclosed.
+- The wallet container has the credentials with all claims, and can pass them on. They then come without a proof of the key, but
+  the signature of the issuer still shows that they are genuine.
+- It can show a user another request than the one they confirm, as above. That can also be one with more claims, or with a key of
+  someone else. A verifier doesn't accept an mdoc for a request with another key or without encryption, as the
+  signature covers the key.
 
 ## Wallets from before
 

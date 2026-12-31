@@ -112,11 +112,10 @@ export class Recorder {
   readonly fetch: WalletFetch
   readonly crypto: WalletCrypto
   private readonly exchanges: Exchange[] = []
-  /** By the JWE. */
+  /** By the encrypted text. */
   private readonly plaintexts = new Map<string, string>()
-  private sealed: Uint8Array | undefined
 
-  constructor({ fetch, crypto }: { fetch: WalletFetch; crypto: WalletCrypto }) {
+  constructor({ fetch, crypto }: Parties) {
     this.fetch = (async (url: string | URL, init?: RequestInit, ...rest: unknown[]) => {
       const exchange: Exchange = { at: Date.now(), duration: 0, url: String(url), init }
       this.exchanges.push(exchange)
@@ -152,12 +151,11 @@ export class Recorder {
           },
         }
       },
-      sealHpke: (options) => {
-        this.sealed = options.plaintext
-        return crypto.sealHpke(options)
-      },
     }
   }
+
+  /** For what the signer encrypted, which only it can decode. */
+  readonly onEncrypted = (response: string, content: string): void => void this.plaintexts.set(response, content)
 
   /** What happened, without anything that must not be kept. */
   async describe(options: { received?: Received; returned?: Returned; error?: unknown }): Promise<{
@@ -189,7 +187,7 @@ export class Recorder {
         at: Date.now(),
         protocol,
         data: isIsoMdoc
-          ? describeIsoMdocResponse(this.sealed ?? new Uint8Array(), redactor)
+          ? describeIsoMdocResponse(this.plaintexts.get(String((data as { response?: unknown }).response)), redactor)
           : describeData(data as Record<string, unknown>, redactor),
       })
     }
@@ -382,7 +380,12 @@ export interface RecordOptions<T> {
   replace?: boolean
 }
 
-type Parties = ConstructorParameters<typeof Recorder>[0]
+/** What an action talks to others with. */
+export interface Parties {
+  fetch: WalletFetch
+  crypto: WalletCrypto
+  onEncrypted?: (response: string, content: string) => void
+}
 
 /** Writes the log of a wallet, if it has one. Whatever goes wrong with that, the wallet goes on. */
 export class FlowLog {

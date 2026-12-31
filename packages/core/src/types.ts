@@ -42,15 +42,34 @@ export interface Signer {
   ): Promise<ApprovedPresentation>
 }
 
+/** Signs only with the claims that the user was shown, and each credential that they selected only once. */
 export interface ApprovedPresentation {
-  /** Once for each credential that the user selected, and only with the claims that they were shown. */
-  present(copy: {
-    queryId: string
-    credentialId: string
-    encoded: string
-    keyId: string
-    claims: ClaimQuery[]
-  }): Promise<string>
+  /** For a response that is not encrypted. Refuses any other request. */
+  present(copy: CopyToPresent & { keyId: string }): Promise<string>
+  /**
+   * The whole response, encrypted to the verifier. It needs a copy of every credential that the user selected, also of
+   * those without a key. Refuses a request for a response that is not encrypted.
+   */
+  respond(copies: CopyToPresent[]): Promise<EncryptedResponse>
+}
+
+/** A copy of a selected credential, and what to disclose of it. */
+export interface CopyToPresent {
+  queryId: string
+  credentialId: string
+  encoded: string
+  keyId?: string
+  claims: ClaimQuery[]
+}
+
+export interface EncryptedResponse {
+  /** For the verifier: a JWE, or an `EncryptedResponse` for the protocol `org-iso-mdoc`. */
+  response: string
+  /**
+   * What is in it, for the protocol log, but without the signatures: the JSON of the JWE, or a `DeviceResponse` in
+   * base64url.
+   */
+  content: string
 }
 
 export interface WalletCrypto extends Pick<CallbackContext, 'hash' | 'generateRandom' | 'encryptJwe'> {

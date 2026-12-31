@@ -57,7 +57,10 @@ export function createRemoteSigners({ db, url, token, fetch = globalThis.fetch }
             selection,
             confirmation,
           })
-          return { present: (copy) => call(userId, { method: 'present', approvalId, copy: copy as never }) }
+          return {
+            present: (copy) => call(userId, { method: 'present', approvalId, copy: copy as never }),
+            respond: (copies) => call(userId, { method: 'respond', approvalId, copies: copies as never }),
+          }
         },
       },
       startConfirmation: (request, selection) =>
