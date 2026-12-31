@@ -47,15 +47,53 @@ The wallet never signs with a key itself. It asks a `Signer`, which decides on i
 
 - **Presentations**: the signer checks the confirmation of the user, creates what is signed from the request that they
   confirmed, and compares the claims with those that they were shown. It never signs bytes for a presentation that it is given.
+- **Encrypted responses**: the signer creates and encrypts the whole response, with all credentials at once and for the key in the
+  request that the user confirmed (`respond`, `encrypted-response.ts`). Never let `present` return a presentation for such a
+  request: with the signature of an mdoc, the wallet could share more of it. Next to the response the signer returns what is in it
+  for the protocol log, without the signatures of the user's keys.
 - **Receiving and renewing credentials**: happens without a confirmation, so it only signs the types of JWT that this needs. A
   new type has to be added in `packages/core/src/signer.ts`. Never add `kb+jwt`, as that is a presentation.
+- **Deliberate mistakes** ([Testing](testing.md#deliberate-mistakes)): a presentation can have one from the list in `mistakes.ts`.
+  It is part of what the user confirms, so the wallet can't add, change or remove it. The signer makes it by itself, after it compared
+  the claims, and only when its own `ALLOW_MISTAKES` is on. A new one must not be of use for anyone: use random values, a
+  `.invalid` address or a throwaway key, and never take a value from the wallet. Mistakes for an issuer are not made by the signer.
+  It signs what is right, and `wrong-issuance.ts` has a throwaway key for the rest.
 
 `createSigner` has these rules, and a `KeyStore` below it has the keys. To use a KMS or an HSM, replace only the `KeyStore`.
 
 By default the signer runs in the API and shares its database, as on Cloudflare. Then the rules protect against mistakes in
 the wallet, but not against someone who controls the server. With `SIGNER_URL` it is a service of its own
-(`signer-app.ts`), with its own database for the keys, passkeys and confirmations, see [Docker](docker.md). `UserSigner` in
-`signers.ts` is what both have in common, so change them together.
+(`signer-app.ts`), with its own database for the keys, passkeys and confirmations, see [Docker](docker.md). `move-to-signer.ts`
+moves the keys of a server from before to it. `UserSigner` in `signers.ts` is what both have in common, so change them together.
+
+## Deleting a wallet
+
+`wallet-deletion.ts` deletes all that a user has, after a confirmation with the passkey (`deletion` of the `UserSigner`). It can be
+interrupted at any point and done again, so keep its order: the signer first, as nobody could ask it to delete the keys once the
+user is gone from the wallet, and then the user with all rows at once.
+
+- **A new table with data of a user needs `userId()`**, so that SQLite deletes its rows with the user and refuses new ones. What
+  can't have that goes to `deleteUserData`, and whoever adds it has to remove it again when the user is gone by then
+  (`isDeleted`). A test looks for the user in all tables.
+- **Other clients** can be in the middle of something. Whatever fails for them because of it is answered with 401.
+- **Without the user** it is `deleteUnusedWallet`. `abandoned-wallets.ts` decides which wallets were abandoned, and marks one in
+  the same step (`abandonedAt`), so that nobody can use it any more while it is deleted. `uses.ts` notes the last use. A signer of
+  its own refuses it when it knows of a use in the last 90 days (`UNUSED_DAYS` in `signer-app.ts`), whatever the wallet says.
+  Each day that a wallet is used it notes that in `updatedAt` of its user.
+
+## Without a client
+
+The Node.js server also works while no client is open (`background.ts`, started by `main.ts`), and `user-wallets.ts` opens a wallet
+for it in the same way as for a request.
+
+- What it does for a credential has to be safe when a client or another server does it at the same time. So reserve it first, as
+  `renewIfNeeded` and `checkDeferredCredential` of the `Wallet` do.
+- It should end within 50 seconds when the server stops. A task sends nothing new after 30 seconds, except for trust lists that
+  are due, which can take longer when they are slow.
+- Without the signer it does nothing, so that an outage doesn't count as an attempt. Pass `checkSigner` for that.
+- `needsRenewal` in `packages/core` says what is renewed, for the clients and the server.
+- What the user has to know gets an entry in the history with `unseen`. Saving one also notes a push message, which is sent later.
+  Never put anything about the user, a credential or an issuer into that message.
 
 ## Development
 

@@ -1,13 +1,11 @@
 import type { Openid4vpClient } from '@openid4vc/openid4vp'
 import { randomId, type WalletFetch } from './callbacks.ts'
+import { RESPONSE_ENCRYPTION } from './encrypted-response.ts'
 import { limitedFetch } from './limited-fetch.ts'
 import { JOSE_ALGORITHMS } from './mdoc.ts'
 import type { WalletCrypto } from './types.ts'
 
 type ResolveOptions = Parameters<Openid4vpClient['resolveOpenid4vpAuthorizationRequest']>[0]
-
-/** How the wallet encrypts its responses. */
-export const RESPONSE_ENCRYPTION = { alg: ['ECDH-ES'], enc: ['A256GCM', 'A128GCM', 'A128CBC-HS256'] }
 
 /** Without EdDSA, as `@owf/x509` doesn't read such a key from a certificate. */
 const SIGNATURE_ALGORITHMS = ['ES256', 'ES384', 'ES512', 'PS256', 'PS384', 'PS512', 'RS256', 'RS384', 'RS512']

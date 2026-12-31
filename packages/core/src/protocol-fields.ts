@@ -235,10 +235,11 @@ const deviceRequest: Rule = (value, redactor) => {
   }
 }
 
-/** What the wallet encrypted for a website that uses this protocol. */
-export function describeIsoMdocResponse(plaintext: Uint8Array, redactor: Redactor): LogValue {
+/** What was encrypted for a website that uses this protocol, in base64url. */
+export function describeIsoMdocResponse(content: string | undefined, redactor: Redactor): LogValue {
+  if (content === undefined) return { response: '[hidden, not decrypted]' }
   try {
-    return { response: deviceResponse(DeviceResponse.decode(plaintext), redactor) }
+    return { response: deviceResponse(DeviceResponse.decode(base64url.decode(content)), redactor) }
   } catch {
     return { response: '[hidden, not readable as an mdoc]' }
   }

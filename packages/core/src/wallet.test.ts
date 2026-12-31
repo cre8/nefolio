@@ -323,6 +323,38 @@ describe('deferred issuance', () => {
     await wallet.renewCredential(credential?.id ?? '')
   })
 
+  test('keeps what the issuer answers out of the log of the server, and out of the history', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { fetch } = parties.app
+    let answer: Response
+    const answerWith = (path: string, body: object, status = 200) => {
+      answer = Response.json(body, { status })
+      vi.spyOn(parties.app, 'fetch').mockImplementation(async (request, ...rest) =>
+        request.url.endsWith(path) ? answer.clone() : fetch.call(parties.app, request, ...rest)
+      )
+    }
+    await requestPid()
+    for (const [body, status] of [
+      [{ transaction_id: 'other', credentials: [{ credential: 'ERIKA' }] }, 200],
+      [{ given_name: 'ERIKA' }, 500],
+    ] as const) {
+      wait(60 * 60)
+      answerWith('/deferred', body, status)
+      expect(await wallet.checkDeferred()).toMatchObject({ deferred: [{}] })
+    }
+    expect(warn.mock.calls.map((call) => call.length)).toEqual([1, 1])
+    expect(warn.mock.calls.flat().join()).toMatch(/of parties\.example could not be checked: .*, status 500/)
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('ERIKA')
+
+    answerWith('/credential', { given_name: 'ERIKA' }, 400)
+    const offer = await wallet.receiveRequest(parties.createOffer())
+    await expect(wallet.approve(offer.id)).rejects.toMatchObject({ code: 'issuer_error' })
+    const [entry] = await wallet.listHistory()
+    expect(entry).toMatchObject({ status: 'failed' })
+    expect(JSON.stringify(entry)).not.toContain('ERIKA')
+    vi.restoreAllMocks()
+  })
+
   test('gives up when the access expired, or the issuer refuses', async () => {
     await requestPid()
     wait(6)

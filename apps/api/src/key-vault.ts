@@ -92,6 +92,10 @@ export function createKeyVault(db: Database, secret: string | undefined) {
       secretFits = true
       return
     }
+    await compareSecret()
+  }
+
+  async function compareSecret(): Promise<void> {
     const stored = await findProvider()
     if (stored && isEncrypted(stored)) await decrypt(stored, providerPlace)
   }
@@ -102,6 +106,13 @@ export function createKeyVault(db: Database, secret: string | undefined) {
     providerIdentity,
 
     encrypts: Boolean(secret),
+
+    /** Throws when the secret is missing or another one than before. Changes nothing, for `move-to-signer.ts`. */
+    compareSecret,
+
+    /** A private key as it is in the database, also in the clear. Changes nothing either. */
+    readHolderKey: ({ userId, id, privateJwk }: typeof holderKey.$inferSelect): Promise<PrivateJwk> | PrivateJwk =>
+      isEncrypted(privateJwk) ? decrypt(privateJwk, holderPlace(userId, id)) : privateJwk,
 
     /** Encrypts another value for its place in the database. Returns nothing when there is no secret to do so. */
     async seal(value: object, place: string[]): Promise<EncryptedValue | undefined> {

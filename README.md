@@ -46,7 +46,7 @@ Credentials API, to try the [browser extension](docs/browser-extension.md) with.
 The test parties have their own trust lists, which `.env.example` refers to. They are created again with each start.
 
 To test with other parties, set `TRUST_LISTS` to theirs or remove it, and turn off `ALLOW_LOCAL_PARTIES`. The wallet then only connects to public addresses over
-https.
+https. Each user can also change the trust lists for their own wallet, see [Settings of a wallet](docs/protocols.md#settings-of-a-wallet).
 
 See [Testing](docs/testing.md#against-others) for the EUDI playground and Wallet QA.
 

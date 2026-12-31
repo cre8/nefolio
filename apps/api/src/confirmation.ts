@@ -10,7 +10,7 @@ import { fromBase64, toBase64Url } from './base64.ts'
 import { type Database, passkey, verification } from './schema.ts'
 
 export const LIFETIME_MS = 5 * 60 * 1000
-const ACTIONS = ['presentation', 'add-passkey', 'remove-passkey'] as const
+const ACTIONS = ['presentation', 'add-passkey', 'remove-passkey', 'delete-wallet'] as const
 
 /** What the user confirms: `details` is all that must not change until it is done. */
 export interface ConfirmedAction {
@@ -56,6 +56,11 @@ export function createConfirmer({ db, webUrl, android, userId }: ConfirmationOpt
       })
 
       const passkeys = await db.select().from(passkey).where(eq(passkey.userId, userId))
+      if (passkeys.length === 0) {
+        // Another client deleted the wallet, and what was just added would stay
+        await db.delete(verification).where(eq(verification.identifier, identifier))
+        throw new WalletError('request_not_found', 'This wallet was deleted')
+      }
       return generateAuthenticationOptions({
         rpID,
         challenge: await createChallenge(nonce, action),
@@ -123,9 +128,14 @@ export function createConfirmations(options: ConfirmationOptions) {
  * The selection is hashed as the client sent it, as JSON. There one id, a list with it and a longer list all differ, so a
  * confirmation is only for exactly these credentials.
  */
-function presentationOf(request: PresentationRequest, { selection, choices }: PresentationSelection): ConfirmedAction {
+function presentationOf(
+  request: PresentationRequest,
+  { selection, choices, mistake }: PresentationSelection
+): ConfirmedAction {
   const selected = Object.entries(selection ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))
-  return { type: 'presentation', id: request.id, details: [request, selected, choices ?? []] }
+  // Only when there is one, so that a confirmation without a mistake is what it always was
+  const details = [request, selected, choices ?? [], ...(mistake ? [mistake] : [])]
+  return { type: 'presentation', id: request.id, details }
 }
 
 export const notConfirmed = (cause?: unknown) =>

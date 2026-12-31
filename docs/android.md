@@ -8,8 +8,28 @@ a website can't do on a phone:
 - **Digital Credentials API**: Android offers the credentials of the wallet when a website asks for one with
   `openid4vp-v1-signed`, `openid4vp-v1-unsigned` or [`org-iso-mdoc`](protocols.md#websites-that-ask-for-an-mdoc). Android
   matches the request with your credentials itself. For this, the names, claims and values of your credentials are also
-  stored on the phone, until you sign out. Portraits and other long values are left out. `org-iso-mdoc` was not tested on a
-  phone yet
+  stored on the phone, until you sign out. Portraits and other long values are left out
+- **Receiving from a website**: Android offers the wallet when a website offers a credential with `openid4vci-v1`, see
+  [below](#receive-from-a-website)
+
+## Receive from a website
+
+When a website [offers a credential](protocols.md#websites-that-offer-a-credential), Android shows "Save to Nefolio", and the
+wallet then opens over the browser. The origin is what Android reports. It needs:
+
+- **Google Play services** 24.31 or newer, also for presenting. No Google account is needed for it.
+- **Chrome** 155 or newer, where [it is on by default](https://developer.chrome.com/blog/digital-credentials-api-issuance).
+  Before that, the website needs the origin trial, or Chrome the feature `WebIdentityDigitalCredentialsCreation`.
+- **A wallet you are signed in to**. When you sign out, Android no longer offers it.
+
+When the issuer wants you to sign in, its page opens in a tab over the website. The issuer then sends the browser to
+`/callback` of the wallet, which Android opens in the app, and the app hands it to the screen that waits. This only works
+when Android accepts the app for the links of the wallet, see [Build your own](#build-your-own). If you close the tab, the
+wallet offers to open it again.
+
+The code is in `apps/mobile/modules/receive-credentials`. Before Android shows the wallet, it runs `matcher.c` as WebAssembly,
+without access to anything else, to find out whether the wallet can handle the request. After a change to it, build it with
+`matcher/build.sh` and commit the result.
 
 ## Install it
 
@@ -67,3 +87,26 @@ Set `EXPO_PUBLIC_WALLET_URL` to your server for the build.
 `pnpm --filter @wallet/mobile exec expo export --platform web` builds the screens for a browser, to look at them without a
 phone. They only work on the origin of the server, `EXPO_PUBLIC_WALLET_URL`. `pnpm --filter @wallet/mobile android` builds the app and
 runs it on a connected phone, which needs the Android SDK. There is no Expo Go, as the app has native modules.
+
+### What was tried
+
+In December 2026, with a release build in an emulator: Android 17, Play services 26.32, Chrome 149 with the feature for
+receiving turned on, without a Google account or a screen lock. The server and the test parties ran on the same computer.
+
+| Works                                                                                                           |
+| --------------------------------------------------------------------------------------------------------------- |
+| Receiving an SD-JWT VC and an mdoc, from a link and from a website, also declined or closed                     |
+| Signing in at the issuer, from a link and from a website, also cancelled there, closed and opened again         |
+| An issuer that asks for a presentation in place of signing in, from a website                                   |
+| Receiving the same offer again after declining it, and receiving after signing in to another wallet             |
+| Presenting to a website: `openid4vp-v1-signed` and `-unsigned`, `org-iso-mdoc` with and without a signature     |
+| Presenting from a link, the protocol log and sharing it, checking the status, the message for too many requests |
+
+Not tried yet, so check it on a phone:
+
+- **Passkeys**: a passkey in software replaced those of Android. Without a Google account, Android only offers to use another
+  device. Play services then refused `localhost`, with "The incoming request cannot be validated", as it needs the
+  `assetlinks.json` of a wallet with HTTPS.
+- **The way back from the issuer**: for the same reason, Android didn't verify the link of `/callback`. The tests opened it in
+  the app with `adb`.
+- Chrome 155 without the feature turned on, other browsers, and a phone with several wallets.
