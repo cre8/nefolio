@@ -206,7 +206,7 @@ function RemoveSheet({ passkey, onClose }: { passkey: Passkey; onClose: () => vo
 }
 
 /** Asks for a passkey of the wallet. What it signs is only valid for this one change. */
-async function confirm(optionsJSON: PublicKeyCredentialRequestOptionsJSON) {
+export async function confirm(optionsJSON: PublicKeyCredentialRequestOptionsJSON) {
   try {
     return await startAuthentication({ optionsJSON })
   } catch (error) {

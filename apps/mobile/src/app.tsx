@@ -13,7 +13,7 @@ import { api, auth } from './api.ts'
 import { CatalogSheet } from './catalog.tsx'
 import { useCredentialList } from './credential-list.ts'
 import { Credentials } from './credentials.tsx'
-import { registerCredentials } from './dc-api.ts'
+import { registerCredentials, unregisterWallet } from './dc-api.ts'
 import { DeferredCredentials } from './deferred.tsx'
 import { Activity } from './history.tsx'
 import { IssuerSheet } from './issuer-sheet.tsx'
@@ -58,6 +58,11 @@ function Main() {
     // Of another user, or of nobody
     if (!userId) queryClient.clear()
   }, [userId])
+  const isSignedOut = !session.data && !session.isPending && !session.error
+  useEffect(() => {
+    // Also when another device deleted the wallet or signed this one out. Android would keep the claims of its credentials
+    if (isSignedOut) unregisterWallet().catch(reportError)
+  }, [isSignedOut])
 
   if (session.data) {
     const { id, name } = session.data.user

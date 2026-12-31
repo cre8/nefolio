@@ -6,7 +6,7 @@ import * as SecureStore from 'expo-secure-store'
 import { hc } from 'hono/client'
 import { Platform } from 'react-native'
 // Without the extension, as the web version uses `passkey.web.ts`
-import { createPasskey, getPasskey } from './passkey'
+import { createPasskey, forgetPasskey, getPasskey } from './passkey'
 
 const isWeb = Platform.OS === 'web'
 export const PUBLISHED_WALLET_URL = 'https://nefolio.eudi-wallet.dev'
@@ -64,5 +64,17 @@ export async function confirmPresentation(id: string, json: Required<Presentatio
   } catch (error) {
     // Often not the choice of the user, such as when Android doesn't accept the app for the wallet
     throw new Error(`Nothing was shared. ${(error as Error).message}`, { cause: error })
+  }
+}
+
+/** Asks for the passkey, and then deletes the wallet on the server. */
+export async function deleteWallet(): Promise<void> {
+  const options = await unwrap(api.wallet.deletion.$post())
+  const confirmation = await getPasskey(options).catch((cause) => {
+    throw new Error(`Nothing was deleted. ${(cause as Error).message}`, { cause })
+  })
+  await unwrap<unknown>(api.wallet.delete.$post({ json: { confirmation } }))
+  for (const { id } of options.allowCredentials ?? []) {
+    await forgetPasskey(options.rpId ?? new URL(WALLET_URL).hostname, id)
   }
 }
