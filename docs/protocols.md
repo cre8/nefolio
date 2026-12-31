@@ -38,6 +38,8 @@ between them, or `none`. Without it, the wallet has some credentials of the EUDI
 - `authorizationServer` is where the user signs in, for an issuer with several. Without it, the wallet uses the first one that
   supports signing in.
 - Being in a catalog doesn't make an issuer trusted. It is checked against the trust lists like any other.
+- Users can have up to 3 catalogs of their own, see [Settings of a wallet](#settings-of-a-wallet). Each can have up to 256 KB,
+  50 credentials and 10 issuers. When one can't be used, the wallet says why.
 - Many issuers have to know the redirect URI of the wallet before a user can sign in without an offer, see below. EUDIPLO has
   `walletInitiatedRedirectUris` for it.
 
@@ -47,12 +49,17 @@ For an offer with the authorization code grant, or without any grant, the wallet
 user approves the offer. The issuer returns the user to `/callback`, and the wallet receives the credential. The user has
 an hour for it, and can sign in to the wallet again when the issuer returns them to another browser.
 
+What was started with a client ID continues with it, also after it was changed: signing in, waiting for a credential, and
+renewing it, as the refresh token only works for that client. For what is from before the wallet kept it, that is the client ID
+of the server. So when you change `CLIENT_ID`, those credentials can't be renewed.
+
 It uses PKCE, pushed authorization requests, `dpop_jkt`, the wallet attestation and the `iss` check when the issuer
 supports them. It asks for credentials by `scope`, or with `authorization_details` when one has no scope.
 
 Many issuers only accept clients they know. Register these there:
 
-- **Client ID**: `nefolio`, or what you set as `CLIENT_ID`
+- **Client ID**: `nefolio`, or what the server has as `CLIENT_ID`. Each user can choose another one in the
+  [settings](#settings-of-a-wallet)
 - **Redirect URI**: the origin of the wallet with `/callback`, such as `https://wallet.example/callback`
 
 ## Notifications
@@ -70,26 +77,44 @@ The user keeps the credential when the notification fails.
 Nothing is sent when the user declines an offer, as nothing was issued then. Deleting an accepted credential later sends
 nothing either, as OpenID4VCI has no event for that: `credential_deleted` is only for an issuance that did not succeed.
 
+The same goes for deleting the whole wallet. When a credential is being renewed at that moment, the deletion waits up to three
+seconds, so that its issuer is still told. An offer that is just being received can end without a notification.
+
 ## Renewing credentials
 
 When the issuer returns a refresh token, the wallet can get new copies of the credential without an offer or signing in.
 The new copies replace the old ones, and can have other data in them.
 
-- **By itself**, when the overview is open and the credential expired or has no unused copy left. Each time that is tried
-  once. When it fails, the credential stays as it is.
+- **By itself**, when the credential expired or has no unused copy left. A client tries that once while its overview is open, and
+  the server [without one](#without-a-client). When it fails, the credential stays as it is.
 - **By hand**, with **Renew** in the details of the credential, which also shows why it failed.
 
 Only one client at a time renews a credential, as an issuer can take a refresh token that is used twice for a stolen one.
 
 The token is bound to the key that the credential was received with (DPoP and wallet attestation), so the wallet keeps that
-key like the others. The token itself is in the database in the clear. An issuer can learn from a renewal that the copies were used, but not
-where. Credentials from before the wallet kept refresh tokens have to be received again once.
+key like the others. The token itself is in the database, [encrypted](deploy.md#encrypt-the-keys) when the server has a
+secret for that. An issuer can learn from a renewal that the copies were used, but not where. Credentials from before the
+wallet kept refresh tokens have to be received again once.
+
+## Status of credentials
+
+An issuer can revoke or suspend a credential on a status list (Token Status List, only as a JWT). While the wallet is open it
+asks the server for the status every minute, and the server keeps each list for all of its users:
+
+- For 5 minutes, or for less when its `ttl` or `exp` says so. To see a change at once, use **Check the status now** in the
+  technical details of the credential.
+- When a list can't be loaded, the server tries again after a minute. Until then it uses the previous one, as long as its
+  `ttl` and `exp` allow that. Otherwise the status is unknown, and the wallet shows no warning.
+- A list has 5 seconds to answer. One that is larger than 512 KB is used, but loaded each time.
+- The signature of a list is verified, but not whose it is.
+
+The server keeps up to 100 lists, and removes those that were not loaded for a day when it loads others.
 
 ## Credentials that take longer
 
 An issuer can need time to prepare a credential, for example when somebody has to approve it. The overview then shows that
-it is still being prepared, and the wallet asks for it again as often as the issuer allows. **It only does that while the
-overview is open**, as the server does nothing by itself.
+it is still being prepared, and the wallet asks for it again as often as the issuer allows while that is open. Otherwise the server
+asks, see [Without a client](#without-a-client).
 
 - The access token usually expires long before the credential is ready, so the issuer should also return a refresh token.
   Without one the wallet has to give up when the access expired.
@@ -100,6 +125,38 @@ overview is open**, as the server does nothing by itself.
 - A renewal can be deferred as well. The credential stays usable until the new one is there.
 
 To try it, use `curl "http://localhost:3100/offer?deferred=30"` for a credential that is ready after 30 seconds.
+
+## Without a client
+
+The Node.js server asks for deferred credentials and renews credentials by itself (`background.ts`). **On Cloudflare it doesn't**,
+so there it only happens while the overview of a client is open.
+
+- **Deferred credentials**: not more often than the issuer allows, and 15 seconds later than an open client would. The longer it
+  takes, the longer the pauses: a tenth of the time that passed, up to an hour. After an error they grow from a minute to a day.
+- **Renewals**: the same credentials that a client would renew. The server looks for them once an hour, and spreads them over
+  the hour after that. When it fails, it tries again after 5 minutes, 20 minutes, 80 minutes and so on, up to a day. It gives up when
+  the issuer ended the access or refuses the credential, or after 8 attempts. A client that is opened then, or **Renew**, still
+  tries it. When the issuer needs more time for a renewal and then refuses it, or the user cancels it, the server doesn't ask
+  for it again.
+- **Not for everyone at once**: 5 wallets at a time, 2 for the same issuer, and one credential of each wallet. Who is next is random.
+  An issuer that doesn't answer is left alone for a minute up to an hour, for all wallets.
+- **Not for wallets that nobody uses**: it ends 30 days after a client last used the wallet, and goes on when one does again.
+  All wallets from before this was added count as used when the server was updated.
+- **Not without the signer**: when it is one of its own and is down, the server waits for it. That doesn't count as an attempt.
+
+Clients and servers reserve what they do, so it is never done twice. When the server stops, it starts nothing new and finishes
+what it began, as a refresh token can be valid only once.
+
+### What the user is told
+
+The activity marks as **New** that a deferred credential arrived or failed, and that the server gave up on a renewal. The number is
+also at its tab, until the user opens it. A renewal that worked is only listed, and only the
+last one of each credential when the server did it.
+
+The web app can also show a notification, when the [operator set it up](docker.md#notifications) and the user turns it on in the
+settings, for each browser. It only says that something arrived or that there is a problem, not which credential or issuer.
+Turning it off, signing the device out and deleting the wallet end it. On an iPhone or iPad, the web app has to be on the Home
+Screen for it. The Android app has none, as that needs an account with Firebase.
 
 ## Credentials without a key
 
@@ -173,9 +230,22 @@ from, as that can be another one than the issuer.
 - **Metadata in the offer** (`credential_issuer_metadata`, `authorization_server_metadata`) is ignored. The wallet gets it from
   the issuer itself.
 - **The offer has to be in the request**. A `credential_offer_uri` is refused.
-- It works with the [browser extension](browser-extension.md), not with the Android app.
+- It works with the [browser extension](browser-extension.md) and the [Android app](android.md#receive-from-a-website).
 
-To try it, open <http://localhost:3100> with the extension.
+To try it, open <http://localhost:3100> with the extension, or in Chrome on a phone with the app.
+
+## Asking for the request
+
+A link of a verifier usually only says where the request is (`request_uri`). With `request_uri_method=post`, the wallet asks for
+it with a POST (OpenID4VP 1.0 Section 5.10) and sends:
+
+- `wallet_metadata`: the formats, client identifier prefixes, algorithms and response modes that work. It is the same for all
+  users.
+- `wallet_nonce`: a new random value. The verifier has to sign it together with the request, so that nobody can use an old
+  request again. A request without it, or with another one, is refused. So is a request with a `wallet_nonce` that the
+  wallet didn't send.
+
+With a GET the verifier hears nothing about the wallet. To try it, use `curl "http://localhost:3100/request?post"`.
 
 ## Confirming a transaction
 
@@ -197,14 +267,45 @@ requires of every wallet:
   query that a transaction refers to, also when the verifier accepts several.
 - The activity keeps what was confirmed, with the amount and the payee.
 
-**Two things differ from TS12**, to make testing easier:
+**Three things differ from TS12**, to make testing easier:
 
-- Any SD-JWT VC can confirm a transaction, such as a PID. TS12 only allows credentials whose type metadata says so. The
-  wallet doesn't read that metadata, so it also uses its own labels in place of those of the issuer.
+- Any SD-JWT VC can confirm a transaction, such as a PID. TS12 only allows credentials whose [type metadata](#type-metadata)
+  has the type in `transaction_data_types`. For any other, the wallet shows a warning before you confirm, and leaves the
+  decision to you.
+- The labels of the issuer never replace those of the wallet, as they could say something else than what is confirmed. The
+  wallet shows what the issuer calls a value below it, and `transaction_title` and `security_hint` as a note from the issuer.
+  The amount, the payee and the buttons always have the words of the wallet, so `affirmative_action_label` and
+  `denial_action_label` are not used. Nothing is left out, whatever `visualisation` says.
 - `amr` always claims possession and inherence, both as `other`. A passkey doesn't tell whether the user was verified with a
   fingerprint, a face or a PIN.
 
-To try it, use `curl "http://localhost:3100/request?signed&payment"`.
+To try it, use `curl "http://localhost:3100/request?signed&payment"`. With `curl "http://localhost:3100/offer?card"` you get a
+payment card, whose type metadata allows payments: compare `/request?signed&payment&card` with `/request?signed&login&card`.
+
+## Type metadata
+
+When the `vct` of an SD-JWT VC is an `https` URL, the wallet loads the type metadata from there
+([draft 28](https://www.ietf.org/archive/id/draft-ietf-oauth-sd-jwt-vc-28.html#section-5), which has no `.well-known` address
+for it any more). It is used for:
+
+- The name, look and description of the credential, when the metadata of the issuer has none. Only the `simple` rendering, not
+  SVG templates.
+- The names of claims that the metadata of the issuer doesn't name.
+- Which transactions the credential can confirm, see [Confirming a transaction](#confirming-a-transaction).
+
+**When it is loaded**: when a credential is received or renewed, after you accepted it. The wallet keeps what it needs from it
+with the credential, and that is the only cache. It never loads it for a request, as the issuer would learn when you use the
+credential. An offer therefore doesn't show it yet.
+
+**What can go wrong**:
+
+- A document that is not what `vct#integrity`, `extends#integrity` or the hash of another document that it refers to says: the
+  credential is refused. So is a type that extends itself. An image with a wrong hash is left out.
+- It can't be loaded within 20 seconds, is larger than 1 MB, is for another `vct`, or extends more than four others: the credential is accepted
+  without any of it. That is also the case when a type that it extends can't be loaded, such as one with a URN.
+
+The wallet doesn't check the claims against the metadata (`mandatory` and `sd`), and doesn't load the schemas of transactions,
+as it has its own.
 
 ## Encryption
 
@@ -235,7 +336,8 @@ TRUST_LISTS="https://lists.example/pid.jwt#sha256=9f86d081…"
 - Before the signer changes, name both with a comma in between: `#sha256=<old>,<new>`.
 - For the URL of a root certificate, it is the fingerprint of that certificate.
 - When a verifier asks for credentials of the issuers on a list (`etsi_tl`), the list can be signed by anyone, unless you
-  configured the same URL with a fingerprint.
+  configured the same URL with a fingerprint. The wallet loads up to 5 of them for a request within 10 seconds. Those
+  that you didn't configure can have up to 512 KB and 100 certificates. The others don't match.
 
 The lists of the European Commission are used without a fingerprint: they are signed with certificates that change, which
 are not the same for all lists, and which come without their authority.
@@ -257,17 +359,53 @@ nothing else. When the CRL can't be loaded or used, the party stays trusted, and
 it, except for a registrar.
 
 None of this blocks a request: the wallet shows the result, and the user decides. With `REQUIRE_TRUSTED_VERIFIERS=true`
-the wallet refuses verifiers that are not trusted. The lists are fetched every 6 hours,
+the wallet refuses verifiers that are not trusted. Each user can change both settings for their own wallet, see
+[Settings of a wallet](#settings-of-a-wallet). The lists are fetched every 6 hours,
 or after a minute when a certificate is not on them, and used until their `NextUpdate`.
 
 What is not checked:
 
 - Whether access certificates follow their ETSI profile. An authority with certificates that rely on name constraints is
   not trusted.
-- Certificates that only offer OCSP and no CRL, CRLs that are larger than 512 KB or signed by someone else than the issuer
+- Certificates that only offer OCSP and no CRL, CRLs that are larger than 512 KB (32 KB with your own trust lists) or signed by someone else than the issuer
   of the certificate, and whether the signer of a trust list was revoked. For the first, the wallet shows no hint.
 - Whether the signer of a credential was revoked after the wallet received it: a credential keeps the trust from when it
   was issued or renewed.
+
+## Settings of a wallet
+
+`TRUST_LISTS`, `REQUIRE_TRUSTED_VERIFIERS`, `CLIENT_ID` and `CATALOGS` are the defaults of the server. Under **Settings → Setup
+for your tests**, each user can change them for their own wallet: use other trust lists and catalogs in addition to those of
+the server or in place of them, refuse verifiers that are not trusted or not, and choose a client ID. What is not changed
+follows the server. A request and its [protocol log](protocol-log.md) say what was changed.
+
+Your own trust lists support the same as `TRUST_LISTS`: a role such as `access=`, fingerprints with `#sha256=`, and `none`. Up to
+10 are possible, with up to 512 KB and 100 certificates each. For a certificate that leads to one of them, a CRL can have up to
+32 KB, as it is read again for each check. The addresses are checked when you save them, and the server stores them in the
+clear. Whether a list can be loaded shows right after that in the settings, as it can also change later.
+
+- **Others are not affected.** What the server loads for the lists of a user, including revocation lists, is only used for that
+  user, also when others have the same list. When a party is trusted because of your list, the wallet says so.
+- **You can turn off `REQUIRE_TRUSTED_VERIFIERS` for yourself**, as with your own trust lists you could trust any verifier
+  anyway. An operator who wants to enforce it has to set `ALLOW_OWN_SETTINGS=false`. Then nobody can change settings, and what
+  they changed before is ignored until it is allowed again. Credentials still keep the client ID they were received with.
+- **A change needs no confirmation with the passkey.** Someone with a stolen session could make their verifier look trusted.
+  But they can already see the claims in the wallet, and sharing a credential still needs your passkey. You would see that the
+  verifier is on _your own_ trust list, and that your own settings are used.
+
+The [wallet attestation](#attestations) contains the client ID, so with your own the server attests a wallet with that name.
+
+## Doing something wrong on purpose
+
+The user can pick a mistake for one request, see [Deliberate mistakes](testing.md#deliberate-mistakes). A client gets those that are
+possible in `mistakes`, of an offer or of each credential that could be shared, and sends one back as `mistake`, for a presentation
+with `confirmation` as well as with `approve`. The result, the error and the entry in the history then have
+`mistake: { type, outcome }`, with `accepted`, `refused` or `unknown`.
+
+- **It never goes further than a right answer.** The verifier gets the claims that were shown and no others, and nothing that is valid
+  for anyone else. What is wrong is random, or signed by a key that is thrown away.
+- **A presentation with a mistake uses a copy** like any other, as the verifier has seen it.
+- **When an issuer accepts it, the credential is right.** Only the proof was wrong, and not the key in it.
 
 ## Attestations
 
@@ -284,5 +422,7 @@ An issuer that checks them has to trust the certificate of your server first. Do
 or from `/api/wallet-provider/certificate.pem`. It is created on first use and kept in the database.
 
 The attestations say what the issuer wants to hear: the first `key_storage` and `user_authentication` level it accepts,
-although the keys are software keys that the server can use by itself. The status list they refer to never revokes anything.
+although the keys are software keys that the server can use by itself. The status list they refer to never revokes
+a wallet. It has one revoked entry, which no wallet gets: only an attestation that is sent as a
+[deliberate mistake](testing.md#deliberate-mistakes) refers to it.
 The wallet doesn't check that an access token is bound to its DPoP key.

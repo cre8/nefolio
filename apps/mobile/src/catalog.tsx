@@ -3,6 +3,7 @@ import { displayOf, FORMAT_NAMES, issuerOffer, partyName, unwrap } from '@wallet
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native'
 import { api } from './api.ts'
 import { CARD_HEADER, CredentialCard } from './credential-card.tsx'
+import { RequestError } from './protocol-log.tsx'
 import { useColors } from './theme.ts'
 import { ErrorMessage, Panel, Sheet, Text } from './ui.tsx'
 
@@ -18,7 +19,7 @@ export function CatalogSheet(props: {
   const catalogs = useQuery({ queryKey: ['catalogs'], queryFn: () => unwrap(api.catalogs.$get()) })
 
   return (
-    <Sheet title="Add a credential" onClose={onClose} busy={pending} footer={error && <ErrorMessage error={error} />}>
+    <Sheet title="Add a credential" onClose={onClose} busy={pending} footer={error && <RequestError error={error} />}>
       {catalogs.isPending && <ActivityIndicator color={colors.muted} />}
       <ErrorMessage error={catalogs.error} />
       {catalogs.data?.length === 0 && (

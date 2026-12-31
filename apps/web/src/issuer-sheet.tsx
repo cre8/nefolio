@@ -1,6 +1,7 @@
 import { displayOf, FORMAT_NAMES, UNBOUND_HINT } from '@wallet/client'
 import type { IssuerView } from '@wallet/core'
-import { ErrorMessage, OpenRow, Panel, Party, Sheet } from './ui.tsx'
+import { RequestError } from './protocol-log.tsx'
+import { OpenRow, Panel, Party, Sheet } from './ui.tsx'
 
 /** What the user can get from an issuer that they entered the address of. */
 export function IssuerSheet(props: {
@@ -18,7 +19,7 @@ export function IssuerSheet(props: {
       title="What do you want to add?"
       onClose={onClose}
       busy={pending}
-      footer={error && <ErrorMessage error={error} />}
+      footer={error && <RequestError error={error} />}
     >
       <Party label="Issuer" party={issuer} />
       <Panel>

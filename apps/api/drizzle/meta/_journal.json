@@ -50,6 +50,34 @@
       "when": 1798627917999,
       "tag": "0006_concurrency",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1798670708119,
+      "tag": "0007_protocol_log",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1798673099793,
+      "tag": "0008_wallet_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1798680924080,
+      "tag": "0009_count_unused_from_now",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1798681952007,
+      "tag": "0010_wallet_lifecycle",
+      "breakpoints": true
     }
   ]
 }

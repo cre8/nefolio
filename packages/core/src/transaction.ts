@@ -103,6 +103,8 @@ const zEntry = z.discriminatedUnion('type', [
 ])
 type Entry = z.infer<typeof zEntry>
 
+export const TRANSACTION_TYPES: string[] = zEntry.options.map((option) => option.shape.type.value)
+
 /** What the user confirms. */
 export type Transaction = Entry extends infer Each
   ? Each extends { type: infer Type; payload: infer Payload }
@@ -129,7 +131,7 @@ export function readTransactions(
 ): TransactionData[] {
   return parseTransactionData({ transactionData }).map(({ transactionData: decoded, encoded }) => {
     const { type } = decoded
-    if (!zEntry.options.some((option) => option.shape.type.value === type)) {
+    if (!TRANSACTION_TYPES.includes(type)) {
       throw new WalletError('unsupported', `The wallet does not know the transaction type '${type}', so it is refused`)
     }
     const { data, error } = zEntry.safeParse(decoded)

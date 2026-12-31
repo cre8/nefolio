@@ -1,7 +1,17 @@
-import type { DeferredCredential, HistoryEntry, PendingRequest, StoredCredential, TrustListState } from '@wallet/core'
+import type {
+  DeferredCredential,
+  HistoryEntry,
+  LogAction,
+  LogPart,
+  PendingRequest,
+  StoredCredential,
+  TrustListState,
+} from '@wallet/core'
 import type { WalletProviderIdentity } from '@wallet/core/provider'
 import { type BaseSQLiteDatabase, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import type { EncryptedValue } from './key-vault.ts'
+import type { OwnSettings } from './own-settings.ts'
+import type { News, PushSubscriptionData } from './push-subscriptions.ts'
 
 const timestamp = (name: string) => integer(name, { mode: 'timestamp_ms' })
 
@@ -15,6 +25,10 @@ export const user = sqliteTable('user', {
   image: text('image'),
   createdAt: timestamp('created_at').notNull(),
   updatedAt: timestamp('updated_at').notNull(),
+  /** The day that a client last used the wallet, see `uses.ts`. Not `updatedAt`, which is that for the signer. */
+  lastUsedAt: timestamp('last_used_at').$defaultFn(() => new Date()),
+  /** Set from when the clean-up decided to delete the wallet until it is gone. It can't be used any more then. */
+  abandonedAt: timestamp('abandoned_at'),
 })
 
 const userId = () =>
@@ -138,6 +152,46 @@ export const lease = sqliteTable(
   (table) => [primaryKey({ columns: [table.userId, table.name] })]
 )
 
+/**
+ * What the server does for a credential without a client, see `background.ts`. A renewal has a row from when it is due, and a
+ * deferred credential once the server asked for it.
+ */
+export const backgroundTask = sqliteTable(
+  'background_task',
+  {
+    type: text('type').$type<'deferred' | 'renewal'>().notNull(),
+    /** Of the deferred credential, or of the credential to renew. */
+    id: text('id').notNull(),
+    userId: userId(),
+    /** Those that failed, since the last one that worked. */
+    attempts: integer('attempts').notNull().default(0),
+    /** Not set when the server gave up, or the issuer is preparing the new version. */
+    nextAttemptAt: integer('next_attempt_at'),
+    /** When the credential to renew was issued. Another one is a new reason to try. */
+    issuedAt: integer('issued_at'),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.type, table.id] })]
+)
+
+/** The browsers that get a message when something happened without the user, see `push-subscriptions.ts`. */
+export const pushSubscription = sqliteTable(
+  'push_subscription',
+  {
+    /** A hash of its address, with which the browser finds out whether it is here. */
+    id: text('id').notNull(),
+    userId: userId(),
+    /** Where it was turned on, so that it ends when that device is signed out. The session can have expired by now. */
+    sessionId: text('session_id').notNull(),
+    data: text('data', { mode: 'json' }).$type<PushSubscriptionData>().notNull(),
+    createdAt: integer('created_at').notNull(),
+    /** What it was not told yet. */
+    pending: text('pending').$type<News>(),
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: integer('next_attempt_at').notNull().default(0),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.id] })]
+)
+
 export const pendingRequest = sqliteTable(
   'pending_request',
   {
@@ -160,13 +214,42 @@ export const historyEntry = sqliteTable(
   (table) => [primaryKey({ columns: [table.userId, table.id] })]
 )
 
+/** What was exchanged for a request, one row for each time that the client called the wallet for it. */
+export const protocolLog = sqliteTable(
+  'protocol_log',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    userId: userId(),
+    /** Of the request, which is also that of its history entry. */
+    logId: text('log_id').notNull(),
+    action: text('action').$type<LogAction>().notNull(),
+    data: text('data', { mode: 'json' }).$type<LogPart>().notNull(),
+    size: integer('size').notNull(),
+    /** Set when it failed. So that failures can be listed without reading all of `data`. */
+    failure: text('failure', { mode: 'json' }).$type<Pick<LogPart, 'flow' | 'party'> & { message: string }>(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    index('protocol_log_user_id').on(table.userId, table.logId),
+    index('protocol_log_created_at').on(table.createdAt),
+  ]
+)
+
+/** What a user changed for their own wallet, see `own-settings.ts`. Most have no row, and use the settings of the server. */
+export const walletSettings = sqliteTable('wallet_settings', {
+  userId: userId().primaryKey(),
+  data: text('data', { mode: 'json' }).$type<OwnSettings>().notNull(),
+  /** Counts the changes, so that nothing is used that was cached before the last one. */
+  revision: integer('revision').notNull().default(1),
+})
+
 /** The wallet provider of this server. It has one row, which is created when it is first needed. */
 export const walletProvider = sqliteTable('wallet_provider', {
   id: text('id').primaryKey(),
   identity: text('identity', { mode: 'json' }).$type<WalletProviderIdentity | EncryptedValue>().notNull(),
 })
 
-/** The trust lists as last fetched, for all users. */
+/** The trust lists as last fetched, for all users. Those that a user added are kept for them alone, see `own-lists.ts`. */
 export const trustList = sqliteTable('trust_list', {
   url: text('url').primaryKey(),
   state: text('state', { mode: 'json' }).$type<TrustListState>().notNull(),

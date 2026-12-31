@@ -1,0 +1,22 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'dev.eudiwallet.nefolio'
+version = '0.1.0'
+
+android {
+  namespace "dev.eudiwallet.nefolio.receive"
+}
+
+dependencies {
+  implementation "com.facebook.react:react-android"
+  implementation "androidx.appcompat:appcompat:1.7.0"
+  implementation "androidx.core:core-ktx:1.17.0"
+  // For the React host of the screen, its theme, and the list of browsers whose origin counts
+  implementation project(':animo-id-expo-digital-credentials-api')
+  // The same versions as there. A newer one also changes how credentials are presented
+  implementation 'androidx.credentials.registry:registry-provider:1.0.0-alpha05'
+  implementation 'androidx.credentials.registry:registry-provider-play-services:1.0.0-alpha05'
+}

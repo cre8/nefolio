@@ -127,8 +127,8 @@ test('receives and shares with encrypted keys, and reports a missing secret', as
       const response = await app.request(path, { method: 'POST', headers, body: JSON.stringify(body) })
       return { status: response.status, body: await response.json() }
     }
-    const { body } = await post('/api/requests', { input: parties.createOffer() })
-    return post(`/api/requests/${body.id}/approve`, {})
+    const offer = await post('/api/requests', { input: parties.createOffer() })
+    return offer.status === 201 ? post(`/api/requests/${offer.body.id}/approve`, {}) : offer
   }
   expect(await receive(appWith(SECRET))).toMatchObject({ status: 200, body: { credentials: [{ name: 'Test PID' }] } })
   const rows = await db.select().from(holderKey)

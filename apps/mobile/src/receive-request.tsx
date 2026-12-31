@@ -2,6 +2,7 @@ import { CameraView, useCameraPermissions } from 'expo-camera'
 import Link from 'lucide-react-native/icons/link'
 import { useEffect, useRef, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
+import { RequestError } from './protocol-log.tsx'
 import { Button, ErrorMessage, Field, Row, Sheet, Text } from './ui.tsx'
 
 export function PasteLink(props: {
@@ -25,7 +26,7 @@ export function PasteLink(props: {
         multiline
         style={{ height: 130, textAlignVertical: 'top' }}
       />
-      <ErrorMessage error={error} />
+      <RequestError error={error} />
       <Row>
         <Button disabled={pending || !input.trim()} onPress={() => onInput(input)}>
           {pending ? 'Opening…' : 'Open link'}

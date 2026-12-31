@@ -36,8 +36,8 @@ Open <http://localhost:5173> and create a wallet. `pnpm dev` also starts a test 
 into the wallet:
 
 ```bash
-curl "http://localhost:3100/offer"            # ?tx_code=1234 for a code, ?signin to sign in, ?attested for a key attestation
-curl "http://localhost:3100/request"          # ?signed for a signed request, ?signed&overask to ask for more than registered
+curl "http://localhost:3100/offer"            # ?tx_code=1234 for a code, ?signin to sign in, ?attested for a key attestation, ?card for a payment card
+curl "http://localhost:3100/request"          # ?signed for a signed request, ?post for one that the wallet asks for with POST, ?signed&overask to ask for more than registered
 ```
 
 Add `format=mdoc` to either for an mdoc instead of an SD-JWT VC. <http://localhost:3100> is a website with links and the Digital
@@ -46,9 +46,9 @@ Credentials API, to try the [browser extension](docs/browser-extension.md) with.
 The test parties have their own trust lists, which `.env.example` refers to. They are created again with each start.
 
 To test with other parties, set `TRUST_LISTS` to theirs or remove it, and turn off `ALLOW_LOCAL_PARTIES`. The wallet then only connects to public addresses over
-https.
+https. Each user can also change the trust lists for their own wallet, see [Settings of a wallet](docs/protocols.md#settings-of-a-wallet).
 
-See [Test it against others](docs/testing.md) for the EUDI playground and Wallet QA.
+See [Testing](docs/testing.md#against-others) for the EUDI playground and Wallet QA.
 
 To run it as one server, `pnpm build`, set `WEB_URL` to the public origin, and run `pnpm --filter @wallet/api start`.
 Passkeys and the camera need https, except on localhost.
@@ -67,7 +67,8 @@ prepares a new one.
 - [Android app](docs/android.md): signing key, installation
 - [Browser extension](docs/browser-extension.md): installation, what it opens, limits
 - [Protocols and trust](docs/protocols.md): signing in at an issuer, trust lists, attestations
-- [Test it against others](docs/testing.md): the EUDI playground and Wallet QA
+- [Protocol log](docs/protocol-log.md): what was exchanged with an issuer or a verifier, and what is hidden
+- [Testing](docs/testing.md): the web app in a browser, and the wallet against the EUDI playground and Wallet QA
 - [Architecture](docs/architecture.md): structure, API for clients, development
 
 ## Why Nefolio?

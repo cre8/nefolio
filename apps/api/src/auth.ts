@@ -4,6 +4,8 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { APIError, isAPIError } from 'better-auth/api'
 import type { AndroidApp } from './android.ts'
 import { toBase64 } from './base64.ts'
+import { CLIENT_ADDRESS_HEADER, networkOf } from './client-address.ts'
+import type { RateLimiter } from './rate-limits.ts'
 import type { EnrolledPasskey } from './remote-signer.ts'
 import type { Database } from './schema.ts'
 import * as schema from './schema.ts'
@@ -16,10 +18,12 @@ export function createAuth(options: {
   android?: AndroidApp
   /** Tells a signer that runs apart about the first passkey of a new wallet. The wallet is only created if it accepts it. */
   enroll?: (userId: string, passkey: EnrolledPasskey) => Promise<void>
+  /** How many wallets can be created from a network. */
+  limitNewWallets?: RateLimiter
   /** Gets the errors that nobody expected. */
   reportError?: (error: unknown) => void
 }) {
-  const { db, secret, webUrl, android, enroll, reportError } = options
+  const { db, secret, webUrl, android, enroll, limitNewWallets, reportError } = options
 
   return betterAuth({
     secret,
@@ -29,6 +33,8 @@ export function createAuth(options: {
     trustedOrigins: [webUrl],
     database: drizzleAdapter(db, { provider: 'sqlite', schema }),
     telemetry: { enabled: false },
+    // Its own limits are for each address. By default it takes that from a header that the client can set
+    advanced: { ipAddress: { ipAddressHeaders: [CLIENT_ADDRESS_HEADER] } },
     onAPIError: {
       // Better Auth answers these itself, so they don't get to `onError` in `app.ts`
       onError: (error) => {
@@ -49,7 +55,13 @@ export function createAuth(options: {
         authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
         registration: {
           requireSession: false,
-          resolveUser: async ({ context }) => {
+          resolveUser: async ({ ctx, context }) => {
+            // Each wallet needs new options, so this limits them before a passkey is made that would then be of no use
+            const network = networkOf(ctx.headers?.get(CLIENT_ADDRESS_HEADER) ?? '')
+            const retryAfter = limitNewWallets?.(network)
+            if (retryAfter !== undefined) {
+              throw new APIError('TOO_MANY_REQUESTS', undefined, { 'X-Retry-After': String(retryAfter) })
+            }
             const name = context?.trim().slice(0, 64) || 'Wallet user'
             return { id: crypto.randomUUID(), name, displayName: name }
           },

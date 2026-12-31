@@ -1,8 +1,9 @@
 import { displayOf, FORMAT_NAMES, type IssuerView, UNBOUND_HINT } from '@wallet/client'
 import ChevronRight from 'lucide-react-native/icons/chevron-right'
 import { Pressable, StyleSheet, View } from 'react-native'
+import { RequestError } from './protocol-log.tsx'
 import { useColors } from './theme.ts'
-import { ErrorMessage, Panel, Party, Sheet, Text } from './ui.tsx'
+import { Panel, Party, Sheet, Text } from './ui.tsx'
 
 /** What the user can get from an issuer that they entered the address of. */
 export function IssuerSheet(props: {
@@ -21,7 +22,7 @@ export function IssuerSheet(props: {
       title="What do you want to add?"
       onClose={onClose}
       busy={pending}
-      footer={error && <ErrorMessage error={error} />}
+      footer={error && <RequestError error={error} />}
     >
       <Party label="Issuer" party={issuer} />
       <Panel>

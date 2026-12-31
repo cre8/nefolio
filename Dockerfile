@@ -33,8 +33,8 @@ COPY --from=server /app/node_modules ./node_modules
 COPY --from=server /app/packages/core ./packages/core
 COPY --from=server /app/packages/monitoring ./packages/monitoring
 COPY --from=server /app/apps/api ./apps/api
-# The only place that is written to
-RUN mkdir /data && chown node:node /data
+# The only place that is written to. The other one is for the database of the signer, when wallets are moved to it
+RUN mkdir /data /signer-data && chown node:node /data /signer-data
 USER node
 VOLUME /data
 
@@ -50,6 +50,7 @@ ARG COMMIT=""
 ENV PORT=3000 DATABASE_URL=file:/data/wallet.db COMMIT=$COMMIT
 COPY --from=web /app/apps/web/dist ./apps/web/dist
 EXPOSE 3000
+# Not `/api/health`, which also fails when the signer is down. What restarts an unhealthy container must leave this one alone
 HEALTHCHECK --interval=30s --start-interval=1s --start-period=20s \
-  CMD ["node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+  CMD ["node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/api/health/live').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 CMD ["node", "apps/api/src/main.ts"]

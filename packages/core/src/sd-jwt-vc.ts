@@ -4,7 +4,14 @@ import { SdJwtVcInstance } from '@sd-jwt/sd-jwt-vc'
 import { leafJwk, type WalletFetch } from './callbacks.ts'
 import { type ClaimQuery, presentationFrame } from './disclosure.ts'
 import { WalletError } from './error.ts'
-import type { CredentialFormat, CredentialInfo, IssuedCredential, PresentationBinding } from './format.ts'
+import type {
+  CredentialFormat,
+  CredentialInfo,
+  IssuedCredential,
+  OpenId4VpBinding,
+  PresentationBinding,
+} from './format.ts'
+import { limitedFetch } from './limited-fetch.ts'
 import type { KeyStore, WalletCrypto } from './types.ts'
 
 /**
@@ -30,18 +37,26 @@ async function fetchIssuerJwk(fetch: WalletFetch, issuer: unknown, kid: string |
 }
 
 async function fetchJson(fetch: WalletFetch, url: string): Promise<Record<string, unknown>> {
-  const response = await fetch(url, { headers: { Accept: 'application/json' } }, { type: 'jwks' })
+  const response = await limitedFetch(fetch, url, { headers: { Accept: 'application/json' } })
   if (!response.ok) throw new WalletError('issuer_error', `Could not fetch ${url}: status ${response.status}`)
   return (await response.json()) as Record<string, unknown>
 }
 
+/** What the key binding JWT says, without the hash of the presentation. */
+export const keyBindingClaims = ({ claims, clientId, nonce }: OpenId4VpBinding) => ({
+  iat: Math.floor(Date.now() / 1000),
+  ...claims,
+  aud: clientId,
+  nonce,
+})
+
 const decodeJson = (part: string) => JSON.parse(bytesToString(base64url.decode(part))) as Record<string, unknown>
 
 export class SdJwtVcFormat implements CredentialFormat {
-  private readonly options: { keys?: KeyStore; crypto: WalletCrypto; fetch: WalletFetch }
+  private readonly options: { keys?: Pick<KeyStore, 'sign'>; crypto: WalletCrypto; fetch: WalletFetch }
 
   /** Without `keys` it can't sign, which is for the signer. */
-  constructor(options: { keys?: KeyStore; crypto: WalletCrypto; fetch: WalletFetch }) {
+  constructor(options: { keys?: Pick<KeyStore, 'sign'>; crypto: WalletCrypto; fetch: WalletFetch }) {
     this.options = options
   }
 
@@ -114,14 +129,7 @@ export class SdJwtVcFormat implements CredentialFormat {
     })
     const frame = presentationFrame(await this.claims(compact), queries) as Parameters<typeof instance.present>[1]
     return instance.present(compact, frame, {
-      kb: binding && {
-        payload: {
-          ...binding.claims,
-          iat: Math.floor(Date.now() / 1000),
-          aud: binding.clientId,
-          nonce: binding.nonce,
-        },
-      },
+      kb: binding && { payload: keyBindingClaims(binding) },
     })
   }
 }

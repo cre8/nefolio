@@ -1,7 +1,7 @@
 import { parseTrustSource, TrustLists, type WalletOptions } from '@wallet/core'
 import { webCrypto } from '@wallet/core/webcrypto'
-import { eq } from 'drizzle-orm'
-import { type Database, trustList } from './schema.ts'
+import { createListCache } from './list-cache.ts'
+import type { Database } from './schema.ts'
 
 /** The lists that the European Commission publishes for testing. */
 const EC_ACCEPTANCE_LISTS = ['pid', 'pub-eaa', 'wrpac', 'wrprc'].map(
@@ -28,14 +28,6 @@ export function createTrust(options: { db: Database; urls: string[]; fetch: Wall
     urls,
     fetch,
     crypto: webCrypto,
-    cache: {
-      get: async (url) => (await db.select().from(trustList).where(eq(trustList.url, url)))[0]?.state,
-      async put(state) {
-        await db
-          .insert(trustList)
-          .values({ url: state.url, state })
-          .onConflictDoUpdate({ target: trustList.url, set: { state } })
-      },
-    },
+    cache: createListCache(db),
   })
 }

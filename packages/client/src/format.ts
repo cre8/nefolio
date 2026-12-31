@@ -1,4 +1,11 @@
-import type { ClaimLabel, CredentialDisplay, CredentialFormatId, CredentialStatus, PartyView } from '@wallet/core'
+import type {
+  ClaimLabel,
+  CredentialDisplay,
+  CredentialFormatId,
+  CredentialStatus,
+  LocalizedText,
+  PartyView,
+} from '@wallet/core'
 import { inLanguage } from '@wallet/core/display'
 
 /** React Native has no `navigator.languages`. */
@@ -44,13 +51,16 @@ export function partyName({ name, identifier }: Pick<PartyView, 'name' | 'identi
 export const displayOf = ({ name, display = [] }: { name: string; display?: CredentialDisplay[] }): CredentialDisplay =>
   inLanguage(display, languages()) ?? { name }
 
+/** What the issuer wrote, in the language of the user. */
+export const issuerText = (texts: LocalizedText[]): string | undefined => inLanguage(texts, languages())?.name
+
 /** The name the issuer has for a claim, in the language of the user. `null` in a path stands for any array index. */
 export function issuerLabel(labels: ClaimLabel[] | undefined, path: (string | number)[]): string | undefined {
   const label = labels?.find(
     (label) =>
       label.path.length === path.length && label.path.every((part, index) => part === null || part === path[index])
   )
-  return label && inLanguage(label.names, languages())?.name
+  return label && issuerText(label.names)
 }
 
 /** Where to load an image of the issuer from. The server fetches it, so that the issuer doesn't see the browser. */
@@ -100,5 +110,17 @@ export const problemOf = (validUntil?: number, status?: CredentialStatus): Probl
   if (status === 'revoked' || status === 'suspended') return status
   return validUntil !== undefined && validUntil < Date.now() ? 'expired' : undefined
 }
+
+/** What the issuer says about a credential now. */
+export const STATUS_NAMES: Record<CredentialStatus, string> = {
+  valid: 'Valid',
+  revoked: 'Revoked',
+  suspended: 'Suspended',
+  unknown: "The issuer's list could not be read",
+}
+/** The answer to a user who checked it, as nothing else changes when it is the same as before. */
+export const checkedStatus = (checked?: { status: CredentialStatus | null; at: number }) =>
+  checked?.status && `${STATUS_NAMES[checked.status]}, checked at ${new Date(checked.at).toLocaleTimeString('en-GB')}`
+
 export const problemLabel = (problem: Problem) => VALIDITY[problem].label
 export const problemText = (problem: Problem) => VALIDITY[problem].text

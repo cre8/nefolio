@@ -7,6 +7,7 @@ import {
   calculateJwkThumbprint,
   compactDecrypt,
   decodeJwt,
+  decodeProtectedHeader,
   exportJWK,
   generateKeyPair,
   importJWK,
@@ -16,6 +17,7 @@ import {
   SignJWT,
 } from 'jose'
 import { decodeAttestation } from './attestation.ts'
+import { CARD_CLAIMS, createCard } from './card.ts'
 import { dnsName } from './certificate.ts'
 import {
   createIsoMdocRequest,
@@ -25,8 +27,12 @@ import {
   verifyIsoMdocResponse,
 } from './iso-mdoc.ts'
 import { createMdocIssuer, MDOC_NAMESPACE, MDOC_PID, verifyDeviceResponse } from './mdoc.ts'
+import { Refusal, refuseWith } from './refusal.ts'
 import { createTrustInfrastructure, organization, type TrustListId } from './trust.ts'
+import { checkWalletStatus } from './wallet-status.ts'
 
+export { LOGIN, withCard } from './card.ts'
+export { createAuthority, dnsName } from './certificate.ts'
 export { openHpke } from './hpke.ts'
 export { decryptIsoMdocResponse } from './iso-mdoc.ts'
 
@@ -37,10 +43,10 @@ export { decryptIsoMdocResponse } from './iso-mdoc.ts'
 
 const PRE_AUTHORIZED_CODE_GRANT = 'urn:ietf:params:oauth:grant-type:pre-authorized_code'
 /**
- * Two need a key attestation, with the `jwt` and the `attestation` proof type. The last one is not bound to a key, so it
+ * Two need a key attestation, with the `jwt` and the `attestation` proof type. The unbound one is not bound to a key, so it
  * belongs to whoever has it.
  */
-const CONFIGURATION_IDS = ['pid', 'pid-mdoc', 'pid-attested', 'pid-attestation-proof', 'pid-unbound'] as const
+const CONFIGURATION_IDS = ['pid', 'pid-mdoc', 'pid-attested', 'pid-attestation-proof', 'pid-unbound', 'card'] as const
 export type ConfigurationId = (typeof CONFIGURATION_IDS)[number]
 const VCT = 'urn:eudi:pid:1'
 
@@ -75,11 +81,15 @@ export interface PresentationRequestOptions {
   extraParams?: Record<string, unknown>
   /** Send a signed request object by reference, from a verifier identified by its certificate (`x509_san_dns`). */
   signed?: boolean
+  /** Let the wallet ask for that request object with `request_uri_method=post`. */
+  post?: boolean
   /** What the user has to confirm. */
   transactionData?: object[]
+  /** Tell the wallet that all is fine, whatever it sends. This is the verifier that a tester wants to find. */
+  careless?: boolean
 }
 
-export interface DcApiRequestOptions extends Omit<PresentationRequestOptions, 'responseMode'> {
+export interface DcApiRequestOptions extends Omit<PresentationRequestOptions, 'responseMode' | 'post' | 'careless'> {
   /** The website that asks, by default that of the verifier. */
   origin?: string
   responseMode?: 'dc_api' | 'dc_api.jwt'
@@ -182,6 +192,7 @@ interface Session {
   /** As sent. */
   transactionData?: string[]
   outcome: PresentationOutcome
+  careless?: boolean
   /** The authorization request that the presentation is for. */
   authorization?: string
 }
@@ -194,11 +205,14 @@ export interface TestPartiesOptions {
   batchSize?: number
   /** The root certificates (PEM) of the wallet providers whose attestations are accepted. */
   trustedWalletProviders?: () => Promise<string[]>
+  /** Loads the status list of a wallet provider. Without it, it is not checked whether a wallet was revoked. */
+  loadStatusList?: (uri: string) => Promise<string>
 }
 
 export async function createTestParties(options: TestPartiesOptions) {
-  const { baseUrl, batchSize = 3, trustedWalletProviders = async () => [] } = options
+  const { baseUrl, batchSize = 3, trustedWalletProviders = async () => [], loadStatusList } = options
   const issuerUrl = `${baseUrl}/issuer`
+  const card = createCard(issuerUrl)
   const issuerKey = await keyPair('issuer-key')
   const encryptionKey = await keyPair('encryption-key', 'ECDH-ES')
 
@@ -226,7 +240,9 @@ export async function createTestParties(options: TestPartiesOptions) {
     },
   } satisfies Record<string, Reader>
   const isoMdocSessions = new Map<string, IsoMdocSession>()
-  const requestObjects = new Map<string, Record<string, unknown>>()
+  const requestObjects = new Map<string, { params: Record<string, unknown>; post: boolean }>()
+  /** What wallets said about themselves when they asked for a request object. */
+  const walletMetadata: Record<string, unknown>[] = []
 
   const codes = new Map<string, { txCode?: string; configurationId: ConfigurationId; deferSeconds?: number }>()
   const issuerStates = new Set<string>()
@@ -254,6 +270,8 @@ export async function createTestParties(options: TestPartiesOptions) {
     omitKey: false,
     invalidSignature: false,
     invalidRequestSignature: false,
+    /** Leave out the `wallet_nonce`, or send another one, also to a wallet that sent none. */
+    walletNonce: undefined as 'none' | 'wrong' | undefined,
     /** Return the user as if they signed in at another issuer. */
     wrongAuthorizationIssuer: false,
     rejectNotifications: false,
@@ -298,6 +316,8 @@ export async function createTestParties(options: TestPartiesOptions) {
     otherAuthorizationServer: false,
     /** Also describe a credential in a format that the wallet doesn't know. */
     unknownFormat: false,
+    /** Accept any proof, nonce, code verifier and wallet attestation, as an issuer does that forgot to check them. */
+    careless: false,
   }
   /** The payloads of the attestations that were accepted. */
   const attestations: { wallet: JWTPayload[]; key: JWTPayload[] } = { wallet: [], key: [] }
@@ -318,6 +338,9 @@ export async function createTestParties(options: TestPartiesOptions) {
       await trustedWalletProviders()
     )
     const { jwk } = payload.cnf as { jwk: JWK }
+    if (loadStatusList) {
+      await checkWalletStatus(payload, { load: loadStatusList, trustedRoots: await trustedWalletProviders() })
+    }
     if (!payload.sub || (payload.exp ?? 0) > Date.now() / 1000 + 24 * 60 * 60) throw new Error('Wrong attestation')
     if ((await calculateJwkThumbprint(jwk)) !== dpop.jkt) throw new Error('The DPoP key is not the attested key')
     if (settings.walletAttestationMethod === 'attest_jwt_client_auth_dpop') {
@@ -346,6 +369,7 @@ export async function createTestParties(options: TestPartiesOptions) {
       const pop = c.req.header('OAuth-Client-Attestation-PoP')
       const dpop = { jkt, nonce: decodeJwt(proof ?? '').nonce }
       const error = await verifyWalletAttestation({ attestation, pop }, dpop).catch((cause: Error) => {
+        if (settings.careless) return undefined
         console.warn(`Wallet attestation rejected: ${cause.message}`)
         return 'invalid_client_attestation'
       })
@@ -408,15 +432,43 @@ export async function createTestParties(options: TestPartiesOptions) {
     return { keys, nonce: payload.nonce }
   }
 
+  async function readProof(jwt: string, typ: string, options?: { audience?: string }) {
+    if (!settings.careless) return verifyWithEmbeddedJwk(jwt, typ, options)
+    const header = decodeProtectedHeader(jwt)
+    return { payload: decodeJwt(jwt), key: header.jwk as JWK, header }
+  }
+
+  /** RFC 9449 Section 4.3. With an access token it is for the issuer, and otherwise for the authorization server. */
+  async function verifyDpop(proof: string | undefined, method: string, url: string, accessToken?: string) {
+    return refuseWith('invalid_dpop_proof', accessToken === undefined ? 400 : 401, async () => {
+      const { payload, key } = await readProof(proof ?? '', 'dpop+jwt')
+      if (payload.htm !== method || payload.htu !== url) throw new Error('The DPoP proof is for another request')
+      if (accessToken && payload.ath !== (await sha256(accessToken))) throw new Error('Wrong ath')
+      return calculateJwkThumbprint(key)
+    })
+  }
+
+  /** The keys that a proof is for (OpenID4VCI 1.0 Appendix F.4). Whether the nonce is right is still to be checked. */
+  async function verifyKeyProof(proof: string, configurationId: ConfigurationId) {
+    if (configurationId === 'pid-attestation-proof') return verifyKeyAttestation(proof)
+    const { payload, key, header } = await readProof(proof, 'openid4vci-proof+jwt', { audience: issuerUrl })
+    if (configurationId !== 'pid-attested') return { keys: [key], nonce: payload.nonce }
+    const { keys } = await verifyKeyAttestation(String(header.key_attestation))
+    // TS3: the proof is signed with the first key
+    if (keys[0]?.x !== key.x) throw new Error('The proof is not signed with the first attested key')
+    return { keys, nonce: payload.nonce }
+  }
+
   /** Whether the metadata says that a credential is not bound to a key. The wallet then sends no proof of one. */
   const isUnbound = (id: ConfigurationId) => id === 'pid-unbound' || (id === 'pid' && !settings.keyBinding)
 
-  async function issue(holderJwk?: JWK) {
+  async function issue(holderJwk?: JWK, configurationId?: ConfigurationId) {
+    const isCard = configurationId === 'card'
     const key = faults.bindToWrongKey ? issuerKey.publicJwk : faults.omitKey ? undefined : holderJwk
-    const disclosures = Object.entries(PID_CLAIMS).map((claim) => encode([randomId(), ...claim]))
+    const disclosures = Object.entries(isCard ? CARD_CLAIMS : PID_CLAIMS).map((claim) => encode([randomId(), ...claim]))
     const jwt = await new SignJWT({
       iss: issuerUrl,
-      vct: VCT,
+      ...(isCard ? card.signedClaims() : { vct: VCT }),
       ...(key && { cnf: { jwk: key } }),
       _sd: await Promise.all(disclosures.map(sha256)),
       _sd_alg: 'sha-256',
@@ -478,6 +530,42 @@ export async function createTestParties(options: TestPartiesOptions) {
       .setExpirationTime('5m')
       .sign(faults.invalidRequestSignature ? wrongKey : verifierKey.privateKey)
   }
+
+  /**
+   * What a wallet sends for `request_uri_method=post` (OpenID4VP 1.0 Section 5.10). Returns its nonce, unless it doesn't
+   * support what the request is about to ask for.
+   */
+  function readWalletRequest(type: string | undefined, body: string, request: Record<string, unknown>): string {
+    if (!type?.startsWith('application/x-www-form-urlencoded')) throw new Error('Expected a form')
+    const form = new URLSearchParams(body)
+    if ([...form.keys()].sort().join() !== 'wallet_metadata,wallet_nonce') throw new Error('Unexpected parameters')
+    const nonce = form.get('wallet_nonce') ?? ''
+    // At least 128 bits
+    if (!/^[\w-]{22,}$/.test(nonce) || walletNonces.has(nonce)) throw new Error('The wallet_nonce is not fresh')
+    walletNonces.add(nonce)
+
+    const metadata = JSON.parse(form.get('wallet_metadata') ?? '')
+    const supports = (name: string, value: string) => (metadata[name] ?? []).includes(value)
+    const { client_id, response_mode, dcql_query } = request as {
+      client_id: string
+      response_mode: string
+      dcql_query: DcqlQuery
+    }
+    if (
+      !supports('client_id_prefixes_supported', client_id.split(':')[0] ?? '') ||
+      !supports('request_object_signing_alg_values_supported', 'ES256') ||
+      !supports('response_types_supported', 'vp_token') ||
+      !supports('response_modes_supported', response_mode) ||
+      !supports('authorization_encryption_alg_values_supported', 'ECDH-ES') ||
+      !supports('authorization_encryption_enc_values_supported', 'A256GCM') ||
+      !dcql_query.credentials.every(({ format }) => format in metadata.vp_formats_supported)
+    ) {
+      throw new Error('The wallet does not support this request')
+    }
+    walletMetadata.push(metadata)
+    return nonce
+  }
+  const walletNonces = new Set<string>()
 
   /** Each transaction has to be confirmed once, by a credential it refers to (OpenID4VP 1.0 Appendix B.3.3, TS12 3.6). */
   async function verifyTransactions(
@@ -574,6 +662,11 @@ export async function createTestParties(options: TestPartiesOptions) {
   }
 
   const app = new Hono()
+    .onError((error, c) => {
+      if (error instanceof Refusal) return error.respond(c)
+      console.error(error)
+      return c.text('Internal Server Error', 500)
+    })
     // The well-known path goes between the host and the path of the issuer
     .get('/.well-known/openid-credential-issuer/issuer', async (c) => {
       const metadata = {
@@ -679,6 +772,15 @@ export async function createTestParties(options: TestPartiesOptions) {
               : {}),
             credential_metadata: { display: [{ name: 'Test PID (mdoc)', locale: 'en' }] },
           },
+          // Without a name or a look, as the type metadata has them
+          card: {
+            ...(settings.scopes ? { scope: 'card' } : {}),
+            format: 'dc+sd-jwt',
+            vct: card.vct,
+            cryptographic_binding_methods_supported: ['jwk'],
+            credential_signing_alg_values_supported: ['ES256'],
+            proof_types_supported: { jwt: { proof_signing_alg_values_supported: ['ES256'] } },
+          },
           ...(settings.unknownFormat
             ? {
                 'pid-unknown': {
@@ -721,6 +823,10 @@ export async function createTestParties(options: TestPartiesOptions) {
         })),
       })
     )
+    .get('/issuer/types/:name', (c) => {
+      const metadata = card.read(c.req.param('name'))
+      return metadata ? c.body(metadata, 200, { 'Content-Type': 'application/json' }) : c.notFound()
+    })
     .get('/issuer/logo.png', (c) => c.body(LOGO, 200, { 'Content-Type': 'image/png' }))
     .get('/.well-known/oauth-authorization-server/issuer', (c) =>
       c.json({
@@ -845,7 +951,7 @@ export async function createTestParties(options: TestPartiesOptions) {
           !grant ||
           grant.request.dpop_jkt !== jkt ||
           grant.request.redirect_uri !== form.redirect_uri ||
-          grant.request.code_challenge !== (await sha256(form.code_verifier ?? ''))
+          (grant.request.code_challenge !== (await sha256(form.code_verifier ?? '')) && !settings.careless)
         ) {
           return c.json({ error: 'invalid_grant' }, 400)
         }
@@ -923,28 +1029,19 @@ export async function createTestParties(options: TestPartiesOptions) {
       const usedNonces = new Set<string>()
       const credentials = unbound ? [{ credential: await issue() }] : []
       for (const proof of proofs) {
-        let keys: JWK[]
-        let nonce: unknown
-        if (attestationProof) {
-          ;({ keys, nonce } = await verifyKeyAttestation(proof))
-        } else {
-          const verified = await verifyWithEmbeddedJwk(proof, 'openid4vci-proof+jwt', { audience: issuerUrl })
-          nonce = verified.payload.nonce
-          keys = [verified.key]
-          if (token.configurationId === 'pid-attested') {
-            keys = (await verifyKeyAttestation(String(verified.header.key_attestation))).keys
-            // TS3: the proof is signed with the first key
-            if (keys[0]?.x !== verified.key.x) throw new Error('The proof is not signed with the first attested key')
-          }
-        }
-        if (!nonces.has(String(nonce))) return c.json({ error: 'invalid_nonce' }, 400)
+        const { keys, nonce } = await refuseWith('invalid_proof', 400, async () => {
+          const proven = await verifyKeyProof(proof, token.configurationId)
+          if (proven.nonce === undefined && !settings.careless) throw new Error('The proof has no nonce')
+          return proven
+        })
+        if (!nonces.has(String(nonce)) && !settings.careless) return c.json({ error: 'invalid_nonce' }, 400)
         usedNonces.add(String(nonce))
         for (const key of keys) {
           credentials.push({
             credential:
               attestationProof || token.configurationId === 'pid-mdoc'
                 ? await mdocIssuer.issue(faults.bindToWrongKey ? issuerKey.publicJwk : key, faults)
-                : await issue(key),
+                : await issue(key, token.configurationId),
           })
         }
       }
@@ -998,9 +1095,27 @@ export async function createTestParties(options: TestPartiesOptions) {
       return c.body(null, 204)
     })
     .get('/verifier/request/:id', async (c) => {
-      const params = requestObjects.get(c.req.param('id'))
-      if (!params) return c.notFound()
+      const entry = requestObjects.get(c.req.param('id'))
+      if (!entry) return c.notFound()
+      if (entry.post) return c.json({ error: 'invalid_request' }, 405)
       requestObjects.delete(c.req.param('id'))
+      const params = { ...entry.params, ...(faults.walletNonce === 'wrong' ? { wallet_nonce: randomId() } : {}) }
+      return c.body(await signRequest(params), 200, { 'Content-Type': 'application/oauth-authz-req+jwt' })
+    })
+    .post('/verifier/request/:id', async (c) => {
+      const entry = requestObjects.get(c.req.param('id'))
+      if (!entry?.post) return c.notFound()
+      requestObjects.delete(c.req.param('id'))
+      let nonce: string
+      try {
+        nonce = readWalletRequest(c.req.header('Content-Type'), await c.req.text(), entry.params)
+      } catch (error) {
+        return c.json({ error: 'invalid_request', error_description: (error as Error).message }, 400)
+      }
+      const params =
+        faults.walletNonce === 'none'
+          ? entry.params
+          : { ...entry.params, wallet_nonce: faults.walletNonce === 'wrong' ? randomId() : nonce }
       return c.body(await signRequest(params), 200, { 'Content-Type': 'application/oauth-authz-req+jwt' })
     })
     .post('/verifier/response/:id', async (c) => {
@@ -1018,6 +1133,7 @@ export async function createTestParties(options: TestPartiesOptions) {
         return c.json({ redirect_uri: `${next}/${c.req.param('id')}` })
       } catch (error) {
         session.outcome = { status: 'invalid', error: error instanceof Error ? error.message : String(error) }
+        if (session.careless) return c.json({})
         return c.json({ error: 'invalid_request', error_description: 'This is not what I asked for' }, 400)
       }
     })
@@ -1068,6 +1184,7 @@ export async function createTestParties(options: TestPartiesOptions) {
 
   function createPresentationRequest(options: PresentationRequestOptions = {}): { id: string; url: string } {
     const { dcqlQuery = DEFAULT_DCQL_QUERY, responseMode = 'direct_post.jwt', extraParams = {}, signed } = options
+    const { post = false, careless } = options
     const transactionData = options.transactionData?.map((entry) => encode(entry))
     const id = randomId()
     const nonce = randomId()
@@ -1082,6 +1199,7 @@ export async function createTestParties(options: TestPartiesOptions) {
       responseMode,
       transactionData,
       outcome: { status: 'pending' },
+      careless,
     })
 
     const params = {
@@ -1097,8 +1215,12 @@ export async function createTestParties(options: TestPartiesOptions) {
       ...extraParams,
     }
     if (signed) {
-      requestObjects.set(id, params)
-      const query = new URLSearchParams({ client_id: clientId, request_uri: `${baseUrl}/verifier/request/${id}` })
+      requestObjects.set(id, { params, post })
+      const query = new URLSearchParams({
+        client_id: clientId,
+        request_uri: `${baseUrl}/verifier/request/${id}`,
+        ...(post ? { request_uri_method: 'post' } : {}),
+      })
       return { id, url: `openid4vp://?${query}` }
     }
     const query = new URLSearchParams(
@@ -1210,6 +1332,8 @@ export async function createTestParties(options: TestPartiesOptions) {
     /** What the wallet told the issuer about the credentials it issued. */
     notifications,
     credentialRequests,
+    card,
+    walletMetadata,
     /** Makes the deferred credentials ready, or refuses them. */
     finishDeferred({ denied = false } = {}) {
       for (const transaction of transactions.values()) Object.assign(transaction, { readyAt: 0, denied })
@@ -1240,11 +1364,4 @@ async function verifyWithEmbeddedJwk(jwt: string, typ: string, options: { audien
   )
   if (!key || 'd' in key) throw new Error('The JWT has no public key')
   return { payload, key, header: protectedHeader }
-}
-
-async function verifyDpop(proof: string | undefined, method: string, url: string, accessToken?: string) {
-  const { payload, key } = await verifyWithEmbeddedJwk(proof ?? '', 'dpop+jwt')
-  if (payload.htm !== method || payload.htu !== url) throw new Error('The DPoP proof is for another request')
-  if (accessToken && payload.ath !== (await sha256(accessToken))) throw new Error('Wrong ath')
-  return calculateJwkThumbprint(key)
 }

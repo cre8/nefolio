@@ -11,7 +11,7 @@ import {
 } from '@wallet/client'
 import type { ClaimLabel, CredentialFormatId, PartyView, RegistrationView } from '@wallet/core'
 import { ChevronRight, CircleAlert, ShieldAlert, ShieldCheck, X } from 'lucide-react'
-import { type ComponentProps, type ReactNode, useEffect, useRef } from 'react'
+import { type ComponentProps, type ReactNode, useLayoutEffect, useRef } from 'react'
 
 const BUTTON = {
   primary: 'bg-action text-on-action hover:opacity-90',
@@ -29,8 +29,11 @@ export function Button({
   return <button type="button" {...props} className={`${BUTTON_BASE} ${BUTTON[variant]} disabled:opacity-50`} />
 }
 
-export const LinkButton = (props: Omit<ComponentProps<'a'>, 'className'>) => (
-  <a {...props} className={`${BUTTON_BASE} ${BUTTON.primary}`} />
+export const LinkButton = ({
+  variant = 'primary',
+  ...props
+}: Omit<ComponentProps<'a'>, 'className'> & { variant?: keyof typeof BUTTON }) => (
+  <a {...props} className={`${BUTTON_BASE} ${BUTTON[variant]}`} />
 )
 
 export const IconButton = ({ label, ...props }: Omit<ComponentProps<'button'>, 'className'> & { label: string }) => (
@@ -64,7 +67,8 @@ export function Sheet(props: {
   const { title, onClose, busy = false, footer, children } = props
   const dialog = useRef<HTMLDialogElement>(null)
 
-  useEffect(() => {
+  // The browser gives the focus back to what opened the sheet, but only while the dialog is still in the page
+  useLayoutEffect(() => {
     const element = dialog.current
     element?.showModal()
     return () => element?.close()
@@ -84,14 +88,14 @@ export function Sheet(props: {
     >
       <div className="flex max-h-[94dvh] flex-col">
         <header className="flex items-center justify-between gap-4 px-5 pt-5 pb-3">
-          <h2 className="font-semibold text-xl">{title}</h2>
+          <h2 className="min-w-0 break-words font-semibold text-xl">{title}</h2>
           <IconButton label="Close" onClick={onClose} disabled={busy}>
             <X size={20} />
           </IconButton>
         </header>
         <div className="min-h-0 space-y-4 overflow-y-auto px-5 pt-1 pb-5">{children}</div>
         {footer && (
-          <footer className="border-line border-t bg-ground px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+          <footer className="max-h-[60dvh] shrink-0 overflow-y-auto border-line border-t bg-ground px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
             {footer}
           </footer>
         )}
@@ -273,10 +277,10 @@ export function ClaimNames({ format, claims }: { format: CredentialFormatId; cla
   )
 }
 
-const Warning = ({ children }: { children: string }) => (
+export const Warning = ({ children }: { children: string }) => (
   <p className="flex gap-3 rounded-2xl bg-warn p-4 text-on-warn text-sm">
     <CircleAlert size={20} className="shrink-0" />
-    {children}
+    <span className="min-w-0 break-words">{children}</span>
   </p>
 )
 

@@ -1,5 +1,6 @@
 import type { ApproveResult, PresentationView, Wallet } from '@wallet/core'
-import { createWallet, REDIRECT_URI } from './wallet.ts'
+import { exitCode, type KnownFailures, knownReason } from './verdict.ts'
+import { createWallet, REDIRECT_URI, TIMEOUT_MS } from './wallet.ts'
 
 /**
  * Receives every credential of the EUDI playground (https://github.com/cre8/playground) with `@wallet/core`, and presents
@@ -56,6 +57,13 @@ const CREDENTIALS: { credentialId: string; [option: string]: unknown }[] = [
   { credentialId: 'university-diploma' },
   { credentialId: 'mdl-issuance' },
 ]
+const NO_DIPLOMA = { problem: /No credential matches/, reason: 'it needs the university diploma' }
+const KNOWN_FAILURES: KnownFailures = {
+  'university-diploma': { problem: /Someone has to sign in/, reason: 'a person has to sign in to get it' },
+  'job-portal': NO_DIPLOMA,
+  'job-portal-full': NO_DIPLOMA,
+  'masters-application': NO_DIPLOMA,
+}
 /** The playground doesn't issue what these ask for. */
 const NOT_ISSUED = /^supplier-onboarding$/
 /** A game, which is not there to test wallets. */
@@ -65,6 +73,7 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(`${PLAYGROUND_URL}/api${path}`, {
     ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
     headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(TIMEOUT_MS),
   })
   if (!response.ok) throw new Error(`${path}: ${response.status} ${await response.text()}`)
   return (await response.json()) as T
@@ -74,7 +83,9 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
 async function signIn(start: string): Promise<string> {
   let url = start
   for (let count = 0; count < 10; count++) {
-    const location = (await fetch(url, { redirect: 'manual' })).headers.get('location')
+    const location = (await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS) })).headers.get(
+      'location'
+    )
     if (!location) throw new Error(`Someone has to sign in at ${new URL(url).host}`)
     url = new URL(location, url).href
     if (url.startsWith(REDIRECT_URI)) return url
@@ -91,13 +102,17 @@ const describe = ({ verifier: { name, identifier, trust, registration }, queries
   return `${name ?? identifier}${trust.trusted ? ' (trusted)' : ''}${registration ? `, registered${registration.valid ? '' : `, but ${registration.reason}`}` : ''}${issues}: ${claims.join(', ')}`
 }
 
-let failures = 0
+const verdicts: string[] = []
 const report = (id: string, action: () => Promise<string>) =>
   action().then(
-    (text) => console.log(`ok      ${id}: ${text}`),
-    (error: Error) => {
-      failures++
-      console.log(`failed  ${id}: ${error.message}`)
+    (text) => {
+      verdicts.push('passed')
+      console.log(`passed  ${id}: ${text}`)
+    },
+    ({ message }: Error) => {
+      const known = knownReason(KNOWN_FAILURES, id, [message])
+      verdicts.push(known ? 'known' : 'failed')
+      console.log(known ? `known   ${id}: ${known} (${message})` : `failed  ${id}: ${message}`)
     }
   )
 
@@ -119,6 +134,7 @@ async function receive(wallet: Wallet, credential: (typeof CREDENTIALS)[number])
   }
   if (result.type !== 'offer') throw new Error('The wallet received nothing')
   const { status } = await api<{ status: string }>(`/session/${sessionId}`)
+  if (status === 'failed') throw new Error('The wallet has the credential, but the session of the issuer failed')
   return `${result.credentials.map(({ name }) => name)} ${how}, session ${status}`
 }
 
@@ -151,6 +167,7 @@ async function present(wallet: Wallet, useCase: string): Promise<string> {
 
 const wallet = createWallet((process.env.TRUST_LISTS ?? '').split(/\s+/).filter(Boolean))
 for (const credential of CREDENTIALS) await report(credential.credentialId, () => receive(wallet, credential))
-const useCases = await api<{ id: string }[]>('/use-cases')
-for (const { id } of useCases.filter(({ id }) => !IGNORED.test(id))) await report(id, () => present(wallet, id))
-process.exitCode = failures > 0 ? 1 : 0
+const useCases = (await api<{ id: string }[]>('/use-cases')).filter(({ id }) => !IGNORED.test(id))
+if (useCases.length === 0) throw new Error('The playground has no use cases')
+for (const { id } of useCases) await report(id, () => present(wallet, id))
+process.exitCode = exitCode(verdicts)
