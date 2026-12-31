@@ -1,6 +1,7 @@
 import { type ValidationIssue, validationErrorMessage } from '@owf/identity-common'
 import type { WalletFetch } from './callbacks.ts'
 import { WalletError } from './error.ts'
+import type { MistakeResult } from './mistakes.ts'
 import { body, createRedactor, describeData, describeHeaders, describeIsoMdocResponse } from './protocol-fields.ts'
 import { fit, id as identifier, isObject, type LogValue, party, type Redactor, splitUrl, text } from './redactor.ts'
 import type { DcApiIssuanceResponse, DcApiRequest, DcApiResponse, WalletCrypto } from './types.ts'
@@ -70,6 +71,8 @@ export interface LogPart {
   party?: string
   /** How the wallet was set up, when that is not as usual. In words, and without secrets. */
   setup?: string[]
+  /** What the wallet did wrong on purpose, and what the other side made of it. Both are from a fixed list. */
+  mistake?: MistakeResult
   steps: LogStep[]
 }
 
@@ -378,6 +381,8 @@ export interface RecordOptions<T> {
   /** For actions that say what went wrong instead of throwing it. */
   errorOf?: (result: T) => unknown
   returned?: (result: T) => Returned | undefined
+  /** The mistake that was made on purpose. When it fails, the error has it. */
+  mistakeOf?: (result: T) => MistakeResult | undefined
   /** Keep only the last time that this was done for the id. */
   replace?: boolean
 }
@@ -409,7 +414,9 @@ export class FlowLog {
       const saved = await this.quietly(async (log) => {
         const returned = result === undefined ? undefined : options.returned?.(result)
         const { steps, party } = await recorder.describe({ received: options.received, returned, error })
-        const part = { createdAt, flow: options.flow, action: options.action, party, setup: this.setup, steps }
+        const { flow, action, mistakeOf } = options
+        const mistake = error instanceof WalletError ? error.mistake : result && mistakeOf?.(result)
+        const part = { createdAt, flow, action, party, setup: this.setup, ...(mistake && { mistake }), steps }
         await log.add(id, part, { replace: options.replace })
       })
       return saved ? id : undefined

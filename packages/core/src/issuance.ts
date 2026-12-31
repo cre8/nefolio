@@ -24,6 +24,7 @@ import { completeClaimLabels, hasDisplay, inLanguage, readClaimLabels, readDispl
 import { responseEncryption, withIdentifier } from './encryption.ts'
 import { BusyError, WalletError, withErrorCode } from './error.ts'
 import type { CredentialFormats, IssuedCredential } from './format.ts'
+import type { IssuanceMistake } from './mistakes.ts'
 import { isUnbound, isWebOrigin } from './presentation.ts'
 import { checkRegistration, registeredName } from './registration.ts'
 import { loadTypeMetadata } from './type-metadata.ts'
@@ -45,6 +46,7 @@ import type {
   WalletProvider,
   WalletStorage,
 } from './types.ts'
+import type { MistakeMaker } from './wrong-issuance.ts'
 
 type OfferRequest = Extract<PendingRequest, { type: 'offer' }>
 type AuthorizationRequest = Extract<PendingRequest, { type: 'authorization' }>
@@ -131,10 +133,46 @@ export class IssuanceFlow {
     redirectUri?: string
     storage: WalletStorage
     trust: TrustPolicy
+    /** Set by `making`. */
+    mistake?: MistakeMaker
   }
 
   constructor(options: IssuanceFlow['options']) {
     this.options = options
+  }
+
+  /** The same, but with a mistake in what it proves to the issuer. Only `client` stays right, which sends notifications. */
+  making(mistake: MistakeMaker): IssuanceFlow {
+    const { callbacks, provider } = this.options
+    return new IssuanceFlow({
+      ...this.options,
+      callbacks: mistake.callbacks(callbacks),
+      provider: mistake.provider(provider),
+      mistake,
+    })
+  }
+
+  /** What can be done wrong with an offer, and that the issuer then has to refuse. */
+  mistakesFor({ offer, issuerMetadata, view }: OfferRequest): IssuanceMistake[] {
+    const authorizationServer = authorizationServerFor({ offer, issuerMetadata })
+    const proofs = offer.credential_configuration_ids
+      .map((id) => supportedConfiguration(issuerMetadata, id))
+      .filter((configuration) => !isWithoutKey(configuration))
+      .map((configuration) => keyProof(configuration).type)
+    return [
+      ...(proofs.length > 0 && issuerMetadata.credentialIssuer.nonce_endpoint
+        ? (['wrong_proof_nonce', 'missing_proof_nonce'] as const)
+        : []),
+      // A key attestation is of the wallet provider, so the keys themselves prove nothing with it
+      ...(proofs.includes('jwt') ? (['expired_proof', 'wrong_proof_key'] as const) : []),
+      ...(this.isDpopSupported(authorizationServer) ? (['wrong_dpop_proof'] as const) : []),
+      ...(this.walletAttestationMethod(authorizationServer)
+        ? (['expired_wallet_attestation', 'revoked_wallet_attestation'] as const)
+        : []),
+      ...(view.signIn && authorizationServer?.code_challenge_methods_supported
+        ? (['wrong_pkce_verifier'] as const)
+        : []),
+    ]
   }
 
   async receive(input: string, base: { id: string; createdAt: number }): Promise<OfferRequest> {
@@ -377,6 +415,7 @@ export class IssuanceFlow {
             clientId,
             pkceCodeVerifier: pkce?.codeVerifier,
             redirectUri,
+            mistake: this.options.mistake?.type,
           },
         }
       })
@@ -388,8 +427,8 @@ export class IssuanceFlow {
 
   /** Receives the credentials after the user signed in. `responseUrl` is where the issuer redirected the user to. */
   async complete(request: AuthorizationRequest, responseUrl: string): Promise<ReceivedCredentials> {
-    const { offer, issuerMetadata, key, pkceCodeVerifier, redirectUri } = request
-    return this.receiveCredentials(request, this.instanceOf({ ...request, instanceKey: key }), (client, dpop) => {
+    const { offer, issuerMetadata, key, redirectUri } = request
+    return this.receiveCredentials(request, this.instanceOf({ ...request, instanceKey: key }), async (client, dpop) => {
       const response = client.parseAndVerifyAuthorizationResponseRedirectUrl({
         url: responseUrl,
         authorizationServerMetadata: authorizationServerFor(request) as AuthorizationServerMetadata,
@@ -402,7 +441,8 @@ export class IssuanceFlow {
         credentialOffer: offer,
         issuerMetadata,
         authorizationCode: response.code as string,
-        pkceCodeVerifier,
+        pkceCodeVerifier: await (this.options.mistake?.codeVerifier(request.pkceCodeVerifier) ??
+          request.pkceCodeVerifier),
         redirectUri,
         dpop,
       })
@@ -463,6 +503,7 @@ export class IssuanceFlow {
               clientId,
               authorizationServer: authorizationServer?.issuer,
               refreshToken,
+              mistake: this.options.mistake?.result(),
             })
             continue
           }
@@ -900,11 +941,15 @@ export class IssuanceFlow {
    * issuers can't recognize the wallet by it.
    */
   private dpopFor(authorizationServer: AuthorizationServerMetadata | undefined, instanceKey: KeyRef) {
-    const supported =
+    return this.isDpopSupported(authorizationServer) ? { signer: signerFor(instanceKey) } : undefined
+  }
+
+  private isDpopSupported(authorizationServer: AuthorizationServerMetadata | undefined): boolean {
+    return (
       authorizationServer !== undefined &&
       (this.walletAttestationMethod(authorizationServer) === 'attest_jwt_client_auth_dpop' ||
         new Oauth2Client(this.options).isDpopSupported({ authorizationServerMetadata: authorizationServer }).supported)
-    return supported ? { signer: signerFor(instanceKey) } : undefined
+    )
   }
 
   /** How to send a wallet attestation, or `undefined` when the wallet sends none. */
@@ -970,8 +1015,10 @@ export class IssuanceFlow {
     nonce?: string
     keys: KeyRef[]
   }): Promise<{ jwt: [string, ...string[]] } | { attestation: [string] }> {
-    const { keys, nonce, ...configuration } = options
-    const { client, provider } = this.options
+    const { keys, ...configuration } = options
+    const { callbacks, provider, mistake } = this.options
+    const client = new Openid4vciClient({ callbacks })
+    const nonce = mistake ? await mistake.nonce(options.nonce) : options.nonce
     const { type, attestation } = keyProof(
       supportedConfiguration(configuration.issuerMetadata, configuration.configurationId)
     )
@@ -993,6 +1040,7 @@ export class IssuanceFlow {
         issuerMetadata: configuration.issuerMetadata,
         credentialConfigurationId: configuration.configurationId,
         nonce,
+        issuedAt: mistake?.proofIssuedAt,
         signer: signerFor(key),
         keyAttestationJwt,
       })
@@ -1026,7 +1074,9 @@ export class IssuanceFlow {
     if (isWithoutKey(supportedConfiguration(options.issuerMetadata, options.configurationId))) {
       return this.requestCredential(options, 0)
     }
-    const batchSize = Math.min(credentialIssuer.batch_credential_issuance?.batch_size ?? 1, BATCH_SIZE)
+    const batchSize = this.options.mistake?.isInProof
+      ? 1
+      : Math.min(credentialIssuer.batch_credential_issuance?.batch_size ?? 1, BATCH_SIZE)
     try {
       return await this.requestCredential(options, batchSize)
     } catch (error) {

@@ -9,6 +9,13 @@ import { describeClaims, offered, presented, stored } from './history.ts'
 import { type DeferredResult, ISSUANCE_PROTOCOL, IssuanceFlow, type ReceivedCredentials } from './issuance.ts'
 import { fetchCheckedImage, fetchImage } from './limited-fetch.ts'
 import { MdocFormat } from './mdoc.ts'
+import {
+  checkMistake,
+  type IssuanceMistake,
+  type Mistake,
+  type MistakeResult,
+  presentationMistakes,
+} from './mistakes.ts'
 import { isUnbound, PresentationFlow, type PresentationSelection, selectedOptions, userClaims } from './presentation.ts'
 import { FlowLog, type LogFlow, type Parties, type ProtocolLog, type RecordOptions } from './protocol-log.ts'
 import { needsRenewal } from './renewal.ts'
@@ -38,6 +45,7 @@ import type {
   WalletStorage,
 } from './types.ts'
 import { createStatusReader } from './validity.ts'
+import { MistakeMaker } from './wrong-issuance.ts'
 
 export const DEFAULT_CLIENT_ID = 'nefolio'
 
@@ -72,6 +80,15 @@ export interface WalletOptions {
   log?: ProtocolLog
   /** What to say in the log about how this wallet is set up. It must not have secrets, as it is not redacted. */
   setup?: string[]
+  /** Let the user choose to do something wrong in a request, to test an issuer or a verifier. The signer also has to. */
+  allowMistakes?: boolean
+}
+
+/** What the client passes on from the user. */
+interface Approval extends Omit<PresentationSelection, 'mistake'> {
+  txCode?: string
+  confirmation?: unknown
+  mistake?: Mistake
 }
 
 /** What talks to issuers and verifiers. */
@@ -92,6 +109,7 @@ export class Wallet {
   private readonly issuance: IssuanceFlow
   private readonly createFlows: (options: Parties) => Flows
   private readonly protocolLog: FlowLog
+  private readonly allowMistakes: boolean
 
   constructor(options: WalletOptions) {
     const { storage, signer, crypto, fetch, provider, redirectUri } = options
@@ -102,6 +120,7 @@ export class Wallet {
     this.crypto = crypto
     this.fetch = fetch
     this.statusLists = options.statusLists
+    this.allowMistakes = options.allowMistakes ?? false
     this.protocolLog = new FlowLog(options.log, options.setup)
     this.formats = createFormats({ crypto, fetch })
     this.createFlows = ({ crypto, fetch, onEncrypted }) => {
@@ -162,7 +181,7 @@ export class Wallet {
         if (flow === 'issuer') return describeIssuer(issuance, input, base.id)
         const request = await (isOffer ? issuance : presentation).receive(input, base)
         await this.storage.saveRequest(request)
-        return request.view
+        return this.withMistakes(request, issuance)
       }
     )
   }
@@ -179,15 +198,24 @@ export class Wallet {
     return this.record({ id: base.id, flow, action: 'receive', received: input }, async (flows) => {
       const request = await (flow === 'offer' ? flows.issuance : flows.presentation).receiveDcApi(input, base)
       await this.storage.saveRequest(request)
-      return request.view
+      return this.withMistakes(request, flows.issuance)
     })
   }
 
+  /** The view with what can be done wrong. It is not stored like that, as the user confirms what is stored. */
+  private withMistakes(request: PendingRequest, issuance: IssuanceFlow): RequestView {
+    if (!this.allowMistakes || request.type === 'authorization') return request.view
+    if (request.type === 'offer') return { ...request.view, mistakes: issuance.mistakesFor(request) }
+    const queries = request.view.queries.map(({ queryId, options, ...query }) => ({
+      ...query,
+      queryId,
+      options: options.map((option) => ({ ...option, mistakes: presentationMistakes(request, { queryId, option }) })),
+    }))
+    return { ...request.view, queries }
+  }
+
   /** When it fails the request can be approved again, for example with the right transaction code. */
-  async approve(
-    id: string,
-    options: { txCode?: string; confirmation?: unknown } & PresentationSelection = {}
-  ): Promise<ApproveResult> {
+  async approve(id: string, options: Approval = {}): Promise<ApproveResult> {
     const request = await this.takeRequest(id)
     const result = await this.record<ApproveResult>(
       {
@@ -195,6 +223,7 @@ export class Wallet {
         flow: request.view.type,
         action: 'approve',
         returned: (result) => (result.type === 'presentation' || result.type === 'offer' ? result.response : undefined),
+        mistakeOf: (result) => ('mistake' in result ? result.mistake : undefined),
       },
       (flows) => this.answer(request, options, flows)
     )
@@ -203,37 +232,70 @@ export class Wallet {
     return this.continueIssuance(request.authorizationId, result.redirectUri)
   }
 
-  private async answer(
-    request: PendingRequest,
-    options: { txCode?: string; confirmation?: unknown } & PresentationSelection,
-    flows: Flows
-  ): Promise<ApproveResult> {
+  /** Answering a request again replaces its entry in the history. What came of a mistake before gets one of its own. */
+  private async keepMistake(id: string): Promise<void> {
+    const entry = (await this.storage.listHistory()).find((entry) => entry.id === id)
+    // One that is pending is still about the same
+    if (!entry?.mistake || entry.status === 'pending') return
+    const kept = { ...entry, id: await randomId(this.crypto) }
+    await this.storage.saveHistoryEntry(kept)
+    await this.protocolLog.copy(id, kept.id)
+  }
+
+  private async answer(request: PendingRequest, options: Approval, flows: Flows): Promise<ApproveResult> {
     const { id } = request
     let submission: { redirectUri?: string; response?: DcApiResponse }
+    let mistake: MistakeResult | undefined
     try {
       if (request.type === 'authorization') {
         throw new WalletError('request_not_found', 'The request waits for the user to sign in at the issuer')
       }
-      if (request.type === 'offer' && request.view.signIn) {
-        return await this.logFailure(request, () => this.authorize(request, flows))
-      }
+      const { allowMistakes: allowed } = this
       if (request.type === 'offer') {
-        return await this.issue(request, () => flows.issuance.approve(request, options.txCode))
+        const { mistake } = options
+        checkMistake(mistake, { allowed, possible: flows.issuance.mistakesFor(request) })
+        const maker = this.mistakeMaker(mistake)
+        const issuance = maker ? flows.issuance.making(maker) : flows.issuance
+        if (!request.view.signIn)
+          return await this.issue(request, () => issuance.approve(request, options.txCode), maker)
+        return await this.logFailure(request, () => this.authorize(request, { ...flows, issuance }, maker), maker)
       }
       const { selection, choices, confirmation } = options
-      const approved = await this.signer.approve(request, { selection, choices }, confirmation)
+      const { mistake: chosen } = options
+      const select = () => selectedOptions(request.view, { selection, choices })
+      const possible = chosen ? select().flatMap((entry) => presentationMistakes(request, entry)) : []
+      checkMistake(chosen, { allowed, possible })
+      // Without a mistake it is as it always was, also for a signer that doesn't know them
+      const confirmed = { selection, choices, ...(chosen && { mistake: chosen }) }
+      const approved = await this.signer.approve(request, confirmed, confirmation)
+      if (approved.mistake !== confirmed.mistake) {
+        throw new WalletError(
+          'unsupported',
+          'The signer of this server does not know this mistake yet. Update it first'
+        )
+      }
       const { verifier: party, transactions } = request.view
-      const credentials = presented(selectedOptions(request.view, { selection, choices }).map(({ option }) => option))
+      const credentials = presented(select().map(({ option }) => option))
+      // A verifier can refuse a second answer to a request whatever is in it
+      const isAnswered = chosen && (await this.storage.listHistory()).some((entry) => entry.id === id)
       try {
-        submission = await flows.presentation.approve(request, { selection, choices }, approved)
+        submission = await flows.presentation.approve(request, confirmed, approved)
+        // With a response, the website has yet to get it
+        if (confirmed.mistake) {
+          mistake = { type: confirmed.mistake, outcome: submission.response ? 'unknown' : 'accepted' }
+        }
       } catch (error) {
         // Any other error is from before something was sent
         if (error instanceof WalletError && error.code === 'verifier_error') {
+          if (confirmed.mistake) {
+            error.mistake = { type: confirmed.mistake, outcome: error.refused && !isAnswered ? 'refused' : 'unknown' }
+          }
           await this.log({
             id,
             type: 'presentation',
             status: 'failed',
             reason: error.message,
+            mistake: error.mistake,
             party,
             credentials,
             transactions,
@@ -241,15 +303,18 @@ export class Wallet {
         }
         throw error
       }
-      await this.log({ id, type: 'presentation', status: 'completed', party, credentials, transactions })
+      await this.log({ id, type: 'presentation', status: 'completed', mistake, party, credentials, transactions })
     } catch (error) {
       await this.storage.saveRequest(request)
       throw error
     }
 
     // From here on the presentation is sent, so it can't be approved again
-    return { type: 'presentation', ...submission }
+    return { type: 'presentation', ...submission, ...(mistake && { mistake }) }
   }
+
+  private readonly mistakeMaker = (mistake: IssuanceMistake | undefined) =>
+    mistake && new MistakeMaker(mistake, this.crypto)
 
   /** The entries of credentials that take longer have ids of their own, and should also show how it started. */
   private async copyLog(id: string, { credentials, deferred }: OfferResult): Promise<void> {
@@ -259,14 +324,20 @@ export class Wallet {
   }
 
   /** Receives credentials, and keeps in the history how that went. */
-  private async issue(request: { view: OfferView }, receive: () => Promise<ReceivedCredentials>): Promise<OfferResult> {
-    const { credentials, deferred } = await this.logFailure(request, receive)
+  private async issue(
+    request: { view: OfferView },
+    receive: () => Promise<ReceivedCredentials>,
+    maker?: MistakeMaker
+  ): Promise<OfferResult> {
+    const { credentials, deferred } = await this.logFailure(request, receive, maker)
+    const mistake = maker?.result()
     const views = credentials.map((credential) => this.toView(credential))
     if (views.length > 0) {
       await this.log({
         id: request.view.id,
         type: 'issuance',
         status: 'completed',
+        mistake,
         party: request.view.issuer,
         credentials: views.map(issuedEntry),
       })
@@ -278,23 +349,30 @@ export class Wallet {
       deferred: deferred.map(deferredView),
       // Only an offer over the Digital Credentials API has a website
       ...(request.view.website && { response: { protocol: ISSUANCE_PROTOCOL, data: {} } }),
+      ...(mistake && { mistake }),
     }
   }
 
-  private async logFailure<T>({ view }: { view: OfferView }, action: () => Promise<T>): Promise<T> {
+  private async logFailure<T>(
+    { view }: { view: OfferView },
+    action: () => Promise<T>,
+    maker?: MistakeMaker
+  ): Promise<T> {
     try {
       return await action()
     } catch (error) {
       const reason = error instanceof WalletError ? error.message : 'Something went wrong'
-      const credentials = offered(view)
-      await this.log({ id: view.id, type: 'issuance', status: 'failed', reason, party: view.issuer, credentials })
+      const { id, issuer: party } = view
+      const mistake = maker?.result(error)
+      if (error instanceof WalletError) error.mistake = mistake
+      await this.log({ id, type: 'issuance', status: 'failed', reason, mistake, party, credentials: offered(view) })
       throw error
     }
   }
 
   /** The entry of a deferred credential is replaced when it is known what became of it. */
   private logDeferred(
-    { id, name, format, claims, issuer, renews }: DeferredCredential,
+    { id, name, format, claims, issuer, renews, mistake }: DeferredCredential,
     outcome: Pick<HistoryEntry, 'status' | 'reason' | 'unseen'> & Partial<Pick<HistoryEntry, 'credentials'>>
   ): Promise<void> {
     const renewed = renews ? true : undefined
@@ -302,21 +380,29 @@ export class Wallet {
       id,
       type: 'issuance',
       renewed,
+      mistake,
       party: issuer,
       credentials: [{ name, format, claims }],
       ...outcome,
     })
   }
 
-  private log(entry: Omit<HistoryEntry, 'createdAt'>): Promise<void> {
-    return this.storage.saveHistoryEntry({ ...entry, createdAt: Date.now() })
+  private async log(entry: Omit<HistoryEntry, 'createdAt'>): Promise<void> {
+    await this.keepMistake(entry.id)
+    await this.storage.saveHistoryEntry({ ...entry, createdAt: Date.now() })
   }
 
-  private async authorize(offer: Extract<PendingRequest, { type: 'offer' }>, flows: Flows): Promise<ApproveResult> {
+  private async authorize(
+    offer: Extract<PendingRequest, { type: 'offer' }>,
+    flows: Flows,
+    maker?: MistakeMaker
+  ): Promise<ApproveResult> {
     const { request, url, presentation } = await flows.issuance.authorize(offer)
     if (!presentation) {
       await this.storage.saveRequest(request)
-      return { type: 'authorization', url }
+      // Without a pushed request nothing was sent to the issuer yet
+      const mistake = new URL(url).searchParams.has('request_uri') ? maker?.result() : undefined
+      return { type: 'authorization', url, ...(mistake && { mistake }) }
     }
 
     try {
@@ -357,8 +443,12 @@ export class Wallet {
       () => this.takeAuthorization(url)
     )
     const { id } = request.view
-    const result = await this.record({ id, flow: 'offer', action: 'complete', received }, ({ issuance }) =>
-      this.issue(request, () => issuance.complete(request, url))
+    // Not when the operator turned it off since the user approved the offer
+    const maker = this.mistakeMaker(this.allowMistakes ? request.mistake : undefined)
+    const result = await this.record<OfferResult>(
+      { id, flow: 'offer', action: 'complete', received, mistakeOf: ({ mistake }) => mistake },
+      ({ issuance }) =>
+        this.issue(request, () => (maker ? issuance.making(maker) : issuance).complete(request, url), maker)
     )
     await this.copyLog(id, result)
     return result

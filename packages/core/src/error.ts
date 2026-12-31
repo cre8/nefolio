@@ -1,3 +1,5 @@
+import type { MistakeResult } from './mistakes.ts'
+
 export type WalletErrorCode =
   /** The input is not a request the wallet can read, or it is not valid. */
   | 'invalid_request'
@@ -20,6 +22,10 @@ export class WalletError extends Error {
   readonly code: WalletErrorCode
   /** The log that shows what happened before, see `ProtocolLog`. */
   logId?: string
+  /** Whether the other side said no, and not that something else went wrong. Only set for a verifier. */
+  refused?: boolean
+  /** Set when the wallet made a mistake on purpose before. */
+  mistake?: MistakeResult
 
   constructor(code: WalletErrorCode, message: string, options?: ErrorOptions) {
     super(message, options)

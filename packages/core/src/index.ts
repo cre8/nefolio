@@ -2,6 +2,15 @@ export { getGlobalConfig, setGlobalConfig } from '@openid4vc/utils'
 export { WalletError, type WalletErrorCode } from './error.ts'
 export { isFinalForRenewal } from './issuance.ts'
 export { fetchImage, limitedFetch } from './limited-fetch.ts'
+export {
+  checkMistakesAllowed,
+  ISSUANCE_MISTAKES,
+  type IssuanceMistake,
+  type Mistake,
+  type MistakeResult,
+  PRESENTATION_MISTAKES,
+  type PresentationMistake,
+} from './mistakes.ts'
 export type { PresentationSelection } from './presentation.ts'
 export type { LogAction, LogFlow, LogMessage, LogPart, LogStep, LogValue, ProtocolLog } from './protocol-log.ts'
 export { needsRenewal } from './renewal.ts'
