@@ -17,9 +17,39 @@ A log has the steps of a request, also when they are far apart, such as before a
 JWTs, SD-JWT VCs, mdocs, attestations, DPoP proofs and DCQL are decoded, and so is what was encrypted. `$type` says what it
 was. **Export as JSON** downloads it for a bug report, in the Android app **Share as JSON** passes it to another app.
 
+## Everything as it was
+
+What is hidden can be what you are looking for, such as a wrong signature, a field that the wallet doesn't know, or a cookie. So
+the wallet can also keep each request and response as it was. Turn it on in **Settings → Setup for your tests → Protocol log →
+Everything**. It is off at first, and only for requests from then on. A request says that it is on.
+
+Such a log has **Show secrets and my data**, with:
+
+- **Every header and body** as text, also of fields and types that the wallet doesn't know, pages and cookies
+- **What is in them**, in a section of its own: JWTs, SD-JWT VCs with their disclosures, mdocs, certificates and what was encrypted
+- **The whole link or request** that the wallet received, and what goes back to a website
+- **Complete messages** of errors and what caused them
+
+**Export without secrets and my data** gives the same as without this setting, so that you can record everything and still pass on
+a log. **Export everything** has tokens, codes, credentials and the values of your data. Someone who gets it soon enough could use
+some of them, so only give it to someone who may see them. For scripts, that is
+`GET /api/protocol-logs/:id/export`, and the same with `?full=true`.
+
+- The full log is encrypted like the tokens when the server has a
+  [secret for that](deploy.md#encrypt-the-keys), and otherwise in the clear. Whoever runs the server can read it.
+- It is kept as long as the other one, also when you turn this off. To delete it before that, delete the entry in the activity. A
+  request that you closed without an answer has no entry, and goes after the seven days.
+- Each user has up to 16 MB. When there is more, the oldest logs only keep what is not secret. Above 800 KB for one step of the
+  user, such as approving, the longest texts are cut. A body of more than 512 KB is left out.
+- An encrypted response is there as it was sent. What is in it is shown without the signatures of your keys, as the
+  [signer](docker.md#encrypted-responses) doesn't give them to the wallet. Private keys are never in a log.
+- When a server redirects, only the last answer is there, with the address it is from.
+- Headers that Node.js adds by itself, such as `Host` and `User-Agent`, are missing.
+- An operator can turn it off with `ALLOW_OWN_SETTINGS=false`, together with the other settings of users.
+
 ## What is not in it
 
-Everything is hidden before it is stored, unless the wallet knows that it can be shown:
+This is about the log without secrets, which is always there. Everything is hidden before it is stored, unless the wallet knows that it can be shown:
 
 - **Secrets**: tokens, codes, transaction codes, `state`, PKCE, cookies and private keys are `[hidden]`, also in addresses,
   headers and the texts of errors.
@@ -38,9 +68,9 @@ recognize as yours into an error.
 ## How long it is kept
 
 The server deletes a log after seven days, and with its entry in the activity. Each user has up to 4 MB, then the oldest go
-first. Expired logs are deleted once an hour, on Cloudflare when any wallet writes the next one. Nothing of a log goes to [Sentry](monitoring.md).
+first, and what was kept [as it was](#everything-as-it-was) counts on its own. Expired logs are deleted once an hour, on Cloudflare when any wallet writes the next one. Nothing of a log goes to [Sentry](monitoring.md).
 
-Not logged are:
+Not logged, also not with everything, are:
 
 - Input that is not a link, or a request that expired or was already handled. But the return from a sign-in that the wallet
   doesn't expect is logged, as an issuer can have changed the `state`

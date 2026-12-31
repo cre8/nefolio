@@ -36,7 +36,7 @@ that file: a new secret signs everyone out.
 ## Encrypt the keys
 
 By default the private keys are in the database in the clear, and so is what gives access to issuers: refresh and access
-tokens, pre-authorized codes and PKCE verifiers. With the secret `KEY_ENCRYPTION_SECRET` the server encrypts them
+tokens, pre-authorized codes, PKCE verifiers and [full protocol logs](protocol-log.md#everything-as-it-was). With the secret `KEY_ENCRYPTION_SECRET` the server encrypts them
 (AES-256-GCM). Create it, keep a copy in a safe place, and then set it:
 
 ```bash
@@ -51,7 +51,7 @@ Deployments keep it. For a Node.js server, set it in `apps/api/.env`.
   says why. Wallets with such tokens then don't open. It works again once the right one is set.
 - Don't use the value of `AUTH_SECRET`, as that one can be replaced.
 - Keys from before are encrypted when they are next used, and tokens when their wallet is next opened. Those of offers
-  that still wait for the user are not, but go with the offer. Until then, and in older backups of the database such as
+  that still wait for the user are not, but go with the offer, and full protocol logs go after seven days. Until then, and in older backups of the database such as
   Time Travel of D1, they are still in the clear.
 - Once tokens are encrypted, don't go back to a version of the server that can't read them.
 - It protects them when someone gets a copy of the database. The server itself can still use them, and so can whoever runs

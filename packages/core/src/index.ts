@@ -1,5 +1,6 @@
 export { getGlobalConfig, setGlobalConfig } from '@openid4vc/utils'
 export { WalletError, type WalletErrorCode } from './error.ts'
+export { decodeFullLog, type FullLog } from './full-log.ts'
 export { isFinalForRenewal } from './issuance.ts'
 export { fetchImage, limitedFetch } from './limited-fetch.ts'
 export {

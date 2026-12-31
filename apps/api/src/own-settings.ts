@@ -22,6 +22,8 @@ export interface OwnSettings {
   requireTrustedVerifiers?: boolean
   clientId?: string
   catalogs?: OwnSources
+  /** Also keep the protocol log with all secrets and data of the user. */
+  fullLog?: boolean
 }
 
 const zSources = z.strictObject({ mode: z.enum(['add', 'replace']), sources: z.array(z.string()).max(100) })
@@ -31,6 +33,7 @@ export const zSettingsChange = z.strictObject({
   requireTrustedVerifiers: z.boolean().nullable().optional(),
   clientId: z.string().nullable().optional(),
   catalogs: zSources.nullable().optional(),
+  fullLog: z.boolean().nullable().optional(),
 })
 export type SettingsChange = z.output<typeof zSettingsChange>
 
@@ -95,14 +98,18 @@ function readSources(
 }
 
 /** Throws with what to say to the user. Whether a list can be loaded only shows afterwards. */
-export function checkSettings({ trustLists, catalogs, clientId, ...rest }: SettingsChange): SettingsChange {
+export function checkSettings(change: SettingsChange): SettingsChange {
+  const { trustLists, catalogs, clientId, ...rest } = change
   // Those that OAuth allows (RFC 6749, appendix A.1)
   if (typeof clientId === 'string' && !/^[\x20-\x7e]{1,200}$/.test(clientId.trim())) {
     throw refuse('A client ID has 1 to 200 characters: letters without accents, digits, spaces and symbols')
   }
   const listRules = { what: 'trust lists', max: MAX_TRUST_LISTS, check: checkTrustList }
   const catalogRules = { what: 'catalogs', max: MAX_CATALOGS, check: (url: string) => checkAddress(url, url) }
+  // The apps from before there was a full log go back to the server with these, and don't know that it is on
+  const isReset = [trustLists, catalogs, clientId, rest.requireTrustedVerifiers].every((value) => value === null)
   return {
+    ...(isReset && { fullLog: null }),
     ...rest,
     ...(clientId !== undefined && { clientId: clientId === null ? null : clientId.trim() }),
     ...(trustLists !== undefined && { trustLists: trustLists && readSources(trustLists, listRules) }),
@@ -111,7 +118,7 @@ export function checkSettings({ trustLists, catalogs, clientId, ...rest }: Setti
 }
 
 /** What differs from the server when a request is handled, in words. Without the addresses, as they can have secrets. */
-export function describeSetup({ trustLists, requireTrustedVerifiers, clientId }: OwnSettings): string[] {
+export function describeSetup({ trustLists, requireTrustedVerifiers, clientId, fullLog }: OwnSettings): string[] {
   const setup: string[] = []
   if (trustLists) {
     const { mode, sources } = trustLists
@@ -128,6 +135,7 @@ export function describeSetup({ trustLists, requireTrustedVerifiers, clientId }:
     setup.push(`Verifiers that are not trusted are ${requireTrustedVerifiers ? 'refused' : 'up to you'}`)
   }
   if (clientId !== undefined) setup.push(`Client ID ${clientId}`)
+  if (fullLog) setup.push('The protocol log keeps everything, also secrets and your data')
   return setup
 }
 

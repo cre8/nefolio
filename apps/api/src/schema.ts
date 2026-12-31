@@ -1,5 +1,6 @@
 import type {
   DeferredCredential,
+  FullLog,
   HistoryEntry,
   LogAction,
   LogPart,
@@ -232,6 +233,9 @@ export const protocolLog = sqliteTable(
     logId: text('log_id').notNull(),
     action: text('action').$type<LogAction>().notNull(),
     data: text('data', { mode: 'json' }).$type<LogPart>().notNull(),
+    /** The same with all secrets and data of the user, for those who want that. Encrypted if the server has a secret for it. */
+    full: text('full', { mode: 'json' }).$type<FullLog | EncryptedValue>(),
+    /** Of `data`. */
     size: integer('size').notNull(),
     /** Set when it failed. So that failures can be listed without reading all of `data`. */
     failure: text('failure', { mode: 'json' }).$type<Pick<LogPart, 'flow' | 'party'> & { message: string }>(),

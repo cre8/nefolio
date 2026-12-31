@@ -21,6 +21,8 @@ export interface Setup {
   ownCatalogs: boolean
   requireTrustedVerifiers: boolean
   clientId: string
+  /** Whether the user wants to keep all that is exchanged, as it is. */
+  fullLog: boolean
   /** That of the server, which everything from before users could change it was received with. */
   serverClientId: string
   /** What the user changed that matters for a request, in words. */
@@ -98,6 +100,7 @@ export function createSetups(options: {
       ownCatalogs,
       requireTrustedVerifiers: own.requireTrustedVerifiers ?? requireTrustedVerifiers,
       clientId: own.clientId ?? clientId,
+      fullLog: own.fullLog ?? false,
       serverClientId: clientId,
       changes: describeSetup(own),
       isOwnList: (url) => ownLists.includes(url) && !serverLists.includes(url),

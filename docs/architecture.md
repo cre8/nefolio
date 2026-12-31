@@ -39,6 +39,11 @@ It is redacted before it reaches the storage. `protocol-fields.ts` has the field
 **Only add a field there when no party can put a secret or data of the user into it.** A test in `apps/api` searches all that is
 stored for the secrets and claims of real flows.
 
+When the user wants to keep everything, there is a second log with what was exchanged as it was (`full-log.ts`), in the column `full`
+and encrypted by the `KeyVault`. **It never takes the place of the redacted one**: that is always written too, and is what the API
+returns unless it is asked for `full=true`. `full-log.ts` decodes what is in it only when it is read, and has no rules on what to
+hide. So don't use it for anything that is passed on without the user asking for all of it.
+
 A failed action has the id of its log in the error, as `log` in the response of the API. `GET /api/protocol-logs/:id` returns it,
 and `GET /api/protocol-logs` lists the failures that have no entry in the history.
 
