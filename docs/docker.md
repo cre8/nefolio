@@ -22,7 +22,8 @@ docker compose up -d
 
 To build the images from your own code, run `docker compose up -d --build` in a clone of the repository instead.
 
-Open <http://localhost:8480>. The script writes new secrets to `.env`. **Keep a copy of that file in a safe place**: without
+Open <http://localhost:8480>, or choose **Use another server** on the start page of any other wallet and enter the address.
+The script writes new secrets to `.env`. **Keep a copy of that file in a safe place**: without
 the two `KEY_ENCRYPTION_SECRET` all keys are lost, and they can't be replaced. That of the wallet also encrypts the tokens
 for issuers.
 

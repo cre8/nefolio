@@ -3,6 +3,7 @@ import { passkeyHint, SIGN_UP_CLOSED, WALLET_DELETED } from '@wallet/client'
 import { Fingerprint } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 import { auth } from './api.ts'
+import { ChooseServer } from './choose-server.tsx'
 import { lastDeletion } from './delete-wallet.tsx'
 import { useSignUpAllowed } from './sign-up.ts'
 import { Button, ErrorMessage, Field, INPUT, Panel } from './ui.tsx'
@@ -81,6 +82,7 @@ export function SignIn() {
             What it can do, and the app and extension
           </a>
         </p>
+        <ChooseServer disabled={signIn.isPending} />
       </div>
     </main>
   )
