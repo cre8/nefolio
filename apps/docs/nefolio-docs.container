@@ -1,0 +1,34 @@
+# Podman Quadlet for docs.nefolio.eudi-wallet.dev. On the server it is in ~/.config/containers/systemd/nefolio/, and a change
+# here has to be copied there by hand. `podman-auto-update.timer` looks for a new image every hour. `Notify=healthy` makes the
+# restart wait for the health check, so that it goes back to the previous image when the new one doesn't work.
+[Unit]
+Description=Nefolio documentation
+
+[Container]
+ContainerName=nefolio-docs
+Image=ghcr.io/cre8/nefolio-docs:latest
+AutoUpdate=registry
+# The network of Traefik, which gets the certificate
+Network=root_tr.network
+NetworkAlias=nefolio-docs
+ReadOnly=true
+Tmpfs=/tmp
+DropCapability=ALL
+NoNewPrivileges=true
+HealthCmd=wget -q -O /dev/null http://127.0.0.1:8080/
+HealthInterval=30s
+HealthStartPeriod=5s
+Notify=healthy
+Label=traefik.enable=true
+Label="traefik.http.routers.nefolio-docs.rule=Host(`docs.nefolio.eudi-wallet.dev`)"
+Label=traefik.http.routers.nefolio-docs.entrypoints=websecure
+Label=traefik.http.routers.nefolio-docs.tls.certresolver=myresolver
+Label=traefik.http.services.nefolio-docs.loadbalancer.server.port=8080
+PodmanArgs=--memory=128m --memory-reservation=32m
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

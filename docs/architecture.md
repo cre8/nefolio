@@ -128,9 +128,10 @@ releases, so update them together and run the tests.
 
 ## Documentation
 
-`apps/docs` renders `docs/` with Docusaurus. `.github/workflows/docs.yml` publishes it to
-<https://docs.nefolio.eudi-wallet.dev> with GitHub Pages after a merge to `main`. It has its own lockfile, so that its many
-packages don't get into the wallet and its images:
+`apps/docs` renders `docs/` with Docusaurus. After a merge to `main`, `.github/workflows/docs.yml` publishes it as an image of its
+own, `ghcr.io/cre8/nefolio-docs`, and <https://docs.nefolio.eudi-wallet.dev> takes it within about an hour. That runs on the
+server of the wallet, with `apps/docs/nefolio-docs.container`. It has its own lockfile, so that its many packages don't get into
+the wallet and its images:
 
 ```bash
 pnpm --dir apps/docs install
