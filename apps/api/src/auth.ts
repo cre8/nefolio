@@ -18,12 +18,17 @@ export function createAuth(options: {
   android?: AndroidApp
   /** Tells a signer that runs apart about the first passkey of a new wallet. The wallet is only created if it accepts it. */
   enroll?: (userId: string, passkey: EnrolledPasskey) => Promise<void>
+  /** Whether only the wallets that exist can be used. They can still add passkeys, see `passkeys.ts`. */
+  forbidSignUp?: boolean
   /** How many wallets can be created from a network. */
   limitNewWallets?: RateLimiter
   /** Gets the errors that nobody expected. */
   reportError?: (error: unknown) => void
 }) {
-  const { db, secret, webUrl, android, enroll, limitNewWallets, reportError } = options
+  const { db, secret, webUrl, android, enroll, forbidSignUp, limitNewWallets, reportError } = options
+  const checkSignUpAllowed = () => {
+    if (forbidSignUp) throw new APIError('FORBIDDEN', { message: 'New wallets can not be created on this server' })
+  }
 
   return betterAuth({
     secret,
@@ -56,6 +61,7 @@ export function createAuth(options: {
         registration: {
           requireSession: false,
           resolveUser: async ({ ctx, context }) => {
+            checkSignUpAllowed()
             // Each wallet needs new options, so this limits them before a passkey is made that would then be of no use
             const network = networkOf(ctx.headers?.get(CLIENT_ADDRESS_HEADER) ?? '')
             const retryAfter = limitNewWallets?.(network)
@@ -67,6 +73,8 @@ export function createAuth(options: {
           },
           // Only now, so that a cancelled registration leaves no user behind
           afterVerification: async ({ ctx, user, verification: { registrationInfo }, clientData }) => {
+            // Again, as the options can be from before it was turned off
+            checkSignUpAllowed()
             // Only `passkeys.ts` adds one to a wallet that exists, as that has to be confirmed
             if (await ctx.context.internalAdapter.findUserById(user.id)) {
               throw new APIError('FORBIDDEN', { message: 'Sign out to create another wallet' })

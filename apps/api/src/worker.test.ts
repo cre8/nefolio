@@ -44,6 +44,7 @@ beforeEach(async () => {
   env = {
     ...{ DB: createD1(), AUTH_SECRET: 'a'.repeat(32), ALLOW_LOCAL_PARTIES: 'false', ALLOW_OWN_SETTINGS: 'true' },
     ALLOW_MISTAKES: 'true',
+    ALLOW_SIGN_UP: 'true',
     ...{ TRUST_LISTS: known.trustListUrls.join(' '), CATALOGS: 'none', REQUIRE_TRUSTED_VERIFIERS: 'false' },
     ...{ CLIENT_ID: '', ANDROID_CERT_SHA256: '', COMMIT: '', SENTRY_DSN: '' },
   }
@@ -131,4 +132,15 @@ test('offers deliberate mistakes on Cloudflare only when the setting says so', a
 test('signs the status list once for all requests to an isolate', async () => {
   const list = async () => (await request('/api/wallet-provider/status-list')).text()
   expect(await list()).toBe(await list())
+})
+
+test('only allows new wallets when the setting says exactly that', async () => {
+  const signUpStatus = async () =>
+    (await request('/api/auth/passkey/generate-register-options?name=a&context=a')).status
+  expect(await signUpStatus()).toBe(200)
+  for (const value of ['false', 'no', '']) {
+    env.ALLOW_SIGN_UP = value
+    expect(await (await request('/api/sign-up')).json()).toEqual({ allowed: false })
+    expect(await signUpStatus()).toBe(403)
+  }
 })

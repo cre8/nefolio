@@ -6,7 +6,7 @@ A cloud wallet to test EUDI issuers and verifiers with. It is built on the packa
 [identity-common-ts](https://github.com/openwallet-foundation-labs/identity-common-ts).
 
 > **For testing only.** The server keeps the private keys in software and can use them without you, and anyone who can open
-> the app can create a wallet. Don't put real credentials in it.
+> the app can create a wallet, unless you [close the sign-up](docs/docker.md#close-the-sign-up). Don't put real credentials in it.
 
 ## What it does
 

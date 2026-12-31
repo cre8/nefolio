@@ -60,7 +60,8 @@ Deployments keep it. For a Node.js server, set it in `apps/api/.env`.
 
 ## Good to know
 
-- **Anyone with the URL can create a wallet.** To keep others out, put
+- **Anyone with the URL can create a wallet.** Create yours, and then deploy with `ALLOW_SIGN_UP=false` in the environment, each time.
+  See [Close the sign-up](docker.md#close-the-sign-up). To also keep others from opening the app, put
   [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) in front of it.
   Leave `/api/wallet-provider` open, as issuers may fetch the status list from it.
 - It is served on `workers.dev`, and on your domain if you set one. Passkeys are bound to the host name, so a wallet made on

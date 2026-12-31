@@ -52,6 +52,18 @@ The proxy next to the wallet also has to trust the one in front of it. Otherwise
 the address of the CDN. For Caddy that is `trusted_proxies`, which needs a Caddyfile in place of the command in `compose.yaml`,
 and for Traefik `forwardedHeaders.trustedIPs`.
 
+## Close the sign-up
+
+By default everyone who can open the app can create a wallet. When it is only for you or a few people, create the wallets first,
+and then set this in `.env` and run `docker compose up -d`:
+
+```bash
+ALLOW_SIGN_UP=false
+```
+
+The wallets that exist still work, and can add passkeys. Someone who deletes theirs can't create another one, and neither can
+someone who lost all passkeys. Until you close it, others can create a wallet too, so do it soon on a public server.
+
 ## Health and restarts
 
 - `/api/health` is for monitoring. It answers with 503 when the database or the signer can't be used, and the log says why. The
@@ -110,7 +122,7 @@ In this order, as the new version changes the databases when it starts, and ther
 1. Stop both containers with `docker compose stop`, and back up the volumes `nefolio_wallet-data` and `nefolio_signer-data`. They
    belong together. Keep `.env` somewhere else than the backups.
 2. Download `compose.yaml` [again](#start-it), as it can have new settings.
-3. Check the settings in `.env`. New are `TRUSTED_PROXIES`, without which all users share the [limits](#limits) of the proxy, and
+3. Check the settings in `.env`. New are `ALLOW_SIGN_UP=false`, to [accept no new wallets](#close-the-sign-up), `TRUSTED_PROXIES`, without which all users share the [limits](#limits) of the proxy, and
    `ALLOW_MISTAKES=false`, if you don't want the [deliberate mistakes](testing.md#deliberate-mistakes).
 4. Get the new images, and start both together:
 
