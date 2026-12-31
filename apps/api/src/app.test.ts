@@ -14,6 +14,7 @@ import { createApp } from './app.ts'
 import { type Auth, createAuth } from './auth.ts'
 import { openDatabase } from './db.ts'
 import { createKeyVault } from './key-vault.ts'
+import { createPushReceiver } from './push-receiver.ts'
 import {
   credential,
   type Database,
@@ -21,6 +22,7 @@ import {
   holderKey,
   lease,
   passkey,
+  pushSubscription,
   session,
   trustList,
   user,
@@ -255,13 +257,47 @@ test('waits for a credential that the issuer is still preparing', async () => {
   expect(await check('alice')).toMatchObject({ changed: false, deferred: [{ name: 'Test PID' }] })
   await db.update(deferredCredential).set({ nextCheckAt: 0 })
   await call('bob', 'DELETE', `/api/deferred-credentials/${approved.body.deferred[0].id}`)
-  expect(await check('bob')).toEqual({ changed: false, deferred: [] })
+  expect(await check('bob')).toMatchObject({ changed: false, deferred: [] })
 
   const checks = await Promise.all([check('alice'), check('alice')])
   expect(checks.filter(({ changed }) => changed)).toHaveLength(1)
   expect((await call('alice', 'GET', '/api/credentials')).body).toMatchObject([{ unusedCopies: 3 }])
   expect((await call('alice', 'GET', '/api/history')).body).toMatchObject([{ status: 'completed' }])
-  expect(await check('alice')).toEqual({ changed: false, deferred: [] })
+  expect(await check('alice')).toMatchObject({ changed: false, deferred: [] })
+})
+
+test('marks what arrived later as new, until the user saw it', async () => {
+  const input = parties.createOffer({ deferSeconds: 3600 })
+  const offer = await call('alice', 'POST', '/api/requests', { input })
+  await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})
+  parties.finishDeferred()
+  await db.update(deferredCredential).set({ nextCheckAt: 0 })
+  await call('alice', 'POST', '/api/deferred-credentials/check')
+  const [{ id, ...entry }] = (await call('alice', 'GET', '/api/history')).body
+  expect(entry).toMatchObject({ status: 'completed', unseen: true })
+
+  expect(await call(undefined, 'POST', '/api/history/seen', { ids: [id] })).toMatchObject({ status: 401 })
+  expect(await call('alice', 'POST', '/api/history/seen', { ids: [] })).toMatchObject({ status: 400 })
+  expect(await call('bob', 'POST', '/api/history/seen', { ids: [id] })).toMatchObject({ status: 204 })
+  expect((await call('alice', 'GET', '/api/history')).body).toMatchObject([{ unseen: true }])
+  expect(await call('alice', 'POST', '/api/history/seen', { ids: [id, 'gone'] })).toMatchObject({ status: 204 })
+  const { unseen: _, ...seen } = entry
+  expect((await call('alice', 'GET', '/api/history')).body).toEqual([{ id, ...seen }])
+})
+
+test('takes no push subscriptions without a key of the operator', async () => {
+  const { subscription } = await createPushReceiver('https://push.example/1')
+  expect(await call(undefined, 'GET', '/api/push')).toMatchObject({ status: 401 })
+  expect((await call('alice', 'GET', '/api/push')).body).toEqual({ publicKey: null, subscriptions: [] })
+  expect(await call('alice', 'POST', '/api/push/subscriptions', subscription)).toMatchObject({ status: 422 })
+  expect(await db.select().from(pushSubscription)).toEqual([])
+})
+
+test('a wallet that is being deleted can not be used', async () => {
+  await db.update(user).set({ abandonedAt: new Date() }).where(eq(user.id, 'alice'))
+  const message = 'This wallet was deleted'
+  expect(await call('alice', 'GET', '/api/credentials')).toMatchObject({ status: 401, body: { message } })
+  expect(await call('bob', 'GET', '/api/credentials')).toMatchObject({ status: 200 })
 })
 
 test('keeps users apart', async () => {

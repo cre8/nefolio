@@ -1,37 +1,24 @@
 import type { RegistrationResponseJSON } from '@simplewebauthn/server'
-import {
-  type TrustListState,
-  Wallet,
-  WalletError,
-  type WalletErrorCode,
-  type WalletOptions,
-  type WalletStorage,
-} from '@wallet/core'
-import { webCrypto } from '@wallet/core/webcrypto'
+import { type TrustListState, WalletError, type WalletErrorCode } from '@wallet/core'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { createMiddleware } from 'hono/factory'
 import { validator } from 'hono/validator'
 import { z } from 'zod'
-import type { AndroidApp } from './android.ts'
 import type { Auth } from './auth.ts'
-import type { CatalogCache, parseCatalogs } from './catalog.ts'
 import { CLIENT_ADDRESS_HEADER } from './client-address.ts'
 import { createDatabaseCheck } from './health.ts'
-import { createKeyVault, KeyVaultError } from './key-vault.ts'
+import { KeyVaultError } from './key-vault.ts'
 import { zSettingsChange } from './own-settings.ts'
 import { listPasskeys } from './passkeys.ts'
-import { createProtocolLog, type ProtocolLogStore } from './protocol-log.ts'
-import { createProvider } from './provider.ts'
+import { createPushSubscriptions } from './push-subscriptions.ts'
 import { createRateLimits, type RateLimits, TooManyRequestsError } from './rate-limits.ts'
-import type { Database } from './schema.ts'
 import { securityHeaders } from './security-headers.ts'
 import { createSessions } from './sessions.ts'
-import { createSetups, type Setup } from './setup.ts'
-import { createLocalSigners, type Signers, type UserSigner } from './signers.ts'
-import { createStatusListCache } from './status-lists.ts'
-import { createStores } from './stores.ts'
+import type { Setup } from './setup.ts'
+import { createUserWallets, type UserWallet, type UserWalletOptions, type UserWallets } from './user-wallets.ts'
 import { isDeleted } from './users.ts'
+import { createUses } from './uses.ts'
 import { deleteWallet } from './wallet-deletion.ts'
 
 const ERROR_STATUS: Record<WalletErrorCode, 400 | 403 | 404 | 409 | 422 | 502> = {
@@ -44,6 +31,8 @@ const ERROR_STATUS: Record<WalletErrorCode, 400 | 403 | 404 | 409 | 422 | 502> =
   issuer_error: 502,
   verifier_error: 502,
 }
+
+const DELETED = { error: 'unauthorized', message: 'This wallet was deleted' }
 
 /** The largest is a request with 100,000 characters, which can take several bytes each. */
 const MAX_BODY_BYTES = 1024 * 1024
@@ -99,6 +88,12 @@ const zAddPasskey = zPasskeyName.extend({
 })
 /** For what the user confirms without anything else to send. */
 const zConfirmed = z.object({ confirmation: zConfirmation })
+const zSeen = z.object({ ids: z.array(z.string().min(1).max(100)).min(1).max(50) })
+/** What `PushSubscription.toJSON()` of a browser returns. */
+const zPushSubscription = z.object({
+  endpoint: z.string().max(2000),
+  keys: z.object({ p256dh: z.string().max(200), auth: z.string().max(100) }),
+})
 
 /** Validates the body, and reports what is wrong with it in the format of the other errors. */
 const json = <Schema extends z.ZodType>(schema: Schema) =>
@@ -138,36 +133,20 @@ const trustListView = ({ url, checkedAt, error, list }: TrustListState, own: boo
   },
 })
 
-export interface AppOptions {
-  db: Database
+export interface AppOptions extends UserWalletOptions {
   auth: Auth
-  /** The origin that browsers and issuers reach the wallet at. */
-  webUrl: string
-  /** Set when there is an Android app for this wallet. */
-  android?: AndroidApp
-  /** The URLs of the trust lists. Without any, nobody is trusted. */
-  trustLists: string[]
-  /** The lists of credentials that users can pick from. Without any, there is nothing to pick. */
-  catalogs?: ReturnType<typeof parseCatalogs>
-  /** Set when an app only lives for one request. */
-  catalogCache?: CatalogCache
-  /** Refuse verifiers that are not on a trust list, instead of leaving it to the user. */
-  requireTrustedVerifiers?: boolean
-  /** Use these settings for all users, instead of letting them change those of their own wallet. */
-  forbidOwnSettings?: boolean
-  /** Encrypts the private keys and the tokens in the database. Without it they are in there in the clear. */
-  keyEncryptionSecret?: string
-  /** What signs, when it is not this server itself. See `remote-signer.ts`. */
-  signers?: Signers
-  /** Whether that can be used. */
+  /** Set when something else opens wallets too, see `background.ts`. By default they are made from these options. */
+  wallets?: UserWallets
+  /** Whether this server also asks for deferred credentials when no client is open. */
+  background?: boolean
+  /** What browsers bind their subscriptions to, when the server can send messages to them. See `web-push.ts`. */
+  pushKey?: string
+  /** Whether the signer can be used, when it is not this server itself. */
   checkSigner?: () => Promise<boolean>
   /** Who sent a request, as far as that can be believed. `env` is what the server passes to `fetch`. */
   clientAddress?: (request: Request, env: unknown) => string | undefined
   /** Set when an app only lives for one request. */
   limits?: RateLimits
-  fetch: WalletOptions['fetch']
-  /** The `client_id` at issuers where the user signs in, for those that only accept registered clients. */
-  clientId?: string
   /** Where the web app reports errors to, if anywhere. */
   sentryDsn?: string
   /** Gets the errors that nobody expected, which clients only see as `server_error`. */
@@ -177,25 +156,17 @@ export interface AppOptions {
 }
 
 export function createApp(options: AppOptions) {
-  const { db, auth, fetch, webUrl, android } = options
-  const vault = createKeyVault(db, options.keyEncryptionSecret)
-  const signers = options.signers ?? createLocalSigners({ db, vault, webUrl, android })
+  const { db, auth, webUrl, android } = options
+  const { signers, vault, provider, open } = options.wallets ?? createUserWallets(options)
   const checkDatabase = createDatabaseCheck(db)
   const limits = options.limits ?? createRateLimits()
-  const deleteKey = (userId: string, keyId: string) => signers(userId).signer.deleteKey(keyId)
-  const provider = createProvider(vault, webUrl)
+  const noteUse = createUses(db)
   const headers = Object.entries(securityHeaders(options.sentryDsn))
-  const setupOf = createSetups(options)
-  const statusLists = createStatusListCache(db)
 
-  type Variables = {
-    wallet: Wallet
-    storage: WalletStorage
-    protocolLog: ProtocolLogStore
-    signer: UserSigner
-    setup: Setup
+  type Variables = UserWallet & {
     user: { id: string; name: string }
     sessions: ReturnType<typeof createSessions>
+    pushSubscriptions: ReturnType<typeof createPushSubscriptions>
   }
   const takeFrom = (limit: keyof RateLimits, userId: string) => {
     const retryAfter = limits[limit](userId)
@@ -212,34 +183,17 @@ export function createApp(options: AppOptions) {
     const session = await auth.api.getSession({ headers: c.req.raw.headers })
     if (!session) return c.json({ error: 'unauthorized', message: 'Sign in first' }, 401)
     takeFrom('api', session.user.id)
-    const signer = signers(session.user.id)
-    c.set('signer', signer)
+    if (!(await noteUse(session.user.id))) return c.json(DELETED, 401)
     c.set('user', session.user)
-    c.set('sessions', createSessions({ db, userId: session.user.id, currentId: session.session.id }))
-    const { storage } = createStores(db, session.user.id, vault, deleteKey)
-    c.set('storage', storage)
-    const log = createProtocolLog(db, session.user.id)
-    c.set('protocolLog', log)
-    const setup = await setupOf(session.user.id)
-    c.set('setup', setup)
-    c.set(
-      'wallet',
-      new Wallet({
-        storage,
-        signer: signer.signer,
-        crypto: webCrypto,
-        fetch,
-        provider,
-        trust: setup.trust,
-        requireTrustedVerifiers: setup.requireTrustedVerifiers,
-        clientId: setup.clientId,
-        formerClientId: setup.serverClientId,
-        redirectUri: `${webUrl}/callback`,
-        statusLists,
-        log,
-        setup: setup.changes.length > 0 ? setup.changes : undefined,
-      })
-    )
+    const device = { db, userId: session.user.id, currentId: session.session.id }
+    c.set('sessions', createSessions(device))
+    c.set('pushSubscriptions', createPushSubscriptions({ ...device, vault, sessionId: device.currentId }))
+    const opened = await open(session.user.id)
+    c.set('wallet', opened.wallet)
+    c.set('storage', opened.storage)
+    c.set('protocolLog', opened.protocolLog)
+    c.set('signer', opened.signer)
+    c.set('setup', opened.setup)
     await next()
   })
 
@@ -270,7 +224,9 @@ export function createApp(options: AppOptions) {
     .post('/credentials/:id/renew', limited('background'), async (c) =>
       c.json(await c.var.wallet.renewCredential(c.req.param('id')))
     )
-    .post('/deferred-credentials/check', async (c) => c.json(await c.var.wallet.checkDeferred()))
+    .post('/deferred-credentials/check', async (c) =>
+      c.json({ ...(await c.var.wallet.checkDeferred()), background: options.background ?? false })
+    )
     .delete('/deferred-credentials/:id', async (c) => {
       await c.var.wallet.cancelDeferred(c.req.param('id'))
       return c.body(null, 204)
@@ -286,6 +242,25 @@ export function createApp(options: AppOptions) {
     .get('/history', async (c) => c.json(await c.var.wallet.listHistory()))
     .delete('/history/:id', async (c) => {
       await c.var.wallet.deleteHistoryEntry(c.req.param('id'))
+      return c.body(null, 204)
+    })
+    .post('/history/seen', json(zSeen), async (c) => {
+      await c.var.wallet.markHistorySeen(c.req.valid('json').ids)
+      await c.var.pushSubscriptions.clearPending()
+      return c.body(null, 204)
+    })
+    // The browsers that get a message when something happened. Without a key the server can't send any
+    .get('/push', async (c) =>
+      c.json({ publicKey: options.pushKey ?? null, subscriptions: await c.var.pushSubscriptions.list() })
+    )
+    .post('/push/subscriptions', limited('requests'), json(zPushSubscription), async (c) => {
+      if (!options.pushKey) throw new WalletError('unsupported', 'This server does not send notifications')
+      const { endpoint, keys } = c.req.valid('json')
+      await c.var.pushSubscriptions.add(endpoint, keys)
+      return c.body(null, 204)
+    })
+    .delete('/push/subscriptions/:id', async (c) => {
+      await c.var.pushSubscriptions.delete(c.req.param('id'))
       return c.body(null, 204)
     })
     // Requests that failed before they got an entry in the history
@@ -388,7 +363,7 @@ export function createApp(options: AppOptions) {
         const { user } = c.var as Partial<Variables>
         // Whatever failed, it is because another client just deleted the wallet
         if (user && (await isDeleted(db, user.id).catch(() => false))) {
-          return c.json({ error: 'unauthorized', message: 'This wallet was deleted' }, 401)
+          return c.json(DELETED, 401)
         }
         if (error instanceof WalletError) {
           return c.json({ error: error.code, message: error.message, log: error.logId }, ERROR_STATUS[error.code])

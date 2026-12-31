@@ -8,7 +8,7 @@ import { serve } from '@hono/node-server'
 import { createTestParties } from '@wallet/test-parties'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { openDatabase } from './db.ts'
-import { credential } from './schema.ts'
+import { credential, deferredCredential, historyEntry, user } from './schema.ts'
 import { createSoftwarePasskey } from './software-passkey.ts'
 
 /** The servers as they really run, as processes of their own. Starting one takes a while on a busy computer. */
@@ -119,7 +119,7 @@ function signal() {
 }
 
 /** An issuer that only answers with the credential once it is told to. */
-async function startSlowIssuer(walletOrigin: string) {
+async function startSlowIssuer(walletOrigin: string, path = '/issuer/credential') {
   const port = await freePort()
   const parties = await createTestParties({
     baseUrl: `http://localhost:${port}`,
@@ -132,7 +132,7 @@ async function startSlowIssuer(walletOrigin: string) {
   const server = serve({
     port,
     fetch: async (request) => {
-      if (new URL(request.url).pathname === '/issuer/credential') {
+      if (new URL(request.url).pathname === path) {
         asked.resolve()
         await answer.promise
       }
@@ -175,6 +175,73 @@ test.each([
     const db = await openDatabase(wallet.database)
     expect(await db.select().from(credential)).toHaveLength(1)
     db.$client.close()
+  },
+  TIMEOUT_MS
+)
+
+test(
+  'asks for a deferred credential by itself, and finishes that before it stops',
+  async () => {
+    const wallet = await startWallet()
+    const issuer = await startSlowIssuer(wallet.origin, '/issuer/deferred')
+    const post = await signUp(wallet.origin)
+    const input = issuer.parties.createOffer({ deferSeconds: 1 })
+    const offer = (await (await post('/requests', { input })).json()) as { id: string }
+    expect((await post(`/requests/${offer.id}/approve`, {})).status).toBe(200)
+    const db = await openDatabase(wallet.database)
+    await db.update(deferredCredential).set({ nextCheckAt: 0 })
+    await issuer.asked
+
+    wallet.child.kill('SIGTERM')
+    await vi.waitFor(() => expect(wallet.output()).toContain('SIGTERM: stopping'), { timeout: 10_000 })
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(wallet.child.exitCode).toBeNull()
+    issuer.answer()
+    expect(await wallet.exited).toEqual([0, null])
+    expect(await db.select().from(credential)).toHaveLength(1)
+    expect(await db.select().from(historyEntry)).toMatchObject([{ data: { status: 'completed', unseen: true } }])
+    db.$client.close()
+  },
+  TIMEOUT_MS
+)
+
+test(
+  'deletes abandoned wallets when the operator set it, and says how many',
+  async () => {
+    const wallet = await startWallet({ ABANDONED_WALLET_DAYS: '90' })
+    expect(wallet.output()).toContain('Wallets that nobody used for 90 days are deleted for good')
+    const db = await openDatabase(wallet.database)
+    const old = new Date(Date.now() - 100 * 24 * 60 * 60 * 1000)
+    const row = (id: string) => ({ id, name: id, email: `${id}@wallet.invalid`, createdAt: old, updatedAt: old })
+    await db.insert(user).values([{ ...row('abandoned'), lastUsedAt: old }, row('used')])
+    const line = 'Wallets deleted for good, as nobody used them any more: 1'
+    await vi.waitFor(() => expect(wallet.output()).toContain(line), { timeout: 20_000, interval: 50 })
+    expect(await db.select().from(user)).toMatchObject([{ id: 'used' }])
+    db.$client.close()
+  },
+  TIMEOUT_MS
+)
+
+const signer = { SIGNER_URL: 'http://localhost:1', SIGNER_TOKEN: 't'.repeat(32) }
+test.each([
+  ['ABANDONED_WALLET_DAYS', '30', {}],
+  ['ABANDONED_EMPTY_WALLET_DAYS', '1', {}],
+  // The signer would refuse it
+  ['ABANDONED_EMPTY_WALLET_DAYS', '30', signer],
+  ['VAPID_PRIVATE_KEY', 'nothing', {}],
+])(
+  'does not start with a wrong %s',
+  async (name, value, more) => {
+    const settings = { AUTH_SECRET: 'a'.repeat(32), DATABASE_URL: ':memory:', PORT: String(await freePort()), ...more }
+    const env = { PATH: process.env.PATH, ...settings, [name]: value }
+    const child = spawn(process.execPath, [main], { env, stdio: ['ignore', 'ignore', 'pipe'] })
+    let output = ''
+    child.stderr.on('data', (data) => {
+      output += data
+    })
+    const [code] = await once(child, 'exit')
+    expect(code).not.toBe(0)
+    expect(output).toContain(name)
   },
   TIMEOUT_MS
 )

@@ -93,6 +93,9 @@ export function createMemoryStores(): {
       listHistory: async () => structuredClone([...history.values()].sort((a, b) => b.createdAt - a.createdAt)),
       saveHistoryEntry: async (entry) => void history.set(entry.id, structuredClone(entry)),
       deleteHistoryEntry: async (id) => void history.delete(id),
+      async markHistorySeen(ids) {
+        for (const id of ids) delete history.get(id)?.unseen
+      },
     },
   }
 }

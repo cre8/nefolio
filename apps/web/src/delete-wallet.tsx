@@ -3,6 +3,7 @@ import { DELETION_EFFECTS, isSignedOut, passkeyHint, SIGNED_OUT, unwrap } from '
 import { Fingerprint, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { api, auth } from './api.ts'
+import { signOut } from './notifications.tsx'
 import { confirm } from './passkeys.tsx'
 import { Button, ErrorMessage, Panel, Sheet } from './ui.tsx'
 
@@ -23,7 +24,7 @@ function DeleteSheet({ onClose }: { onClose: () => void }) {
   const queryClient = useQueryClient()
   /** The session is gone already. This removes its cookie, and shows the start page. */
   const leave = async () => {
-    await auth.signOut().catch(() => {})
+    await signOut().catch(() => {})
     auth.$store.notify('$sessionSignal')
     queryClient.clear()
   }

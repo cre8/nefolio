@@ -71,9 +71,22 @@ user is gone from the wallet, and then the user with all rows at once.
   can't have that goes to `deleteUserData`, and whoever adds it has to remove it again when the user is gone by then
   (`isDeleted`). A test looks for the user in all tables.
 - **Other clients** can be in the middle of something. Whatever fails for them because of it is answered with 401.
-- **Without the user** it is `deleteUnusedWallet`, for wallets that were abandoned. The caller decides which ones are. A signer of
+- **Without the user** it is `deleteUnusedWallet`. `abandoned-wallets.ts` decides which wallets were abandoned, and marks one in
+  the same step (`abandonedAt`), so that nobody can use it any more while it is deleted. `uses.ts` notes the last use. A signer of
   its own refuses it when it knows of a use in the last 90 days (`UNUSED_DAYS` in `signer-app.ts`), whatever the wallet says.
   Each day that a wallet is used it notes that in `updatedAt` of its user.
+
+## Without a client
+
+The Node.js server also works while no client is open (`background.ts`, started by `main.ts`), and `user-wallets.ts` opens a wallet
+for it in the same way as for a request.
+
+- What it does for a credential has to be safe when a client or another server does it at the same time. So reserve it first, as
+  `renewIfNeeded` and `checkDeferredCredential` of the `Wallet` do.
+- It has to end within 50 seconds when the server stops. A task sends nothing new after 30 seconds.
+- `needsRenewal` in `packages/core` says what is renewed, for the clients and the server.
+- What the user has to know gets an entry in the history with `unseen`. Saving one also notes a push message, which is sent later.
+  Never put anything about the user, a credential or an issuer into that message.
 
 ## Development
 

@@ -28,6 +28,9 @@ export class WalletError extends Error {
   }
 }
 
+/** Someone else is doing the same right now, such as another client that renews the credential. */
+export class BusyError extends WalletError {}
+
 /** Runs `action`, and reports what it throws as a {@link WalletError}. This is a test wallet, so the cause is shown. */
 export async function withErrorCode<T>(code: WalletErrorCode, message: string, action: () => Promise<T>): Promise<T> {
   try {

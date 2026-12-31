@@ -74,6 +74,9 @@ Deployments keep it. For a Node.js server, set it in `apps/api/.env`.
 - The [limits](docker.md#limits) for each user and address are counted by each isolate for itself, so they are higher than there
   and only slow down a single client. For a strict limit, add a
   [rate limiting rule](https://developers.cloudflare.com/waf/rate-limiting-rules/).
+- Nothing happens by itself there: [deferred credentials and renewals](protocols.md#without-a-client) wait until a client is open,
+  [abandoned wallets](docker.md#abandoned-wallets) are kept, and there are no notifications of the browser. The Worker only knows
+  its own address during a request, and has no scheduled handler.
 - The free plan allows 10 ms of CPU time per request. If requests fail with error 1102, that is too little.
 
 ## Run the Worker locally

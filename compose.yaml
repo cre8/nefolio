@@ -41,6 +41,10 @@ services:
       ALLOW_OWN_SETTINGS: ${ALLOW_OWN_SETTINGS:-true}
       ANDROID_CERT_SHA256: ${ANDROID_CERT_SHA256:-}
       SENTRY_DSN: ${SENTRY_DSN:-}
+      # Deletes wallets for good that nobody used for so many days. Off by default, see docs/docker.md
+      ABANDONED_WALLET_DAYS: ${ABANDONED_WALLET_DAYS:-}
+      ABANDONED_EMPTY_WALLET_DAYS: ${ABANDONED_EMPTY_WALLET_DAYS:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       # One, as only the proxy below or your own can reach the port. It must add the client to X-Forwarded-For
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-1}
 

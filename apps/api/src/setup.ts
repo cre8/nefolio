@@ -45,10 +45,15 @@ export interface SettingsView {
 export function createSetups(options: {
   db: Database
   fetch: WalletOptions['fetch']
+  /** The URLs of the trust lists. Without any, nobody is trusted. */
   trustLists: string[]
+  /** The lists of credentials that users can pick from. Without any, there is nothing to pick. */
   catalogs?: ReturnType<typeof parseCatalogs>
+  /** Set when an app only lives for one request. */
   catalogCache?: CatalogCache
+  /** Refuse verifiers that are not on a trust list, instead of leaving it to the user. */
   requireTrustedVerifiers?: boolean
+  /** The `client_id` at issuers where the user signs in, for those that only accept registered clients. */
   clientId?: string
   /** Ignore what users changed, and don't let them change anything. */
   forbidOwnSettings?: boolean

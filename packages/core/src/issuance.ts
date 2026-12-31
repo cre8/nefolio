@@ -22,7 +22,7 @@ import { findPresentationRequest } from './authorization-page.ts'
 import { type createCallbacks, randomId, signerFor, type WalletFetch } from './callbacks.ts'
 import { completeClaimLabels, hasDisplay, inLanguage, readClaimLabels, readDisplay } from './display.ts'
 import { responseEncryption, withIdentifier } from './encryption.ts'
-import { WalletError, withErrorCode } from './error.ts'
+import { BusyError, WalletError, withErrorCode } from './error.ts'
 import type { CredentialFormats, IssuedCredential } from './format.ts'
 import { isUnbound, isWebOrigin } from './presentation.ts'
 import { checkRegistration, registeredName } from './registration.ts'
@@ -536,15 +536,28 @@ export class IssuanceFlow {
    * Replaces the copies of a credential with new ones, and its data with what the issuer has now. When the issuer needs
    * more time for that, the credential stays as it is until then.
    */
-  async renew(credential: StoredCredential): Promise<StoredCredential | DeferredCredential> {
+  async renew(
+    credential: StoredCredential,
+    /** Without the user. It then does nothing, and returns nothing, when that is no longer needed or already done. */
+    isNeeded?: (current: StoredCredential) => boolean
+  ): Promise<StoredCredential | DeferredCredential | undefined> {
+    const { storage } = this.options
     const { id, refresh } = credential
     if (!refresh) throw notRenewable()
-    return this.withGrant(refresh.instanceKey, async () => {
-      // Another client can have replaced the token or deleted the credential since it was read
-      const current = (await this.options.storage.listCredentials()).find((credential) => credential.id === id)
-      if (!current) throw new WalletError('request_not_found', 'The credential was deleted')
-      return this.renewWithGrant(current)
-    })
+    try {
+      return await this.withGrant(refresh.instanceKey, async () => {
+        // Another client can have replaced the token or deleted the credential since it was read
+        const current = (await storage.listCredentials()).find((credential) => credential.id === id)
+        if (!current) throw new WalletError('request_not_found', 'The credential was deleted')
+        if (isNeeded) {
+          if (!isNeeded(current) || (await storage.listDeferred()).some(({ renews }) => renews === id)) return undefined
+        }
+        return this.renewWithGrant(current)
+      })
+    } catch (error) {
+      if (isNeeded && error instanceof BusyError) return undefined
+      throw error
+    }
   }
 
   /**
@@ -556,7 +569,7 @@ export class IssuanceFlow {
     const name = leaseOf.refresh(instanceKey)
     const expiresAt = Date.now() + LEASE_MS
     if (!(await storage.acquireLease(name, expiresAt))) {
-      throw new WalletError('issuer_error', 'The credential is already being renewed. Try it again in a moment')
+      throw new BusyError('issuer_error', 'The credential is already being renewed. Try it again in a moment')
     }
     try {
       return await action()
@@ -1204,6 +1217,14 @@ function isFinal(error: unknown): boolean {
   if (cause instanceof Oauth2ClientErrorResponseError) return cause.errorResponse.error === 'invalid_grant'
   const status = statusOf(cause) ?? 0
   return status >= 400 && status < 500 && ![408, 425, 429].includes(status)
+}
+
+/** Whether trying again to renew a credential can't help. Other errors can be about the issuer at that moment. */
+export function isFinalForRenewal(error: unknown): boolean {
+  if (!(error instanceof WalletError)) return false
+  const { code, cause } = error
+  if (cause instanceof Oauth2ClientErrorResponseError) return cause.errorResponse.error === 'invalid_grant'
+  return code === 'unsupported' || errorCodeOf(cause) === 'credential_request_denied'
 }
 
 function refusal(error: unknown): string {

@@ -57,7 +57,7 @@ Docker hides who connects, as it can with IPv6 or when it runs without root.
 - Docker only shows that a container is unhealthy, and doesn't restart it. Podman can, with `--health-on-failure`. Both
   start one again that exits.
 - When it is stopped, the wallet first finishes what it started, for up to 50 seconds, as a code of an issuer can only be used
-  once. Usually that takes no time. `stop_grace_period` in `compose.yaml` allows for it. Without Compose, set
+  once. That includes what it does [without a client](protocols.md#without-a-client). Usually that takes no time. `stop_grace_period` in `compose.yaml` allows for it. Without Compose, set
   `docker stop --time 60` or `podman stop --time 60`.
 
 ## Limits
@@ -67,7 +67,7 @@ They are in memory, so a restart resets them. A client that reaches one gets the
 | For each              | At once | Then per minute | What                                                                                                                                                                |
 | --------------------- | ------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | User                  | 1000    | 600             | All requests of a wallet                                                                                                                                            |
-| User                  | 60      | 60              | Receiving and approving requests, changing the settings, and checking the trust lists again                                                                         |
+| User                  | 60      | 60              | Receiving and approving requests, changing the settings, turning on notifications, and checking the trust lists again                                               |
 | User                  | 300     | 120             | Renewing credentials, asking whether they were revoked, showing the trust lists, and with own trust lists or catalogs each catalog, image and issuer that is loaded |
 | Address (IPv6: a /64) | 60      | 1               | Starting to create a wallet                                                                                                                                         |
 
@@ -77,6 +77,20 @@ users choose themselves it is 512 KB for a trust list and 256 KB for a catalog.
 
 Users can change the trust lists, the client ID and the catalogs for their own wallet. `ALLOW_OWN_SETTINGS=false` turns that off,
 see [Settings of a wallet](protocols.md#settings-of-a-wallet).
+
+## Notifications
+
+Browsers can show a message when [a credential arrives later](protocols.md#what-the-user-is-told). For that the server needs a key
+that shows their push services who sends (VAPID). Without it the settings don't offer it. Create one, and add it to `.env` as
+`VAPID_PRIVATE_KEY`:
+
+```bash
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 | sed '1d;$d' | tr -d '\n'
+```
+
+Keep it, as with another one all users have to turn notifications on again. The server has to reach the push services of the
+browsers, such as those of Google, Mozilla and Apple. They learn the address of your wallet and when a browser gets a message,
+but can't read it. The address that a browser gives to the server is stored like a token for an issuer, so encrypted.
 
 ## Update and back up
 
@@ -125,10 +139,30 @@ This stays:
   renewing a credential.
 - **The passkey** in the password manager of the user. The wallet reports that it is unknown, and some remove it then.
 
-An operator has no command for it. The code has a function for wallets that nobody uses any more (`deleteUnusedWallet`), which
-nothing calls yet. The signer only allows that for a wallet that it was not asked to do anything for in 90 days. It decides
-that on its own, and counts from the update that brought this. Somebody who only looks at their credentials doesn't count as a
-use there.
+An operator has no command for a single wallet.
+
+### Abandoned wallets
+
+By default wallets are kept forever. These settings delete those that nobody uses any more, **for good and without asking**, once
+an hour:
+
+- `ABANDONED_WALLET_DAYS`: after how many days without a use, at least 90.
+- `ABANDONED_EMPTY_WALLET_DAYS`: the same for wallets that never had a credential or any activity, at least 7. With a signer of its
+  own, as in `compose.yaml`, at least 90 too.
+
+A use is any request of a client that is signed in, also only looking at credentials. What the server does by itself is none. Wallets
+from before the update that brought this count from that update. Nobody is warned, as the wallet has no address of its users.
+The log says at the start which settings are on, and how many wallets were deleted.
+
+A wallet that is used at the same moment is either kept, or can't be used from then on. When a deletion is interrupted, or the
+signer is down, the next run goes on with it, unless you turned this off or set a longer time by then.
+
+The signer doesn't rely on the wallet server for this. It refuses to delete a wallet that it was asked to do anything for in the
+last 90 days. [Renewals](protocols.md#without-a-client) count for it, and they go on for 30 days without the user. So with 90 days it can
+take 120 until such a wallet is deleted.
+
+Expired sessions, sign-ins that were not finished, old requests and [protocol logs](protocol-log.md) are always deleted, also once an
+hour.
 
 ## What the separation protects
 

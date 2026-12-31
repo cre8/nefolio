@@ -10,12 +10,13 @@ import {
   subjectOf,
   timeOf,
   titleOf,
+  unseenIn,
   unwrap,
   usesOf,
 } from '@wallet/client'
 import type { HistoryEntry } from '@wallet/core'
 import { ArrowDownLeft, ArrowUpRight, ChevronRight, CircleAlert, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from './api.ts'
 import { useCredentialNames } from './credential-list.ts'
 import { LogButton, LogSheet, useFailedRequests } from './protocol-log.tsx'
@@ -27,7 +28,7 @@ const ICONS = { issuance: ArrowDownLeft, presentation: ArrowUpRight, deletion: T
 /** How many uses of a credential are shown before the user asks for all. */
 const RECENT_USES = 3
 
-const useHistory = () =>
+export const useHistory = () =>
   useQuery({ queryKey: ['history'], queryFn: () => unwrap(api.history.$get()) as Promise<HistoryEntry[]> })
 
 export function Activity() {
@@ -35,6 +36,7 @@ export function Activity() {
   const { data, error } = useHistory()
   const { data: failed } = useFailedRequests()
   const items = data && mergeActivity(data, failed)
+  const news = useNews(data)
 
   return (
     <>
@@ -44,12 +46,32 @@ export function Activity() {
       )}
       <Entries
         items={items}
+        news={news}
         namesOf={({ credentials }) =>
           credentials.map(({ credentialId, name }) => (credentialId && credentialName(credentialId)) ?? name)
         }
       />
     </>
   )
+}
+
+/** The entries to mark as new. The server is told that the user saw them, but here they stay marked until the user leaves. */
+function useNews(entries?: HistoryEntry[]) {
+  const queryClient = useQueryClient()
+  const [news, setNews] = useState<string[]>([])
+  const { mutate } = useMutation({
+    mutationFn: (ids: string[]) => unwrap(api.history.seen.$post({ json: { ids } })),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['history'] }),
+  })
+  const unseen = unseenIn(entries)
+  const added = unseen.filter((id) => !news.includes(id)).join(' ')
+  useEffect(() => {
+    if (!added) return
+    const ids = added.split(' ')
+    setNews((news) => [...news, ...ids])
+    mutate(ids)
+  }, [added, mutate])
+  return news
 }
 
 /** Where a credential was used, for the sheet of that credential. */
@@ -75,10 +97,12 @@ export function CredentialUses({ credentialId }: { credentialId: string }) {
 
 function Entries(props: {
   items?: ActivityItem[]
+  /** The ids of those that the user didn't see before. */
+  news?: string[]
   /** The names of the credentials, where it isn't clear which ones it is about. */
   namesOf?: (entry: HistoryEntry) => string[]
 }) {
-  const { items = [], namesOf = () => [] } = props
+  const { items = [], news = [], namesOf = () => [] } = props
   const [openId, setOpenId] = useState<string>()
   const open = items.find((item) => idOf(item) === openId)
 
@@ -105,6 +129,7 @@ function Entries(props: {
                   <span className="block truncate text-sm">{text}</span>
                   <span className="block text-muted text-sm">{timeOf({ createdAt })}</span>
                 </span>
+                {news.includes(id) && <NewLabel />}
                 <ChevronRight size={20} className="shrink-0 text-muted" />
               </button>
             </li>
@@ -116,6 +141,10 @@ function Entries(props: {
     </>
   )
 }
+
+const NewLabel = () => (
+  <span className="shrink-0 rounded-full bg-action px-2.5 py-0.5 font-semibold text-on-action text-sm">New</span>
+)
 
 const idOf = (item: ActivityItem) => (item.type === 'entry' ? item.entry : item.failure).id
 

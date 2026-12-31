@@ -1,5 +1,5 @@
 import { QueryClientProvider, useMutation } from '@tanstack/react-query'
-import { issuerOffer, type RequestView, unwrap } from '@wallet/client'
+import { issuerOffer, type RequestView, unseenIn, unwrap } from '@wallet/client'
 import { StatusBar } from 'expo-status-bar'
 import History from 'lucide-react-native/icons/history'
 import Plus from 'lucide-react-native/icons/plus'
@@ -15,7 +15,7 @@ import { useCredentialList } from './credential-list.ts'
 import { Credentials } from './credentials.tsx'
 import { registerCredentials, unregisterWallet } from './dc-api.ts'
 import { DeferredCredentials } from './deferred.tsx'
-import { Activity } from './history.tsx'
+import { Activity, useHistory } from './history.tsx'
 import { IssuerSheet } from './issuer-sheet.tsx'
 import { type IncomingLink, useIncomingLink } from './links.ts'
 import { reportError } from './monitoring.ts'
@@ -79,6 +79,7 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
   const [request, setRequest] = useState<{ view: RequestView; fromLink: boolean }>()
   const [response, setResponse] = useState<string>()
   const { data: credentials } = useCredentialList()
+  const news = unseenIn(useHistory().data).length
 
   const receive = useMutation({
     mutationFn: async ({ input, fromLink = false }: { input: string; fromLink?: boolean }) => ({
@@ -205,11 +206,13 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
       >
         {TABS.map(({ id, label, Icon }) => {
           const selected = tab === id
+          const count = id === 'activity' ? news : 0
           return (
             <Pressable
               key={id}
               accessibilityRole="tab"
               accessibilityState={{ selected }}
+              accessibilityLabel={count > 0 ? `${label}, ${count} new` : label}
               onPress={() => {
                 receive.reset()
                 setTab(id)
@@ -218,6 +221,13 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
             >
               <View style={[styles.tabIcon, selected && { backgroundColor: colors.ground }]}>
                 <Icon size={22} color={selected ? colors.ink : colors.muted} />
+                {count > 0 && (
+                  <View style={[styles.count, { backgroundColor: colors.action }]}>
+                    <Text size="sm" weight="600" color="onAction">
+                      {count}
+                    </Text>
+                  </View>
+                )}
               </View>
               <Text size="sm" weight={selected ? '600' : '400'} color={selected ? 'ink' : 'muted'}>
                 {label}
@@ -296,5 +306,9 @@ const styles = StyleSheet.create({
     ...{ borderTopLeftRadius: 24, borderTopRightRadius: 24, elevation: 12 },
   },
   tab: { flex: 1, alignItems: 'center', gap: 2, paddingVertical: 4 },
+  count: {
+    ...{ position: 'absolute', top: -2, right: 4, minWidth: 20, borderRadius: 10 },
+    ...{ alignItems: 'center', paddingHorizontal: 4 },
+  },
   tabIcon: { paddingHorizontal: 20, paddingVertical: 4, borderRadius: 16 },
 })

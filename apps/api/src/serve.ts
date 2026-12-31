@@ -15,11 +15,13 @@ export function serve(options: {
   fetch: (request: Request, env: NodeEnv) => Response | Promise<Response>
   port: number
   stopWithinMs: number
+  /** Called when it has to stop, for what else has to be finished before that. */
+  finish?: () => Promise<unknown>
   /** Called at the end, for example to close the database. */
   onStop: () => unknown
   onListen: () => void
 }): void {
-  const { fetch, port, stopWithinMs, onStop, onListen } = options
+  const { fetch, port, stopWithinMs, finish, onStop, onListen } = options
   /** The requests that are handled, also those whose client is gone, and the responses that are sent. */
   const active = new Set<unknown>()
   /** The connections without a request. Browsers keep them for later, or open them in advance. */
@@ -82,12 +84,18 @@ export function serve(options: {
     }
     stoppingSince = Date.now()
     console.log(`${signal}: stopping, with ${active.size > 0 ? 'requests' : 'no request'} in progress`)
+    if (finish) {
+      active.add(finish)
+      finish()
+        .catch(console.error)
+        .finally(() => done(finish))
+    }
     // Not `server.close()`, which also cuts off a response that is complete but not sent yet, as with a slow client
     Server.prototype.close.call(server)
     for (const socket of idle) socket.destroy()
     if (active.size === 0) return void exit(0)
     setTimeout(() => {
-      console.error(`Stopped with requests that were not finished after ${stopWithinMs / 1000} seconds`)
+      console.error(`Stopped with something that was not finished after ${stopWithinMs / 1000} seconds`)
       exit(1)
     }, stopWithinMs)
   }

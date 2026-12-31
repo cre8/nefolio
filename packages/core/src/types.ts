@@ -371,6 +371,8 @@ export interface WalletStorage {
   /** Replaces the entry with the same id, if there is one. */
   saveHistoryEntry(entry: HistoryEntry): Promise<void>
   deleteHistoryEntry(id: string): Promise<void>
+  /** In one step, so that an entry that is deleted at the same time doesn't come back. */
+  markHistorySeen(ids: string[]): Promise<void>
 }
 
 export interface PartyView {
@@ -528,6 +530,8 @@ export interface HistoryEntry {
   credentials: HistoryCredential[]
   /** What the user was asked to confirm with a presentation. */
   transactions?: Transaction[]
+  /** Set for what happened without the user, until a client tells the storage that they saw it. */
+  unseen?: boolean
 }
 
 export interface HistoryCredential {

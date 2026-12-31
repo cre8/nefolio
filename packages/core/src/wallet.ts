@@ -11,6 +11,7 @@ import { fetchCheckedImage, fetchImage } from './limited-fetch.ts'
 import { MdocFormat } from './mdoc.ts'
 import { isUnbound, PresentationFlow, type PresentationSelection, selectedOptions, userClaims } from './presentation.ts'
 import { FlowLog, type LogFlow, type Parties, type ProtocolLog, type RecordOptions } from './protocol-log.ts'
+import { needsRenewal } from './renewal.ts'
 import { SdJwtVcFormat } from './sd-jwt-vc.ts'
 import { noTrustAnchors } from './trust.ts'
 import type { TrustListCache } from './trust-lists.ts'
@@ -294,7 +295,7 @@ export class Wallet {
   /** The entry of a deferred credential is replaced when it is known what became of it. */
   private logDeferred(
     { id, name, format, claims, issuer, renews }: DeferredCredential,
-    outcome: Pick<HistoryEntry, 'status' | 'reason'> & Partial<Pick<HistoryEntry, 'credentials'>>
+    outcome: Pick<HistoryEntry, 'status' | 'reason' | 'unseen'> & Partial<Pick<HistoryEntry, 'credentials'>>
   ): Promise<void> {
     const renewed = renews ? true : undefined
     return this.log({
@@ -402,6 +403,11 @@ export class Wallet {
     return this.storage.listHistory()
   }
 
+  /** The user saw these entries, so they are no longer `unseen`. */
+  markHistorySeen(ids: string[]): Promise<void> {
+    return this.storage.markHistorySeen(ids)
+  }
+
   async deleteHistoryEntry(id: string): Promise<void> {
     await this.storage.deleteHistoryEntry(id)
     await this.protocolLog.delete(id)
@@ -464,19 +470,38 @@ export class Wallet {
 
   /** Gets new copies of a credential from its issuer, which can also have other data in them. */
   async renewCredential(id: string): Promise<CredentialView> {
+    // Only without a condition it always returns one
+    return (await this.renew(id)) as CredentialView
+  }
+
+  /**
+   * The same without the user, for a server that does it by itself. Returns nothing when the credential doesn't need it, also
+   * because a client is renewing it right now.
+   */
+  async renewIfNeeded(id: string): Promise<CredentialView | undefined> {
+    return this.renew(id, (credential) => needsRenewal(this.toView(credential)))
+  }
+
+  private async renew(
+    id: string,
+    isNeeded?: (credential: StoredCredential) => boolean
+  ): Promise<CredentialView | undefined> {
     const credential = (await this.storage.listCredentials()).find((credential) => credential.id === id)
     if (!credential) throw new WalletError('request_not_found', 'The credential does not exist')
+    if (isNeeded && !isNeeded(credential)) return undefined
     const entryId = await randomId(this.crypto)
-    const renewed = await this.record<StoredCredential | DeferredCredential>(
+    const renewed = await this.record<StoredCredential | DeferredCredential | undefined>(
       {
         // A failure has no entry in the history. The next one replaces it, as the wallet tries it again by itself
         id: (renewed) => (!renewed ? id : 'transactionId' in renewed ? renewed.id : entryId),
         replace: true,
         flow: 'renewal',
         action: 'renew',
+        keep: (renewed) => renewed !== undefined,
       },
-      ({ issuance }) => issuance.renew(credential)
+      ({ issuance }) => issuance.renew(credential, isNeeded)
     )
+    if (!renewed) return undefined
     await this.protocolLog.delete(id)
     if ('transactionId' in renewed) {
       await this.logDeferred(renewed, { status: 'pending' })
@@ -494,41 +519,70 @@ export class Wallet {
     return view
   }
 
+  /** Tells the user that a credential is no longer renewed without them, as they didn't see the attempts. */
+  async reportFailedRenewal(id: string, reason: string): Promise<void> {
+    const credential = (await this.storage.listCredentials()).find((credential) => credential.id === id)
+    if (!credential) return
+    const entryId = await randomId(this.crypto)
+    // The log of the last attempt goes with the entry
+    await this.protocolLog.copy(id, entryId)
+    await this.protocolLog.delete(id)
+    await this.log({
+      id: entryId,
+      type: 'issuance',
+      renewed: true,
+      status: 'failed',
+      reason,
+      party: { identifier: credential.credentialIssuer, name: credential.issuerName, trust: credential.trust },
+      credentials: [stored(credential)],
+      unseen: true,
+    })
+  }
+
   /**
-   * Asks the issuers again for the credentials that they needed more time for, when it is time to. The client has to
-   * call it, as the wallet does nothing by itself.
+   * Asks the issuers again for the credentials that they needed more time for, when it is time to. The client or the
+   * server has to call it, as the wallet does nothing by itself.
    */
   async checkDeferred(): Promise<{ deferred: DeferredView[]; changed: boolean }> {
     let changed = false
     // One after the other, as credentials of the same offer can share a refresh token that can be used once
     for (const { id, nextCheckAt } of await this.storage.listDeferred()) {
       if (nextCheckAt > Date.now()) continue
-      const deferred = await this.storage.claimDeferred(id, Date.now() + MINUTE_MS)
-      if (!deferred) continue
-      const errorOf = (result: DeferredResult) => ('error' in result ? result.error : undefined)
-      const result = await this.record<DeferredResult>(
-        {
-          id,
-          flow: 'deferred',
-          action: 'check',
-          replace: true,
-          errorOf,
-          // The wallet asks every few seconds
-          keep: (result) => result.status !== 'pending' || errorOf(result) !== undefined,
-        },
-        ({ issuance }) => issuance.checkDeferred(deferred)
-      )
-      if (result.status === 'pending' || result.status === 'cancelled') continue
-
-      changed = true
-      await this.forgetDeferred(deferred)
-      if (result.status === 'failed') await this.logDeferred(deferred, { status: 'failed', reason: result.reason })
-      else {
-        const credentials = [issuedEntry(this.toView(result.credential))]
-        await this.logDeferred(deferred, { status: 'completed', credentials })
-      }
+      const result = await this.checkDeferredCredential(id)
+      if (result?.status === 'issued' || result?.status === 'failed') changed = true
     }
     return { deferred: (await this.storage.listDeferred()).map(deferredView), changed }
+  }
+
+  /** The same for one of them. Returns nothing when it isn't due, or someone else is asking for it. */
+  async checkDeferredCredential(id: string): Promise<DeferredResult | undefined> {
+    const deferred = await this.storage.claimDeferred(id, Date.now() + MINUTE_MS)
+    if (!deferred) return undefined
+    const errorOf = (result: DeferredResult) => ('error' in result ? result.error : undefined)
+    const result = await this.record<DeferredResult>(
+      {
+        id,
+        flow: 'deferred',
+        action: 'check',
+        replace: true,
+        errorOf,
+        // The wallet asks every few seconds
+        keep: (result) => result.status !== 'pending' || errorOf(result) !== undefined,
+      },
+      ({ issuance }) => issuance.checkDeferred(deferred)
+    )
+    if (result.status === 'pending' || result.status === 'cancelled') return result
+
+    await this.forgetDeferred(deferred)
+    if (result.status === 'failed') {
+      await this.logDeferred(deferred, { status: 'failed', reason: result.reason, unseen: true })
+    } else {
+      const credentials = [issuedEntry(this.toView(result.credential))]
+      // The user waits for a new credential, but not for new copies of one that they have
+      const unseen = deferred.renews ? undefined : true
+      await this.logDeferred(deferred, { status: 'completed', credentials, unseen })
+    }
+    return result
   }
 
   /** Stops asking for a credential that the issuer is still preparing. The issuer is not told. */
