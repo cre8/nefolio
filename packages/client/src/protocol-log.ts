@@ -25,7 +25,7 @@ export interface StoredLogPart extends LogPart {
 }
 
 export const LOG_HINT =
-  'Tokens, codes and the values of your data are not in here. The settings can also keep those for the next request, if this server allows it.'
+  'Tokens, codes and the values of your data are not in here. To also keep those for the next request, choose Everything in Settings → Setup for your tests → Protocol log, if this server allows it.'
 export const FULL_LOG_AVAILABLE = 'Tokens, codes and the values of your data are hidden.'
 export const FULL_LOG_HINT =
   'This has tokens, codes, credentials and the values of your data. Only show it to someone who may see them.'

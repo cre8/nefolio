@@ -7,6 +7,7 @@ import {
   logHint,
   logIdOf,
   mistakeOf,
+  SHOW_FULL_LOG,
   type StoredLogPart,
   unwrap,
 } from '@wallet/client'
@@ -20,7 +21,7 @@ import { useState } from 'react'
 import { Platform, Pressable, Share, StyleSheet, View } from 'react-native'
 import { api } from './api.ts'
 import { MistakeOutcome } from './mistake.tsx'
-import { Options } from './options.tsx'
+import { Checkbox } from './options.tsx'
 import { useColors } from './theme.ts'
 import { Button, ErrorMessage, Panel, Row, Sheet, SheetContext, Text } from './ui.tsx'
 
@@ -81,23 +82,13 @@ export function LogSheet(props: {
     // Also over the sheet of the Digital Credentials API, which is not a modal
     <SheetContext value="modal">
       <Sheet title="Protocol log" onClose={onClose} busy={remove.isPending}>
-        <ErrorMessage error={error ?? remove.error ?? exported.error} />
+        <ErrorMessage error={error ?? remove.error} />
         {data && (
           <Text size="sm" color="muted">
             {logHint(data)}
           </Text>
         )}
-        {isFull && (
-          <Options
-            label="Show"
-            options={[
-              { value: false, label: 'Without secrets and my data' },
-              { value: true, label: 'Everything' },
-            ]}
-            values={[full]}
-            onChange={setFull}
-          />
-        )}
+        {isFull && <Checkbox label={SHOW_FULL_LOG} checked={full} onChange={setFull} />}
         {data &&
           describeLog(data).map(({ title, time, setup, mistake, steps }, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: steps are only added at the end
@@ -120,6 +111,8 @@ export function LogSheet(props: {
               ))}
             </Panel>
           ))}
+        {/* Not at the top, which can be far away */}
+        <ErrorMessage error={exported.error} />
         {data && data.length > 0 && (
           <Row>
             <Button
@@ -140,7 +133,7 @@ export function LogSheet(props: {
               onPress={() => exported.mutate(true)}
               disabled={exported.isPending}
             >
-              Share everything
+              Share with secrets and my data
             </Button>
           </Row>
         )}

@@ -51,6 +51,11 @@ test('opens the website of another server', async ({ page }) => {
   await choose.getByRole('button', { name: 'Open this server' }).click()
   await expect(choose.getByRole('alert')).toContainText('needs https')
 
+  // Chrome would open https://wallet%20example
+  await choose.getByLabel('Address of the server').fill('wallet example')
+  await choose.getByRole('button', { name: 'Open this server' }).click()
+  await expect(choose.getByRole('alert')).toContainText('not the address')
+
   await choose.getByLabel('Address of the server').fill('wallet.example')
   await choose.getByLabel('Address of the server').press('Enter')
   await expect(page.getByRole('heading', { name: 'Another wallet' })).toBeVisible()

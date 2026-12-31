@@ -110,7 +110,7 @@ test('keeps everything in the protocol log when asked to, and can still export i
   expect(clean.file).toBe('protocol-log.json')
   expect(clean.content).toContain('[hidden]')
   expect(clean.content).not.toContain('Erika')
-  const full = await exported('Export everything')
+  const full = await exported('Export with secrets and my data')
   expect(full.file).toBe('protocol-log-with-personal-data.json')
   expect(full.content).toContain('Erika')
 })

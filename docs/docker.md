@@ -22,10 +22,12 @@ docker compose up -d
 
 To build the images from your own code, run `docker compose up -d --build` in a clone of the repository instead.
 
-Open <http://localhost:8480>, or choose **Use another server** on the start page of any other wallet and enter the address.
+Open <http://localhost:8480>, or choose **Use another server** on the start page of another wallet in the browser and enter the
+address. The Android app only takes a server with HTTPS, see [On a server](#on-a-server).
+
 The script writes new secrets to `.env`. **Keep a copy of that file in a safe place**: without
 the two `KEY_ENCRYPTION_SECRET` all keys are lost, and they can't be replaced. That of the wallet also encrypts the tokens
-for issuers.
+for issuers and the [full protocol logs](protocol-log.md#everything-as-it-was).
 
 To use another port, set `WALLET_PORT` in `.env` and change the port in `WEB_URL` too. The other settings are described in
 `apps/api/.env.example`. To use one that is not in `compose.yaml`, add it there.
@@ -96,8 +98,9 @@ for metadata, catalogs and web pages, 5 MB for an image or 512 KB when the issue
 what users choose themselves it is 512 KB and 100 certificates for a trust list, and 256 KB for a catalog. With own trust
 lists, the server checks one party at a time for each user.
 
-Users can change the trust lists, the client ID and the catalogs for their own wallet. `ALLOW_OWN_SETTINGS=false` turns that off,
-see [Settings of a wallet](protocols.md#settings-of-a-wallet).
+Users can change the trust lists, the client ID and the catalogs for their own wallet, and let it keep
+[full protocol logs](protocol-log.md#everything-as-it-was). `ALLOW_OWN_SETTINGS=false` turns all of that off, see
+[Settings of a wallet](protocols.md#settings-of-a-wallet).
 
 They can also let the wallet do something wrong in a request, to [test an issuer or a verifier](testing.md#deliberate-mistakes).
 `ALLOW_MISTAKES=false` turns that off. The wallet and the signer both need it, as `compose.yaml` does it: the signer decides for

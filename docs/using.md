@@ -2,7 +2,11 @@
 
 Open <https://nefolio.eudi-wallet.dev>, enter a name and choose **Create with a passkey**. The passkey is how you sign in and
 how you confirm what you share. There is no password, and nobody can restore a wallet without its passkeys, so add a second one
-in the **Settings** if you want to keep it.
+in the **Settings** of the web version if you want to keep it.
+
+To use a server of your own, or that of someone else, choose **Use another server** on the start page and enter its address. Each
+server has its own wallets, so you can't open a wallet of one on another. [Run it with Docker](docker.md) says how to run one. The
+extension has [its own setting](browser-extension.md#settings-and-limits) for the address.
 
 The same wallet works in the browser, in the [Android app](android.md) and with the [browser extension](browser-extension.md).
 

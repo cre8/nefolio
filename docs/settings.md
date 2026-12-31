@@ -7,11 +7,11 @@ Users can change some of them for their own wallet, see [Settings of a wallet](p
 
 ## Always
 
-| Setting                 | Default                 | What it does                                                                                                                                    |
-| ----------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AUTH_SECRET`           | None, required          | Signs the sessions, with at least 32 random characters. A new one signs everyone out                                                            |
-| `WEB_URL`               | `http://localhost:5173` | The origin that the browser uses. Passkeys are bound to its host name, so it can't change later. Not used on Cloudflare                         |
-| `KEY_ENCRYPTION_SECRET` | None                    | [Encrypts](deploy.md#encrypt-the-keys) the keys and tokens in the database. **Keep a copy: without it all keys are lost.** It can't be replaced |
+| Setting                 | Default                 | What it does                                                                                                                                                        |
+| ----------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AUTH_SECRET`           | None, required          | Signs the sessions, with at least 32 random characters. A new one signs everyone out                                                                                |
+| `WEB_URL`               | `http://localhost:5173` | The origin that the browser uses. Passkeys are bound to its host name, so it can't change later. Not used on Cloudflare                                             |
+| `KEY_ENCRYPTION_SECRET` | None                    | [Encrypts](deploy.md#encrypt-the-keys) the keys, tokens and full protocol logs in the database. **Keep a copy: without it all keys are lost.** It can't be replaced |
 
 ## For tests
 
@@ -54,11 +54,11 @@ On Cloudflare only `SENTRY_DSN` and `COMMIT` of these are used.
 `compose.yaml` runs the wallet and the signer, and each has its own `KEY_ENCRYPTION_SECRET`. So `.env` has these instead, and
 `scripts/docker-env.sh` creates them:
 
-| Setting                        | Default        | What it does                                                   |
-| ------------------------------ | -------------- | -------------------------------------------------------------- |
-| `WALLET_KEY_ENCRYPTION_SECRET` | None, required | For the tokens for issuers, and the key of the wallet provider |
-| `SIGNER_KEY_ENCRYPTION_SECRET` | None, required | For the keys of the credentials                                |
-| `WALLET_PORT`                  | `8480`         | The port on your computer. Change the one in `WEB_URL` too     |
-| `NEFOLIO_VERSION`              | `latest`       | The tag of the images, which is a short commit                 |
+| Setting                        | Default        | What it does                                                                       |
+| ------------------------------ | -------------- | ---------------------------------------------------------------------------------- |
+| `WALLET_KEY_ENCRYPTION_SECRET` | None, required | For the tokens for issuers, full protocol logs, and the key of the wallet provider |
+| `SIGNER_KEY_ENCRYPTION_SECRET` | None, required | For the keys of the credentials                                                    |
+| `WALLET_PORT`                  | `8480`         | The port on your computer. Change the one in `WEB_URL` too                         |
+| `NEFOLIO_VERSION`              | `latest`       | The tag of the images, which is a short commit                                     |
 
 `ALLOW_LOCAL_PARTIES` is not in `compose.yaml`. To use another setting that isn't, add it there.

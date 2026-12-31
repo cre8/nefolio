@@ -1,5 +1,6 @@
 import { parseServer, SERVER_PRIVACY, SERVER_WALLETS } from '@wallet/client'
 import { type FormEvent, useState } from 'react'
+import { useOpenedByExtension } from './extension.ts'
 import { Button, ErrorMessage, Field, INPUT, Sheet } from './ui.tsx'
 
 /**
@@ -8,6 +9,16 @@ import { Button, ErrorMessage, Field, INPUT, Sheet } from './ui.tsx'
  */
 export function ChooseServer({ disabled }: { disabled: boolean }) {
   const [open, setOpen] = useState(false)
+  const openedByExtension = useOpenedByExtension()
+  // Another server would not get the request of the website, which would then wait for nothing
+  if (openedByExtension) {
+    return (
+      <p className="text-center text-muted text-sm">
+        Server: {window.location.host}. To use another one, change the address in the browser extension, and start again
+        on the website.
+      </p>
+    )
+  }
   return (
     <>
       <div className="text-center text-sm">
