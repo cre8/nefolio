@@ -9,6 +9,7 @@
 | `apps/api`               | Hono server for Node.js or Cloudflare: passkey login, SQLite, `core` over HTTP                         |
 | `apps/web`               | React PWA                                                                                              |
 | `apps/mobile`            | Expo app for Android                                                                                   |
+| `apps/docs`              | The website of `docs/`, see [Documentation](#documentation)                                            |
 | `packages/client`        | What the PWA and the app share: texts, dates, claims, the look of a card                               |
 | `packages/monitoring`    | Removes personal data from the errors that the server and the clients report to Sentry                 |
 | `apps/extension`         | Chrome extension that connects websites to the wallet. Plain JavaScript, checked with TypeScript       |
@@ -119,6 +120,22 @@ pnpm --filter @wallet/api db:generate   # after a change to apps/api/src/schema.
 
 The versions of the identity packages are pinned in `pnpm-workspace.yaml`. Most are below 1.0 and break in minor
 releases, so update them together and run the tests.
+
+## Documentation
+
+`apps/docs` renders `docs/` with Docusaurus. `.github/workflows/docs.yml` publishes it to
+<https://docs.nefolio.eudi-wallet.dev> with GitHub Pages after a merge to `main`. It has its own lockfile, so that its many
+packages don't get into the wallet and its images:
+
+```bash
+pnpm --dir apps/docs install
+pnpm --dir apps/docs dev
+pnpm --dir apps/docs build   # fails for a broken link or anchor, as in CI
+```
+
+- The pages are also read on GitHub, so use plain Markdown, and links to the file such as `docker.md#limits`.
+- Add a new page to `apps/docs/sidebars.ts`. `docs/README.md` is the start page.
+- The page `/get` of the wallet links to some pages, so keep their names.
 
 ## Updates of dependencies
 

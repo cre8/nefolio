@@ -50,6 +50,20 @@ updates:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
 
+  # The website of the docs has its own lockfile. Its packages have to match each other, so they come together
+  - package-ecosystem: npm
+    directory: /apps/docs
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Berlin
+    cooldown:
+      default-days: 5
+    groups:
+      docs:
+        patterns: ["*"]
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

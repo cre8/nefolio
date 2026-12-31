@@ -1,0 +1,26 @@
+@import "@fontsource-variable/instrument-sans";
+
+/* The colors of the wallet, see apps/web/src/index.css */
+:root {
+  --ifm-font-family-base: "Instrument Sans Variable", system-ui, sans-serif;
+  --ifm-color-primary: #2743d6;
+  --ifm-color-primary-dark: #233cc1;
+  --ifm-color-primary-darker: #2139b6;
+  --ifm-color-primary-darkest: #1b2f96;
+  --ifm-color-primary-light: #3d57dd;
+  --ifm-color-primary-lighter: #4860de;
+  --ifm-color-primary-lightest: #6a7de4;
+  --ifm-code-font-size: 90%;
+}
+
+[data-theme="dark"] {
+  --ifm-color-primary: #93a4ff;
+  --ifm-color-primary-dark: #6d84ff;
+  --ifm-color-primary-darker: #5a74ff;
+  --ifm-color-primary-darkest: #2145ff;
+  --ifm-color-primary-light: #b9c4ff;
+  --ifm-color-primary-lighter: #ccd4ff;
+  --ifm-color-primary-lightest: #ffffff;
+  --ifm-background-color: #0e1016;
+  --ifm-background-surface-color: #191c25;
+}

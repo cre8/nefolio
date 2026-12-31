@@ -1,5 +1,7 @@
 packages:
   - apps/*
+  # Has its own lockfile, so that its many packages don't get into the wallet
+  - "!apps/docs"
   - packages/*
 
 catalog:

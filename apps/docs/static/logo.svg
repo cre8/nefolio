@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="-16 -16 256 256" role="img" aria-label="Cloud wallet">
+  <rect x="-16" y="-16" width="256" height="256" rx="56" fill="#1F0D68"/>
+  <path fill="#777FFF" d="M0 120V101C0 72.833 22.833 50 51 50C52.68 50 54.34 50.08 55.98 50.24C64.51 21.17 91.36 0 123 0C158.3 0 187.5 26.13 192.3 60.08C197.34 61.68 202.45 64.14 207.5 68.125Z"/>
+  <path fill="#FFFFFF" fill-rule="evenodd" d="M0 140L204.119 88.97A16 16 0 0 1 224 104.492V182A42 42 0 0 1 182 224H42A42 42 0 0 1 0 182ZM176 128a16 16 0 1 0 32 0a16 16 0 1 0 -32 0Z"/>
+</svg>
