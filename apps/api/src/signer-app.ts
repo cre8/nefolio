@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { RegistrationResponseJSON } from '@simplewebauthn/server'
-import { type ApprovedPresentation, WalletError } from '@wallet/core'
+import { type ApprovedPresentation, PRESENTATION_MISTAKES, WalletError } from '@wallet/core'
 import { and, eq, lt } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
@@ -29,6 +29,7 @@ const zPresentation = z.object({
   selection: z.object({
     selection: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional(),
     choices: z.array(z.int().min(0)).optional(),
+    mistake: z.enum(PRESENTATION_MISTAKES).optional(),
   }),
 })
 
@@ -159,11 +160,12 @@ export function createSignerApp({ token, keyEncryptionSecret, ...options }: Sign
         return toBase64(await own.signer.signForIssuance(call.keyId, fromBase64(call.data)))
       case 'startConfirmation':
         return own.startConfirmation(call.request as never, call.selection)
-      case 'approve':
-        return presentations.add(
-          userId,
-          await own.signer.approve(call.request as never, call.selection, call.confirmation)
-        )
+      case 'approve': {
+        const approved = await own.signer.approve(call.request as never, call.selection, call.confirmation)
+        const id = presentations.add(userId, approved)
+        // Tells the API that this signer knows the mistake. One from before ignores it, and signs everything right
+        return approved.mistake ? { id, mistake: approved.mistake } : id
+      }
       case 'present':
         return presentations.get(userId, call.approvalId).present(call.copy)
       case 'respond':

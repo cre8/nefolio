@@ -43,6 +43,7 @@ beforeEach(async () => {
   })
   env = {
     ...{ DB: createD1(), AUTH_SECRET: 'a'.repeat(32), ALLOW_LOCAL_PARTIES: 'false', ALLOW_OWN_SETTINGS: 'true' },
+    ALLOW_MISTAKES: 'true',
     ...{ TRUST_LISTS: known.trustListUrls.join(' '), CATALOGS: 'none', REQUIRE_TRUSTED_VERIFIERS: 'false' },
     ...{ CLIENT_ID: '', ANDROID_CERT_SHA256: '', COMMIT: '', SENTRY_DSN: '' },
   }
@@ -115,4 +116,19 @@ test('deletes a wallet on Cloudflare', async () => {
   expect(await alice('POST', '/wallet/delete', { confirmation })).toMatchObject({ status: 204 })
   expect(await alice('GET', '/settings')).toMatchObject({ status: 401 })
   expect(await bob('GET', '/settings')).toMatchObject({ status: 200 })
+})
+
+test('offers deliberate mistakes on Cloudflare only when the setting says so', async () => {
+  const alice = await signUp('alice')
+  const mistakes = async () => (await alice('POST', '/requests', { input: known.createOffer() })).body.mistakes
+  expect(await mistakes()).toContain('expired_proof')
+  for (const value of ['false', '0', '']) {
+    env.ALLOW_MISTAKES = value
+    expect(await mistakes()).toBeUndefined()
+  }
+})
+
+test('signs the status list once for all requests to an isolate', async () => {
+  const list = async () => (await request('/api/wallet-provider/status-list')).text()
+  expect(await list()).toBe(await list())
 })

@@ -8,7 +8,7 @@ interface Limit {
 const MAX_KEYS = 10_000
 
 /** Per user, unless noted otherwise. Far above what several open clients cause, but a script in a loop gets there. */
-const LIMITS = {
+export const LIMITS = {
   /**
    * Everything. A client asks about every two seconds while it waits for a credential, and else once a minute. A new one
    * also loads two images for each credential, or for each of up to 200 in a catalog.
@@ -20,6 +20,8 @@ const LIMITS = {
   background: { burst: 300, perMinute: 120 },
   /** Per network of the client. Many can share one, for example at an event. */
   newWallets: { burst: 60, perMinute: 1 },
+  /** Per network of an issuer, which can look at the status list for each wallet. It is signed only twice a day. */
+  statusList: { burst: 300, perMinute: 120 },
 } satisfies Record<string, Limit>
 
 /** Returns after how many seconds to try again, or `undefined` when it is allowed now. */
@@ -59,4 +61,5 @@ export const createRateLimits = (): RateLimits => ({
   requests: createRateLimiter(LIMITS.requests),
   background: createRateLimiter(LIMITS.background),
   newWallets: createRateLimiter(LIMITS.newWallets),
+  statusList: createRateLimiter(LIMITS.statusList),
 })

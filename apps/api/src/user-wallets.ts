@@ -1,5 +1,5 @@
 import { Wallet, type WalletOptions, type WalletStorage } from '@wallet/core'
-import type { TestWalletProvider } from '@wallet/core/provider'
+import type { ProviderCache, TestWalletProvider } from '@wallet/core/provider'
 import { webCrypto } from '@wallet/core/webcrypto'
 import type { AndroidApp } from './android.ts'
 import { createKeyVault, type KeyVault } from './key-vault.ts'
@@ -21,6 +21,10 @@ export interface UserWalletOptions extends SetupOptions {
   keyEncryptionSecret?: string
   /** What signs, when it is not this server itself. See `remote-signer.ts`. */
   signers?: Signers
+  /** Let users choose something that the wallet does wrong in a request, to test an issuer or a verifier. */
+  allowMistakes?: boolean
+  /** Set when an app only lives for one request. */
+  providerCache?: ProviderCache
 }
 
 /** The wallet of one user, with what it is made of. */
@@ -42,11 +46,11 @@ export interface UserWallets {
 
 /** Opens the wallets of users, for their requests in `app.ts` and for what the server does by itself in `background.ts`. */
 export function createUserWallets(options: UserWalletOptions): UserWallets {
-  const { db, webUrl, android } = options
+  const { db, webUrl, android, allowMistakes } = options
   const vault = createKeyVault(db, options.keyEncryptionSecret)
-  const signers = options.signers ?? createLocalSigners({ db, vault, webUrl, android })
+  const signers = options.signers ?? createLocalSigners({ db, vault, webUrl, android, allowMistakes })
   const deleteKey = (userId: string, keyId: string) => signers(userId).signer.deleteKey(keyId)
-  const provider = createProvider(vault, webUrl)
+  const provider = createProvider(vault, webUrl, options.providerCache)
   const setupOf = createSetups(options)
   const statusLists = createStatusListCache(db)
 
@@ -73,6 +77,7 @@ export function createUserWallets(options: UserWalletOptions): UserWallets {
         statusLists,
         log: protocolLog,
         setup: setup.changes.length > 0 ? setup.changes : undefined,
+        allowMistakes,
       })
       return { wallet, storage, protocolLog, signer, setup }
     },
