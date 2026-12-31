@@ -9,7 +9,10 @@ A log has the steps of a request, also when they are far apart, such as before a
 - **What the wallet received**: the link, or the request of a website
 - **Each HTTP exchange**: method, address, status, duration, and the headers and bodies that say something about the protocol
 - **What goes back to a website** with the Digital Credentials API
+- **The mistake** that you chose to [test the other side](testing.md#deliberate-mistakes), and what came of it
 - **The error**, with what caused it. The step that failed is marked
+- **Your settings**, when you changed those of the server for your wallet. Without the addresses of your trust lists, as these
+  can have secrets
 
 JWTs, SD-JWT VCs, mdocs, attestations, DPoP proofs and DCQL are decoded, and so is what was encrypted. `$type` says what it
 was. **Export as JSON** downloads it for a bug report, in the Android app **Share as JSON** passes it to another app.
@@ -35,7 +38,7 @@ recognize as yours into an error.
 ## How long it is kept
 
 The server deletes a log after seven days, and with its entry in the activity. Each user has up to 4 MB, then the oldest go
-first. Expired logs are deleted when any wallet writes the next one. Nothing of a log goes to [Sentry](monitoring.md).
+first. Expired logs are deleted once an hour, on Cloudflare when any wallet writes the next one. Nothing of a log goes to [Sentry](monitoring.md).
 
 Not logged are:
 

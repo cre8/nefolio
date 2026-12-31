@@ -3,18 +3,25 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   claimLabel,
   deferredMessage,
+  logIdOf,
+  mistakeOf,
+  mistakeTitle,
   partyName,
+  possibleMistakes,
   presentationWords,
   resultMessage,
   selectedFor,
   toggleCredential,
+  transactionIssuers,
   unwrap,
 } from '@wallet/client'
 import type {
   ApproveResult,
   IssuerView,
+  Mistake,
   OfferResult,
   OfferView,
+  PresentationMistake,
   PresentationOption,
   PresentationSelection,
   PresentationView,
@@ -27,7 +34,9 @@ import { CredentialCard, StoredCredentialCard } from './credential-card.tsx'
 import { useCredentialNames } from './credential-list.ts'
 import { useProblems } from './credentials.tsx'
 import { answerExtensionRequest, finishExtensionRequest } from './extension.ts'
-import { RequestError } from './protocol-log.tsx'
+import { MistakeOutcome, MistakePicker, MistakeWarning } from './mistake.tsx'
+import { OwnSetup } from './own-settings.tsx'
+import { LogButton, RequestError } from './protocol-log.tsx'
 import { Transactions } from './transactions.tsx'
 import {
   Button,
@@ -57,15 +66,20 @@ export function RequestSheet(props: {
   const [txCode, setTxCode] = useState('')
   const [selection, setSelection] = useState<Selection>({})
   const [choices, setChoices] = useState<number[]>([])
+  const [pickedMistake, setMistake] = useState<Mistake>()
   const param = { id: request.id }
   const isOffer = request.type === 'offer'
   const words = presentationWords(isOffer ? {} : request)
   const confirmed = !isOffer && request.transactions !== undefined
+  const possible = possibleMistakes(request, { selection, choices })
+  // With another credential it may not be possible any more
+  const mistake = possible.find((mistake) => mistake === pickedMistake)
 
+  const refreshHistory = () => void queryClient.invalidateQueries({ queryKey: ['history'] })
   const approve = useMutation({
     mutationFn: async () => {
-      const confirmation = isOffer ? undefined : await confirm(request.id, { selection, choices })
-      const json = { txCode: txCode || undefined, selection, choices, confirmation }
+      const confirmation = isOffer ? undefined : await confirm(request.id, { selection, choices, mistake })
+      const json = { txCode: txCode || undefined, selection, choices, mistake, confirmation }
       return (await unwrap(api.requests[':id'].approve.$post({ param, json }))) as ApproveResult
     },
     onSuccess: (result) => {
@@ -75,10 +89,12 @@ export function RequestSheet(props: {
       else queryClient.invalidateQueries({ queryKey: ['credentials'] })
       if (result.type === 'presentation' && (result.response || result.redirectUri)) finishExtensionRequest(result)
     },
+    onSettled: refreshHistory,
   })
   const decline = useMutation({
     mutationFn: () => unwrap(api.requests[':id'].decline.$post({ param })),
     onSuccess: onClose,
+    onSettled: refreshHistory,
   })
   const leaving = approve.data?.type === 'authorization'
   const pending = approve.isPending || decline.isPending || leaving
@@ -89,9 +105,15 @@ export function RequestSheet(props: {
     const verifier = request.type === 'presentation' ? partyName(request.verifier) : undefined
     return <Result verifier={verifier} confirmed={confirmed} result={approve.data} onClose={onClose} />
   }
+  if (approve.error && mistakeOf(approve.error)) {
+    const party = partyName(isOffer ? request.issuer : request.verifier)
+    return <FailedMistake error={approve.error} party={party} onClose={onClose} />
+  }
 
+  // Only the error of the last action is shown
   const submit = (event: FormEvent) => {
     event.preventDefault()
+    decline.reset()
     approve.mutate()
   }
 
@@ -103,8 +125,16 @@ export function RequestSheet(props: {
       footer={
         <div className="space-y-3">
           <RequestError error={approve.error ?? decline.error} />
+          <MistakeWarning mistake={mistake} />
           <div className="flex gap-3">
-            <Button variant="secondary" disabled={pending} onClick={() => decline.mutate()}>
+            <Button
+              variant="secondary"
+              disabled={pending}
+              onClick={() => {
+                approve.reset()
+                decline.mutate()
+              }}
+            >
               Decline
             </Button>
             {(isOffer || request.satisfiable) && (
@@ -143,13 +173,19 @@ export function RequestSheet(props: {
             />
           </>
         )}
+        <MistakePicker possible={possible} mistake={mistake} disabled={pending} onPick={setMistake} />
+        <OwnSetup />
       </form>
     </Sheet>
   )
 }
 
 /** Asks for the passkey. What it signs is only valid for this request with this selection. */
-async function confirm(id: string, json: { selection: Selection; choices: number[] }) {
+async function confirm(
+  id: string,
+  { mistake, ...selected }: { selection: Selection; choices: number[]; mistake?: Mistake }
+) {
+  const json = { ...selected, mistake: mistake as PresentationMistake | undefined }
   const optionsJSON = await unwrap(api.requests[':id'].confirmation.$post({ param: { id }, json }))
   try {
     return await startAuthentication({ optionsJSON })
@@ -250,7 +286,7 @@ function Presentation(props: {
   return (
     <>
       <Party label="Requested by" party={request.verifier} website={request.website} />
-      <Transactions transactions={request.transactions} />
+      <Transactions transactions={request.transactions} issuers={transactionIssuers(request, { selection, choices })} />
       {!request.satisfiable && (
         <Panel>
           <p className="font-semibold">You don't have a matching credential</p>
@@ -323,12 +359,12 @@ function Presentation(props: {
                 </select>
               </Field>
             ) : (
-              <h3 className="font-semibold">From {nameOf(first)}</h3>
+              <h3 className="break-words font-semibold">From {nameOf(first)}</h3>
             )}
             <p className="mt-1 text-muted text-sm">Only this will be shared:</p>
             {selected.map((option) => (
               <div key={option.credentialId} className="mt-4 space-y-4">
-                {selected.length > 1 && <h3 className="mb-3 font-semibold">From {numbered(option)}</h3>}
+                {selected.length > 1 && <h3 className="mb-3 break-words font-semibold">From {numbered(option)}</h3>}
                 <Claims format={option.format} claims={option.disclosedClaims} labels={option.claimLabels} />
                 <ProblemMessage problem={problem(option.credentialId)} />
                 <UnboundMessage unbound={option.unbound} sharing />
@@ -355,9 +391,11 @@ export function AuthorizationResponse({ url, onClose }: { url: string; onClose: 
   })
   useEffect(() => {
     if (data) queryClient.invalidateQueries({ queryKey: ['credentials'] })
-  }, [data, queryClient])
+    if (data || error) queryClient.invalidateQueries({ queryKey: ['history'] })
+  }, [data, error, queryClient])
 
   if (data) return <Result result={data} onClose={onClose} />
+  if (error && mistakeOf(error)) return <FailedMistake error={error} onClose={onClose} />
   return (
     <Sheet title={error ? 'Not added' : 'Adding to your wallet'} onClose={onClose} busy={!error}>
       {error ? (
@@ -370,6 +408,24 @@ export function AuthorizationResponse({ url, onClose }: { url: string; onClose: 
           Receiving your credential…
         </p>
       )}
+    </Sheet>
+  )
+}
+
+/** The end of a request with a mistake that didn't work. The other side takes no other answer, so there is nothing to retry. */
+function FailedMistake({ error, party, onClose }: { error: Error; party?: string; onClose: () => void }) {
+  const mistake = mistakeOf(error)
+  const logId = logIdOf(error)
+  if (!mistake) return null
+  return (
+    <Sheet title={mistakeTitle(mistake)} onClose={onClose} footer={<Button onClick={onClose}>Done</Button>}>
+      <div className="space-y-4" role="status">
+        <MistakeOutcome mistake={mistake} party={party} />
+        <Panel>
+          <p className="break-words text-sm">{error.message}</p>
+        </Panel>
+      </div>
+      {logId && <LogButton id={logId} />}
     </Sheet>
   )
 }
@@ -387,6 +443,7 @@ function Result(props: {
   const deferred = result.type === 'offer' ? result.deferred : []
   const waiting = result.type === 'offer' && result.credentials.length === 0
   const issued = result.type === 'offer' ? result.response : undefined
+  const { mistake } = result
   useEffect(() => {
     if (issued) answerExtensionRequest(issued)
   }, [issued])
@@ -411,9 +468,13 @@ function Result(props: {
       }
     >
       <div className="flex flex-col items-center gap-4 py-6 text-center" role="status">
-        <span className="grid size-20 animate-pop place-items-center rounded-full bg-good text-on-good">
-          {waiting ? <Clock size={40} strokeWidth={2.5} /> : <Check size={40} strokeWidth={2.5} />}
-        </span>
+        {mistake ? (
+          <MistakeOutcome mistake={mistake} party={verifier} />
+        ) : (
+          <span className="grid size-20 animate-pop place-items-center rounded-full bg-good text-on-good">
+            {waiting ? <Clock size={40} strokeWidth={2.5} /> : <Check size={40} strokeWidth={2.5} />}
+          </span>
+        )}
         <p className="text-balance text-lg">{resultMessage(result, verifier, confirmed)}</p>
         {!waiting && deferred.length > 0 && <p className="text-balance text-muted">{deferredMessage(deferred)}</p>}
       </div>

@@ -33,8 +33,8 @@ COPY --from=server /app/node_modules ./node_modules
 COPY --from=server /app/packages/core ./packages/core
 COPY --from=server /app/packages/monitoring ./packages/monitoring
 COPY --from=server /app/apps/api ./apps/api
-# The only place that is written to
-RUN mkdir /data && chown node:node /data
+# The only place that is written to. The other one is for the database of the signer, when wallets are moved to it
+RUN mkdir /data /signer-data && chown node:node /data /signer-data
 USER node
 VOLUME /data
 

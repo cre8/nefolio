@@ -1,4 +1,4 @@
-import { createTestParties } from '@wallet/test-parties'
+import { createTestParties, MDOC_DCQL_QUERY } from '@wallet/test-parties'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createMemoryStores } from './memory.ts'
 import type { LogPart, LogStep, ProtocolLog } from './protocol-log.ts'
@@ -212,6 +212,25 @@ test('keeps one log for an offer with a sign-in', async () => {
     { type: 'received', data: { code: '[hidden]', state: '[hidden]' } },
     { type: 'error', code: 'request_not_found' },
   ])
+})
+
+test.each(['pid', 'pid-mdoc'] as const)('shows what the signer encrypted for the verifier (%s)', async (id) => {
+  const wallet = createWallet()
+  await wallet.approve((await wallet.receiveRequest(parties.createOffer({ configurationId: id }))).id)
+  const { url } = parties.createPresentationRequest({ dcqlQuery: id === 'pid' ? undefined : MDOC_DCQL_QUERY })
+  const view = await wallet.receiveRequest(url)
+  await wallet.approve(view.id)
+  const presentation =
+    id === 'pid'
+      ? { $type: 'SD-JWT VC', keyBinding: { header: { typ: 'kb+jwt' }, payload: { nonce: expect.any(String) } } }
+      : { $type: 'DeviceResponse', documents: [{ docType: 'eu.europa.ec.eudi.pid.1' }] }
+  const [step] = stepsOf(view.id, 'approve')
+  expect(step).toMatchObject({
+    request: {
+      body: { response: { $type: 'JWE', content: { state: '[hidden]', vp_token: { [id]: [presentation] } } } },
+    },
+  })
+  expect(JSON.stringify(step)).not.toMatch(/missing|withheld|Erika/)
 })
 
 test('shows what goes back to a website', async () => {

@@ -19,8 +19,9 @@ import CircleAlert from 'lucide-react-native/icons/circle-alert'
 import ShieldAlert from 'lucide-react-native/icons/shield-alert'
 import ShieldCheck from 'lucide-react-native/icons/shield-check'
 import X from 'lucide-react-native/icons/x'
-import { createContext, type ReactNode, useContext } from 'react'
+import { createContext, type ReactNode, useContext, useEffect } from 'react'
 import {
+  BackHandler,
   KeyboardAvoidingView,
   Linking,
   Modal,
@@ -33,6 +34,7 @@ import {
   type TextInputProps,
   type TextProps,
   type TextStyle,
+  useWindowDimensions,
   View,
   type ViewStyle,
 } from 'react-native'
@@ -155,10 +157,20 @@ export function Sheet(props: {
   const { title, onClose, busy = false, footer, children } = props
   const colors = useColors()
   const insets = useSafeAreaInsets()
+  const { height } = useWindowDimensions()
   const kind = useContext(SheetContext)
   const close = () => {
     if (!busy) onClose()
   }
+  // A modal does this itself. Without it, going back would close the screen while something is sent
+  useEffect(() => {
+    if (kind !== 'inline') return
+    const { remove } = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!busy) onClose()
+      return true
+    })
+    return remove
+  }, [kind, busy, onClose])
 
   const sheet = (
     <KeyboardAvoidingView behavior="padding" style={styles.backdrop}>
@@ -178,9 +190,14 @@ export function Sheet(props: {
           {children}
         </ScrollView>
         {footer && (
-          <View style={[styles.sheetFooter, { borderColor: colors.line, paddingBottom: insets.bottom + 16 }]}>
+          // Scrolls when it is too high, such as with an error on a small screen
+          <ScrollView
+            style={[styles.sheetFooter, { borderColor: colors.line, maxHeight: height * 0.6 }]}
+            contentContainerStyle={[styles.sheetFooterContent, { paddingBottom: insets.bottom + 16 }]}
+            keyboardShouldPersistTaps="handled"
+          >
             {footer}
-          </View>
+          </ScrollView>
         )}
       </View>
     </KeyboardAvoidingView>
@@ -407,7 +424,8 @@ const styles = StyleSheet.create({
     ...{ paddingHorizontal: 20, paddingTop: 20, paddingBottom: 12 },
   },
   sheetContent: { gap: 16, paddingHorizontal: 20, paddingTop: 4, paddingBottom: 20 },
-  sheetFooter: { gap: 12, borderTopWidth: 1, paddingHorizontal: 20, paddingTop: 16 },
+  sheetFooter: { flexGrow: 0, flexShrink: 0, borderTopWidth: 1 },
+  sheetFooterContent: { gap: 12, paddingHorizontal: 20, paddingTop: 16 },
   panel: { borderRadius: 16, padding: 16, gap: 8 },
   party: { padding: 0, gap: 0, overflow: 'hidden' },
   notice: { flexDirection: 'row', gap: 12, padding: 16 },

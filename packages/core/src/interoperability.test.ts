@@ -163,6 +163,26 @@ describe('validity', () => {
     expect(Object.values(await offline.credentialStatuses())).toEqual(['unknown'])
   })
 
+  test('are read a few lists at a time, as each can be large', async () => {
+    for (let index = 0; index < 8; index++) await receive()
+    let [running, most, count] = [0, 0, 0]
+    const slow = createWallet({
+      fetch: async () => {
+        most = Math.max(most, ++running)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        running--
+        return new Response('', { status: 404 })
+      },
+    })
+    const internals = slow as unknown as { statusReference: () => { uri: string; idx: number } }
+    vi.spyOn(internals, 'statusReference').mockImplementation(() => ({
+      uri: `https://issuer.example/${count++}`,
+      idx: 0,
+    }))
+    expect(Object.values(await slow.credentialStatuses())).toEqual(Array(8).fill('unknown'))
+    expect(most).toBe(5)
+  })
+
   test('prefers a credential that is not expired', async () => {
     parties.settings.validity = '1h'
     await receive()

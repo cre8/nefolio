@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { existsSync, rmSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:net'
@@ -88,6 +88,9 @@ export default async function startServers() {
       ALLOW_LOCAL_PARTIES: 'true',
       TRUST_LISTS: ['pid', 'access', 'registration'].map((list) => `${partiesUrl}/trust/${list}.jwt`).join(' '),
       CATALOGS: `${partiesUrl}/catalog.json`,
+      VAPID_PRIVATE_KEY: generateKeyPairSync('ec', { namedCurve: 'P-256' })
+        .privateKey.export({ type: 'pkcs8', format: 'der' })
+        .toString('base64'),
     })
     await Promise.all([untilReady(parties, partiesUrl), untilReady(wallet, `${walletUrl}/api/health`)])
   } catch (error) {
