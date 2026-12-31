@@ -16,6 +16,7 @@ A log has the steps of a request, also when they are far apart, such as before a
 
 JWTs, SD-JWT VCs, mdocs, attestations, DPoP proofs and DCQL are decoded, and so is what was encrypted. `$type` says what it
 was. **Export as JSON** downloads it for a bug report, in the Android app **Share as JSON** passes it to another app.
+Android can't share a log of more than 300,000 characters. Export that one in the web version.
 
 ## Everything as it was
 
@@ -31,8 +32,8 @@ Such a log has **Show secrets and my data**, with:
 - **Complete messages** of errors and what caused them
 
 **Export without secrets and my data** gives the same as without this setting, so that you can record everything and still pass on
-a log. **Export everything** has tokens, codes, credentials and the values of your data. Someone who gets it soon enough could use
-some of them, so only give it to someone who may see them. For scripts, that is
+a log. **Export with secrets and my data** has tokens, codes, credentials and the values of your data. Someone who gets it soon enough could use
+some of them, so only give it to someone who may see them. In the Android app both start with **Share**. For scripts, that is
 `GET /api/protocol-logs/:id/export`, and the same with `?full=true`.
 
 - The full log is encrypted like the tokens when the server has a

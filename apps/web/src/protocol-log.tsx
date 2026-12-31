@@ -102,7 +102,7 @@ export function LogSheet(props: {
       {isFull && (
         <LinkButton variant="secondary" href={`/api/protocol-logs/${encodeURIComponent(id)}/export?full=true`} download>
           <Download size={18} />
-          Export everything
+          Export with secrets and my data
         </LinkButton>
       )}
       {removable && (

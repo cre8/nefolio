@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { parseServer } from './server.ts'
 
 test('reads the address that the user types', () => {
@@ -8,6 +8,24 @@ test('reads the address that the user types', () => {
   expect(() => parseServer('http://wallet.example')).toThrow('https')
   expect(() => parseServer('javascript://wallet.example')).toThrow('https')
   expect(() => parseServer('not a server')).toThrow('not the address')
+  expect(() => parseServer('https://wallet.example/my wallet')).toThrow('not the address')
+})
+
+test('refuses a host that only browsers accept', () => {
+  // As Chrome reads it, while Node.js already refuses it
+  vi.stubGlobal(
+    'URL',
+    class {
+      protocol = 'https:'
+      hostname = 'wallet%22example'
+      origin = 'https://wallet%22example'
+    }
+  )
+  try {
+    expect(() => parseServer('wallet"example')).toThrow('not the address')
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 test('only allows a local server without https where passkeys work with it', () => {

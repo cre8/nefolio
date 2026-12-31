@@ -30,8 +30,8 @@ services:
     environment:
       WEB_URL: ${WEB_URL:?Run scripts/docker-env.sh first}
       AUTH_SECRET: ${AUTH_SECRET:?Run scripts/docker-env.sh first}
-      # For the key of the wallet provider, the tokens for issuers and the addresses for notifications. The keys of the
-      # credentials are in the signer
+      # For the key of the wallet provider, the tokens for issuers, the full protocol logs and the addresses for
+      # notifications. The keys of the credentials are in the signer
       KEY_ENCRYPTION_SECRET: ${WALLET_KEY_ENCRYPTION_SECRET:?Run scripts/docker-env.sh first}
       SIGNER_URL: http://signer:3001
       SIGNER_TOKEN: ${SIGNER_TOKEN:?Run scripts/docker-env.sh first}

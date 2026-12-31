@@ -9,14 +9,18 @@ export const SERVER_WALLETS = "Each server has its own wallets, so you can't ope
 export function parseServer(input: string, { allowLocalhost = false } = {}): string {
   const text = input.trim()
   const isLocal = (url: URL) => allowLocalhost && url.hostname === 'localhost'
+  const invalid = 'This is not the address of a server.'
+  if (/\s/.test(text)) throw new Error(invalid)
   let url: URL
   try {
     const hasProtocol = /^[a-z][a-z\d+.-]*:\/\//i.test(text)
     url = new URL(hasProtocol ? text : `https://${text}`)
     if (!hasProtocol && isLocal(url)) url = new URL(`http://${text}`)
   } catch {
-    throw new Error('This is not the address of a server.')
+    throw new Error(invalid)
   }
+  // Chrome accepts characters that no host can have, and encodes them
+  if (url.hostname.includes('%')) throw new Error(invalid)
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLocal(url)))
     throw new Error('The server needs https, as passkeys only work with it.')
   return url.origin
