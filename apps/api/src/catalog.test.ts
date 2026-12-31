@@ -109,6 +109,24 @@ test('says what is not available, without losing the rest', async () => {
   ])
 })
 
+test('does not offer a credential when the user can not sign in at its authorization server', async () => {
+  parties.settings.otherAuthorizationServer = true
+  const servers = ['https://parties.example/gone', 'https://parties.example/other', ISSUER, undefined]
+  const credentials = servers.map((authorizationServer) => ({
+    issuer: ISSUER,
+    configurationId: 'pid',
+    authorizationServer,
+  }))
+  catalog = { name: 'Mine', credentials }
+  const [found] = await (await start()).list()
+  expect(found?.credentials.map(({ authorizationServer }) => authorizationServer)).toEqual([ISSUER, undefined])
+  const reason = expect.stringContaining('authorization server')
+  expect(found?.unavailable).toEqual([
+    { name: 'Test PID', reason },
+    { name: 'Test PID', reason },
+  ])
+})
+
 test('says when a catalog is broken, and tries it again', async () => {
   // A link with a query could be an offer, and those are not for a catalog
   catalog = { name: 'Mine', credentials: [{ issuer: `${ISSUER}?credential_offer=x`, configurationId: 'pid' }] }

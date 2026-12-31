@@ -52,8 +52,9 @@ export function CatalogSheet(props: {
           {unavailable.length > 0 && (
             <Panel>
               <Text weight="600">Not available</Text>
-              {unavailable.map(({ name, reason }) => (
-                <View key={name}>
+              {unavailable.map(({ name, reason }, index) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: they are in the order of the catalog, and names can be the same
+                <View key={`${index} ${name}`}>
                   <Text weight="500">{name}</Text>
                   <Text size="sm" color="muted">
                     {reason}

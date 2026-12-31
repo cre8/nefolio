@@ -48,6 +48,7 @@ test('shows what an issuer has, and stores nothing', async () => {
   expect(view).toMatchObject({
     issuer: { identifier: issuer, name: 'Test PID Issuer', signed: true, trust: { trusted: false } },
     unsupported: [],
+    authorizationServers: [issuer],
   })
   expect(view.credentials.map(({ configurationId, name, format }) => [configurationId, name, format])).toEqual([
     ['pid', 'Test PID', 'dc+sd-jwt'],
@@ -68,7 +69,9 @@ test('shows what an issuer has, and stores nothing', async () => {
 test.each([false, true])('receives a credential, starting at the issuer (several servers: %s)', async (several) => {
   parties.settings.otherAuthorizationServer = several
   const wallet = createWallet()
-  const { credentials } = await describeIssuer(issuer, wallet)
+  const { credentials, authorizationServers } = await describeIssuer(issuer, wallet)
+  // Nobody can sign in at the other one
+  expect(authorizationServers).toEqual([issuer])
   const offer = await wallet.receiveRequest(offerOf(credentials[4]?.configurationId ?? ''))
   expect(offer).toMatchObject({ type: 'offer', signIn: { host: 'parties.example' } })
   const result = await wallet.approve(offer.id)
