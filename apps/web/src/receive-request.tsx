@@ -5,12 +5,14 @@ import { RequestError } from './protocol-log.tsx'
 import { Button, ErrorMessage, Field, INPUT, Sheet } from './ui.tsx'
 
 export function PasteLink(props: {
+  /** The wallet then only takes requests of verifiers. */
+  revoked: boolean
   onInput: (input: string) => void
   onClose: () => void
   pending: boolean
   error: Error | null
 }) {
-  const { onInput, onClose, pending, error } = props
+  const { revoked, onInput, onClose, pending, error } = props
   const [input, setInput] = useState('')
 
   const submit = (event: FormEvent) => {
@@ -21,13 +23,17 @@ export function PasteLink(props: {
   return (
     <Sheet title="Paste a link" onClose={onClose} busy={pending}>
       <form onSubmit={submit} className="space-y-4">
-        <Field label="Link from an issuer or verifier, or the address of an issuer">
+        <Field
+          label={revoked ? 'Link from a verifier' : 'Link from an issuer or verifier, or the address of an issuer'}
+        >
           <textarea
             className={`${INPUT} break-all`}
             rows={5}
             value={input}
             onChange={(event) => setInput(event.target.value)}
-            placeholder="openid4vp://…, openid-credential-offer://… or https://…"
+            placeholder={
+              revoked ? 'openid4vp://… or https://…' : 'openid4vp://…, openid-credential-offer://… or https://…'
+            }
             required
           />
         </Field>
@@ -40,8 +46,14 @@ export function PasteLink(props: {
   )
 }
 
-export function Scanner(props: { onResult: (result: string) => void; onPaste: () => void; onClose: () => void }) {
-  const { onResult, onPaste, onClose } = props
+export function Scanner(props: {
+  /** The wallet then only takes requests of verifiers. */
+  revoked: boolean
+  onResult: (result: string) => void
+  onPaste: () => void
+  onClose: () => void
+}) {
+  const { revoked, onResult, onPaste, onClose } = props
   const video = useRef<HTMLVideoElement>(null)
   const callback = useRef(onResult)
   callback.current = onResult
@@ -77,7 +89,7 @@ export function Scanner(props: { onResult: (result: string) => void; onPaste: ()
       {error ? (
         <ErrorMessage error={error} />
       ) : (
-        <p className="text-muted">Point the camera at the code of an issuer or verifier.</p>
+        <p className="text-muted">Point the camera at the code of {revoked ? 'a' : 'an issuer or'} verifier.</p>
       )}
       <div className={`relative overflow-hidden rounded-2xl bg-black ${error ? 'hidden' : ''}`}>
         {/* biome-ignore lint/a11y/useMediaCaption: the picture of the camera */}

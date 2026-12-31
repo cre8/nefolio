@@ -1,9 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { type DeferredCheck, displayOf, hasNews, nextCheckIn, nextCheckTime, unwrap } from '@wallet/client'
+import {
+  DEFERRED_REVOKED,
+  type DeferredCheck,
+  displayOf,
+  hasNews,
+  nextCheckIn,
+  nextCheckTime,
+  unwrap,
+} from '@wallet/client'
 import type { DeferredView } from '@wallet/core'
 import { Clock } from 'lucide-react'
 import { useState } from 'react'
 import { api } from './api.ts'
+import { useRevokedAt } from './revoke-wallet.tsx'
 import { Button, ErrorMessage, Panel } from './ui.tsx'
 
 const QUERY_KEY = ['credentials', 'deferred']
@@ -35,6 +44,7 @@ export function DeferredCredentials() {
 
 function Deferred({ deferred, background }: { deferred: DeferredView; background?: boolean }) {
   const queryClient = useQueryClient()
+  const revokedAt = useRevokedAt()
   const [confirming, setConfirming] = useState(false)
   const cancel = useMutation({
     mutationFn: () => unwrap(api['deferred-credentials'][':id'].$delete({ param: { id: deferred.id } })),
@@ -54,7 +64,7 @@ function Deferred({ deferred, background }: { deferred: DeferredView; background
         <div className="min-w-0">
           <h3 className="font-semibold">{deferred.renewal ? `New version of ${name}` : name}</h3>
           <p className="text-sm">{issuer} is still preparing it.</p>
-          <p className="text-muted text-sm">{nextCheckTime(deferred, background)}</p>
+          <p className="text-muted text-sm">{revokedAt ? DEFERRED_REVOKED : nextCheckTime(deferred, background)}</p>
         </div>
       </div>
       <ErrorMessage error={cancel.error} />

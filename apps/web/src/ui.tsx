@@ -84,6 +84,12 @@ export function Sheet(props: {
         event.preventDefault()
         if (!busy) onClose()
       }}
+      onClose={({ target, currentTarget }) => {
+        // Chrome closes it at the second Escape in a row, although the first one was refused
+        if (target !== currentTarget || currentTarget.open || !currentTarget.isConnected) return
+        if (busy) currentTarget.showModal()
+        else onClose()
+      }}
       className="mx-auto mt-auto mb-0 max-h-[94dvh] w-full max-w-lg animate-rise overflow-hidden rounded-t-3xl bg-ground text-ink backdrop:bg-black/50 sm:mb-auto sm:rounded-3xl"
     >
       <div className="flex max-h-[94dvh] flex-col">

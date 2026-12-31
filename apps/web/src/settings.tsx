@@ -9,6 +9,7 @@ import { Devices } from './devices.tsx'
 import { Notifications, signOut } from './notifications.tsx'
 import { OwnSettings } from './own-settings.tsx'
 import { Passkeys } from './passkeys.tsx'
+import { RevokeWallet } from './revoke-wallet.tsx'
 import { Button, ErrorMessage, INPUT, OpenRow, Panel, Sheet } from './ui.tsx'
 
 const ROLES = {
@@ -201,6 +202,7 @@ export function Settings() {
         <LogOut size={18} />
         Sign out
       </Button>
+      <RevokeWallet />
       <DeleteWallet />
     </div>
   )

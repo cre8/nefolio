@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   claimLabel,
   deferredMessage,
+  EMPTY_REVOKED,
+  isWalletRevoked,
   logIdOf,
   mistakeOf,
   mistakeTitle,
@@ -37,6 +39,7 @@ import { answerExtensionRequest, finishExtensionRequest } from './extension.ts'
 import { MistakeOutcome, MistakePicker, MistakeWarning } from './mistake.tsx'
 import { OwnSetup } from './own-settings.tsx'
 import { LogButton, RequestError } from './protocol-log.tsx'
+import { useRevokedAt } from './revoke-wallet.tsx'
 import { Transactions } from './transactions.tsx'
 import {
   Button,
@@ -275,6 +278,7 @@ function Presentation(props: {
 }) {
   const { request, selection, onSelect, choices, onChoose } = props
   const problem = useProblems()
+  const revokedAt = useRevokedAt()
   const chosen = new Set(request.choices.flatMap((alternatives, index) => alternatives[choices[index] ?? 0] ?? []))
   const credentialName = useCredentialNames()
   const nameOf = ({ credentialId, name }: PresentationOption) => credentialName(credentialId) ?? name
@@ -290,7 +294,9 @@ function Presentation(props: {
       {!request.satisfiable && (
         <Panel>
           <p className="font-semibold">You don't have a matching credential</p>
-          <p className="text-muted text-sm">Add the credential this verifier asks for, then open the request again.</p>
+          <p className="text-muted text-sm">
+            {revokedAt ? EMPTY_REVOKED : 'Add the credential this verifier asks for, then open the request again.'}
+          </p>
         </Panel>
       )}
       {request.choices.map(
@@ -401,7 +407,9 @@ export function AuthorizationResponse({ url, onClose }: { url: string; onClose: 
       {error ? (
         <>
           <RequestError error={error} />
-          <p className="text-muted">Start again with the offer or the address of the issuer.</p>
+          {!isWalletRevoked(error) && (
+            <p className="text-muted">Start again with the offer or the address of the issuer.</p>
+          )}
         </>
       ) : (
         <p className="py-6 text-center text-lg" role="status">
