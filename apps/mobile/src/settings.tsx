@@ -1,10 +1,11 @@
 import Constants from 'expo-constants'
 import LogOut from 'lucide-react-native/icons/log-out'
 import { View } from 'react-native'
-import { auth, WALLET_URL } from './api.ts'
+import { auth } from './api.ts'
 import { unregisterWallet } from './dc-api.ts'
 import { DeleteWallet } from './delete-wallet.tsx'
 import { OwnSettings } from './own-settings.tsx'
+import { WALLET_URL } from './server.ts'
 import { Button, Link, Panel, Row, Text } from './ui.tsx'
 import { useNewerBuild } from './update.tsx'
 
@@ -19,7 +20,7 @@ export function Settings() {
         <Text size="sm">{new URL(WALLET_URL).host}</Text>
         <Text size="sm" color="muted">
           Your credentials are kept there. Who is on the trust lists and the certificate of the wallet provider are in
-          the settings of the web version.
+          the settings of the web version. To use another server, sign out first.
         </Text>
         <Link url={WALLET_URL}>Open the web version</Link>
       </Panel>

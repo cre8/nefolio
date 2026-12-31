@@ -14,7 +14,8 @@ import { Image, type ImageProps } from 'expo-image'
 import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import Svg, { G, Path } from 'react-native-svg'
-import { sessionHeaders, WALLET_URL } from './api.ts'
+import { sessionHeaders } from './api.ts'
+import { WALLET_URL } from './server.ts'
 import { Text } from './ui.tsx'
 
 /** An image of the issuer. The server of the wallet fetches it, which needs the session. */

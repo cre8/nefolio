@@ -789,7 +789,12 @@ test('accepts the passkey in the Android app, and in no other app', async () => 
   expect(await shareFrom(`android:apk-key-hash:${Buffer.alloc(32, 1).toString('base64url')}`)).toMatchObject({
     status: 403,
   })
-  expect(createAndroidApp('')).toBeUndefined()
+  expect(createAndroidApp('none')).toBeUndefined()
+  // The published app, also when the variable is there but empty, as with Docker
+  expect(createAndroidApp('')).toEqual(createAndroidApp(undefined))
+  expect(createAndroidApp('')?.assetLinks).toMatchObject([
+    { target: { sha256_cert_fingerprints: [expect.stringMatching(/^42:BC:.*:A7:84$/)] } },
+  ])
   expect(() => createAndroidApp('AB:CD')).toThrow('fingerprint')
 })
 

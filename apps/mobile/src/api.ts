@@ -7,10 +7,9 @@ import { hc } from 'hono/client'
 import { Platform } from 'react-native'
 // Without the extension, as the web version uses `passkey.web.ts`
 import { createPasskey, forgetPasskey, getPasskey } from './passkey'
+import { STORAGE_PREFIX, WALLET_URL } from './server.ts'
 
 const isWeb = Platform.OS === 'web'
-export const PUBLISHED_WALLET_URL = 'https://nefolio.eudi-wallet.dev'
-export const WALLET_URL = process.env.EXPO_PUBLIC_WALLET_URL ?? PUBLISHED_WALLET_URL
 /** The API expects what a browser would send. */
 const origin: Record<string, string> = isWeb ? {} : { origin: WALLET_URL }
 
@@ -18,7 +17,7 @@ export const auth = createAuthClient({
   baseURL: WALLET_URL,
   fetchOptions: { headers: origin },
   // Keeps the session in the secure storage of the phone, where the screen for the Digital Credentials API finds it too
-  plugins: [expoClient({ scheme: 'nefolio', storagePrefix: 'wallet', storage: SecureStore })],
+  plugins: [expoClient({ scheme: 'nefolio', storagePrefix: STORAGE_PREFIX, storage: SecureStore })],
 })
 
 /** The session, for requests that don't go through `auth`. */

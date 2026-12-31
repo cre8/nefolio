@@ -4,8 +4,10 @@ import Fingerprint from 'lucide-react-native/icons/fingerprint-pattern'
 import { useState } from 'react'
 import { Image, KeyboardAvoidingView, ScrollView, StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { signIn, signUp, WALLET_URL } from './api.ts'
+import { signIn, signUp } from './api.ts'
+import { ChooseServer } from './choose-server.tsx'
 import { lastDeletion } from './delete-wallet.tsx'
+import { WALLET_URL } from './server.ts'
 import { Button, ErrorMessage, Field, Panel, Row, Text } from './ui.tsx'
 
 export function SignIn() {
@@ -64,6 +66,7 @@ export function SignIn() {
             For testing issuers and verifiers only. The server keeps the keys and can use them without you, so don't add
             real credentials.
           </Text>
+          <ChooseServer disabled={enter.isPending} />
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
