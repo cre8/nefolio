@@ -260,7 +260,7 @@ test('does not start with the keys of a wallet from before', async () => {
   await checkHasNoKeys(db)
   const { userId } = await signUp('alice')
   await db.insert(holderKey).values({ id: 'old', userId, privateJwk: {} })
-  await expect(checkHasNoKeys(db)).rejects.toThrow('use a new database')
+  await expect(checkHasNoKeys(db)).rejects.toThrow('Move them to the signer first')
 })
 
 test('says that it has a problem while the signer is down, but not that a restart would help', async () => {

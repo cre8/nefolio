@@ -60,6 +60,24 @@ services:
       KEY_ENCRYPTION_SECRET: ${SIGNER_KEY_ENCRYPTION_SECRET:?Run scripts/docker-env.sh first}
       ANDROID_CERT_SHA256: ${ANDROID_CERT_SHA256:-}
 
+  # Moves wallets from before there was a signer to it, see docs/docker.md: docker compose run --rm move-to-signer
+  move-to-signer:
+    <<: *hardened
+    restart: "no"
+    image: ghcr.io/cre8/nefolio-wallet:${NEFOLIO_VERSION:-latest}
+    profiles: [move-to-signer]
+    # To see whether the others are stopped
+    networks: [signer]
+    volumes: ["wallet-data:/data", "signer-data:/signer-data"]
+    entrypoint: ["node", "apps/api/src/move-to-signer-main.ts"]
+    environment:
+      DATABASE_URL: file:/data/wallet.db
+      SIGNER_DATABASE_URL: file:/signer-data/signer.db
+      WALLET_KEY_ENCRYPTION_SECRET: ${WALLET_KEY_ENCRYPTION_SECRET:-}
+      SIGNER_KEY_ENCRYPTION_SECRET: ${SIGNER_KEY_ENCRYPTION_SECRET:?Run scripts/docker-env.sh first}
+      WALLET_URL: http://wallet:3000
+      SIGNER_URL: http://signer:3001
+
   # HTTPS with a certificate of Let's Encrypt: docker compose --profile https up -d
   caddy:
     image: caddy:2

@@ -139,5 +139,66 @@ This doesn't change that:
 
 ## Wallets from before
 
-Wallets that were created without `SIGNER_URL`, such as those on Cloudflare, can't be moved to it yet. The server refuses to
-start with such a database.
+Wallets that were created without `SIGNER_URL` have their keys in the database of the wallet, and the server refuses to start
+with `SIGNER_URL` then. A command moves the keys to the signer, with the users and passkeys that it needs to check their
+confirmations. Credentials, tokens and the key of the wallet provider stay in the wallet. It works with the SQLite file of a
+Node.js server, but not with D1 on Cloudflare.
+
+1. **Stop the old server.** Nothing may use the database until the last step.
+2. **Keep a copy of its database**, by default `apps/api/wallet.db`, and of its settings. This is your backup.
+3. Create the settings as [above](#start-it), but don't start it yet. Then change these in `.env`:
+   - `WEB_URL` needs the same host name as before, as passkeys are bound to it.
+   - `WALLET_KEY_ENCRYPTION_SECRET` has to be the old `KEY_ENCRYPTION_SECRET`. If there was none, keep the new one.
+   - `AUTH_SECRET` can be the old one, so that nobody has to sign in again.
+   - `SIGNER_KEY_ENCRYPTION_SECRET` stays new, as the wallet must not know it.
+4. Copy the database to the volume of the wallet. This **replaces** a database that is there. Skip it when the old server already
+   used this volume, and back the volume up instead.
+
+   ```bash
+   docker run --rm --user root --entrypoint sh -v nefolio_wallet-data:/data -v "$PWD:/old:ro" \
+     ghcr.io/cre8/nefolio-wallet:latest -c 'cp /old/wallet.db /data/wallet.db && chown node:node /data/wallet.db'
+   ```
+
+   Compose later warns that it didn't create this volume, which is fine.
+
+5. See what would be moved. This changes nothing:
+
+   ```bash
+   docker compose stop wallet signer
+   docker compose run --rm move-to-signer
+   ```
+
+6. Move it, and start both:
+
+   ```bash
+   docker compose run --rm move-to-signer --move
+   docker compose up -d
+   ```
+
+7. Share and renew a credential. Once that works, delete the old database and all other backups from before, or keep them as safe
+   as the keys: **they still have all keys**, in the clear if there was no secret.
+
+When it is interrupted or fails, run it again until it says `Done`. The wallet only deletes its keys after the signer has all of
+them and each could be decrypted there. With a wrong secret, or when the signer has something else in place of a key, it changes
+nothing.
+
+- It refuses when it sees that the wallet or the signer is running, or that one of them is writing. It can't see a server that it
+  doesn't reach, so check that yourself.
+- It writes the database file of the wallet anew, as SQLite otherwise keeps what was deleted in it. The disk, its snapshots and your
+  backups can still have the old data.
+- A passkey that was added to the old server after its user was moved is left out, and the command says so. Only a passkey that
+  the signer knows can add another one to it.
+
+**With Podman**, `podman compose` runs the same commands. Without Compose, stop both containers, use `podman` in step 4, and then
+run this with the names of your volumes, and with `--move` at the end when it looks right. It can't see there whether the others
+still run:
+
+```bash
+podman run --rm --env-file .env -v nefolio_wallet-data:/data -v nefolio_signer-data:/signer-data \
+  -e SIGNER_DATABASE_URL=file:/signer-data/signer.db \
+  ghcr.io/cre8/nefolio-wallet:latest node apps/api/src/move-to-signer-main.ts
+```
+
+**In the repository**, the command is `pnpm --filter @wallet/api move-to-signer`. Set `DATABASE_URL`, `SIGNER_DATABASE_URL`,
+`SIGNER_KEY_ENCRYPTION_SECRET` and, if the keys are encrypted, `WALLET_KEY_ENCRYPTION_SECRET`. It doesn't read `.env`. It looks for
+running servers at `WALLET_URL` and `SIGNER_URL`, by default on the ports 3000 and 3001.

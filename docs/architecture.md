@@ -58,8 +58,8 @@ The wallet never signs with a key itself. It asks a `Signer`, which decides on i
 
 By default the signer runs in the API and shares its database, as on Cloudflare. Then the rules protect against mistakes in
 the wallet, but not against someone who controls the server. With `SIGNER_URL` it is a service of its own
-(`signer-app.ts`), with its own database for the keys, passkeys and confirmations, see [Docker](docker.md). `UserSigner` in
-`signers.ts` is what both have in common, so change them together.
+(`signer-app.ts`), with its own database for the keys, passkeys and confirmations, see [Docker](docker.md). `move-to-signer.ts`
+moves the keys of a server from before to it. `UserSigner` in `signers.ts` is what both have in common, so change them together.
 
 ## Development
 

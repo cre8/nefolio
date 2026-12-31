@@ -99,6 +99,8 @@ export function createRemoteSigners({ db, url, token, fetch = globalThis.fetch }
 export async function checkHasNoKeys(db: Database): Promise<void> {
   const [key] = await db.select({ id: holderKey.id }).from(holderKey).limit(1)
   if (key) {
-    throw new Error('The database has keys of a wallet without SIGNER_URL. They are not moved, so use a new database')
+    throw new Error(
+      'The database has keys of wallets without SIGNER_URL. Move them to the signer first, see "Wallets from before" in docs/docker.md'
+    )
   }
 }
