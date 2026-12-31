@@ -25,13 +25,13 @@ Users can change some of them for their own wallet, see [Settings of a wallet](p
 
 ## What users can do
 
-| Setting               | Default           | What it does                                                                                                    |
-| --------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------- |
-| `ALLOW_SIGN_UP`       | `true`            | Whether people can [create a wallet](docker.md#close-the-sign-up). Those that exist work either way             |
-| `ALLOW_OWN_SETTINGS`  | `true`            | Whether users can change the first four settings above for their wallet                                         |
-| `ALLOW_MISTAKES`      | `true`            | Whether users can make [deliberate mistakes](testing.md#deliberate-mistakes). The signer needs the same         |
-| `ANDROID_CERT_SHA256` | The published app | The certificate of the [Android app](android.md#use-it-with-your-own-server) that can use the wallet, or `none` |
-| `VAPID_PRIVATE_KEY`   | None              | Lets users turn on [notifications](docker.md#notifications) in the browser. Not on Cloudflare                   |
+| Setting               | Default           | What it does                                                                                                       |
+| --------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `ALLOW_SIGN_UP`       | `true`            | Whether people can [create a wallet](docker.md#close-the-sign-up). Those that exist work either way                |
+| `ALLOW_OWN_SETTINGS`  | `true`            | Whether users can change the first four settings above, and [keep full logs](protocol-log.md#everything-as-it-was) |
+| `ALLOW_MISTAKES`      | `true`            | Whether users can make [deliberate mistakes](testing.md#deliberate-mistakes). The signer needs the same            |
+| `ANDROID_CERT_SHA256` | The published app | The certificate of the [Android app](android.md#use-it-with-your-own-server) that can use the wallet, or `none`    |
+| `VAPID_PRIVATE_KEY`   | None              | Lets users turn on [notifications](docker.md#notifications) in the browser. Not on Cloudflare                      |
 
 ## Running it
 

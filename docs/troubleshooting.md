@@ -3,6 +3,8 @@
 Start with the **Protocol log**, below the error or in the entry of the **Activity**. It has every step, marks the one that failed, and
 says what caused it. [Protocol log](protocol-log.md) explains it. For a bug report, export it there, and look through it first.
 
+When what you need is `[hidden]`, let the wallet [keep everything](protocol-log.md#everything-as-it-was) and try again.
+
 ## Nothing can be reached
 
 | In the log or the error                            | What it means                                                                                                                                      |
