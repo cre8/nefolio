@@ -362,6 +362,32 @@ test('have catalogs of the user, with limits for them', async () => {
   expect(requested).toHaveLength(count)
 })
 
+test('do not make the server ask any number of issuers', async () => {
+  const sources = [1, 2, 3].map((index) => `https://catalog.example/${index}.json`)
+  for (const url of sources) {
+    const credentials = Array.from({ length: 10 }, (_, index) => ({
+      ...{ issuer: `https://known.example/${url.at(-6)}/${index}`, configurationId: 'pid' },
+    }))
+    served[url] = () => Response.json({ name: 'Mine', credentials })
+  }
+  // Each change makes the server ask all of them again
+  const statuses = []
+  for (let count = 0; count < 12; count++) {
+    await change('alice', { catalogs: { mode: 'replace', sources } })
+    statuses.push((await call('alice', 'GET', '/catalogs')).status)
+  }
+  expect(statuses.slice(0, 9)).toEqual(Array(9).fill(200))
+  expect(statuses.at(-1)).toBe(429)
+  expect(await call('bob', 'GET', '/catalogs')).toMatchObject({ status: 200 })
+})
+
+test('keep the addresses of own catalogs out of the log of the server', async () => {
+  const url = 'https://known.example/nothing.json?token=secret'
+  await change('alice', { catalogs: { mode: 'replace', sources: [url] } })
+  expect((await call('alice', 'GET', '/catalogs')).body[0].error).toContain('answered with 404')
+  expect(console.warn).not.toHaveBeenCalled()
+})
+
 test('keep a limited number of issuers and catalogs in memory', async () => {
   catalogCache.set('catalog https://server.example', { value: {}, expiresAt: Date.now() + 1000 })
   for (let index = 0; index < 120; index++) {

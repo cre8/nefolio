@@ -1,5 +1,6 @@
 import { fetchImage, type IssuerView, limitedFetch, WalletError, type WalletOptions } from '@wallet/core'
 import { z } from 'zod'
+import { TooManyRequestsError } from './rate-limits.ts'
 
 const REFRESH_MS = 10 * 60 * 1000
 
@@ -130,7 +131,8 @@ export function createCatalogs(options: {
       else cache.set(key, { value, expiresAt: Date.now() + REFRESH_MS })
       return value
     } catch (error) {
-      if (own) keepOwn(cache, key, { error, expiresAt: Date.now() + RETRY_OWN_MS })
+      if (own && !(error instanceof TooManyRequestsError))
+        keepOwn(cache, key, { error, expiresAt: Date.now() + RETRY_OWN_MS })
       throw error
     }
   }
@@ -154,10 +156,11 @@ export function createCatalogs(options: {
     try {
       catalog = typeof source === 'string' ? await read(source) : source
     } catch (error) {
-      console.warn(`The catalog ${source} could not be loaded:`, error)
       const name = new URL(source as string).host
       const message = 'This catalog could not be loaded'
       const isOwn = ownSources.includes(source as string)
+      // The user sees why. The address is theirs, and can have a secret
+      if (!isOwn) console.warn(`The catalog ${source} could not be loaded:`, error)
       return { name, credentials: [], unavailable: [], error: isOwn ? `${message}: ${reasonOf(error)}` : message }
     }
 
@@ -167,6 +170,7 @@ export function createCatalogs(options: {
       await Promise.all(
         identifiers.map(async (issuer) => {
           const result = await cached(`issuer ${issuer}`, () => describe(issuer)).catch((error: unknown) => {
+            if (error instanceof TooManyRequestsError) throw error
             if (error instanceof WalletError) return error.message
             console.warn(`The issuer ${issuer} could not be described:`, error)
             return undefined

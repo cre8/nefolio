@@ -249,7 +249,13 @@ export function createApp(options: AppOptions) {
     states.map((state) => trustListView(state, isOwnList(state.url)))
 
   /** What an issuer has. It is the same for each user without a setup of their own. */
-  const describeWith = (wallet: Wallet) => (issuer: string) => wallet.describeIssuer(issuer)
+  const describeWith =
+    ({ wallet, setup, user }: Variables) =>
+    (issuer: string) => {
+      // Only for what is not cached. A catalog can name several issuers, and each change of the settings loads them again
+      if (setup.ownCatalogs) takeFrom('background', user.id)
+      return wallet.describeIssuer(issuer)
+    }
 
   const wallet = new Hono<{ Variables: Variables }>()
     .use(withWallet)
@@ -331,9 +337,9 @@ export function createApp(options: AppOptions) {
     .post('/trust-lists/check', limited('requests'), async (c) =>
       c.json(trustListViews(c.var.setup, await c.var.setup.trust.check()))
     )
-    .get('/catalogs', limitedCatalogs, async (c) => c.json(await c.var.setup.catalogs.list(describeWith(c.var.wallet))))
+    .get('/catalogs', limitedCatalogs, async (c) => c.json(await c.var.setup.catalogs.list(describeWith(c.var))))
     .get('/catalogs/image', limitedCatalogs, async (c) =>
-      imageResponse(await c.var.setup.catalogs.fetchImage(c.req.query('url') ?? '', describeWith(c.var.wallet)))
+      imageResponse(await c.var.setup.catalogs.fetchImage(c.req.query('url') ?? '', describeWith(c.var)))
     )
     // A request is received, shown to the user, and then approved or declined. How it arrived, and how the
     // response is delivered, is up to the client: a scanned QR code, or the Digital Credentials API.
