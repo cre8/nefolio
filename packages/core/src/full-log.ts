@@ -22,18 +22,42 @@ const MIN_TEXT = 100
 const MAX_DEPTH = 20
 
 /**
- * How much is decoded of a log, in characters. A party can put a text into its messages many times, or into another one that
- * is encrypted, so that a small log would get larger than the memory of the server. Real ones need less than a fifth.
+ * How much is decoded for one request to the server, in characters. A party can put a text into its messages many times, or
+ * into another one that is encrypted, so that a small log would get larger than the memory of the server.
  */
 const MAX_DECODED = 8_000_000
 /** What a value costs that has no length. */
 const VALUE_COST = 16
+/** The same for what takes longer than its length says, so that the budget also limits the time. */
+const FAILURE_COST = 200
+const MDOC_COST = 1000
+const CERTIFICATE_COST = 6000
+
+const NOT_DECODED = '[not decoded, as there is too much in this log]'
+
+/** How much can still be decoded. All parts that are read at once share one. */
+export interface DecodeBudget {
+  left: number
+}
+
+export const createDecodeBudget = (): DecodeBudget => ({ left: MAX_DECODED })
 
 const END = 32
 const CUT = /… \[cut, it has (\d+) characters\] …[\s\S]{32}$/
+/** Longer than what `CUT` finds. */
+const MAX_CUT = 100
 
 /** What an encrypted text is found by, also after it was cut: its length, and its end, which is a tag or a ciphertext. */
-const keyOf = (encrypted: string) => `${CUT.exec(encrypted)?.[1] ?? encrypted.length} ${encrypted.slice(-END)}`
+const keyOf = (encrypted: string, length: number | string = encrypted.length) => `${length} ${encrypted.slice(-END)}`
+
+function findPlaintext(plaintexts: Record<string, string>, text: string): string | undefined {
+  const length = CUT.exec(text.slice(-MAX_CUT))?.[1]
+  const key = keyOf(text, length)
+  const plaintext = Object.hasOwn(plaintexts, key) ? plaintexts[key] : undefined
+  if (plaintext === undefined || length === undefined) return plaintext
+  // `createFullLog` cuts all texts at the same length. So a text whose plaintext is longer was not cut here
+  return plaintext.length <= text.length + String(plaintext.length).length ? plaintext : undefined
+}
 
 /** Cuts the largest texts until all of it fits. Returns nothing when it never does. */
 export function createFullLog(steps: LogStep[], plaintexts: Map<string, string>): FullLog | undefined {
@@ -63,9 +87,10 @@ export function captureHeaders(headers: Headers): Record<string, LogValue> {
 }
 
 /** The steps, with what is in the encoded and encrypted parts of them in `decoded`. */
-export function decodeFullLog({ steps, plaintexts }: FullLog): LogStep[] {
-  const decode = createDecoder(plaintexts)
+export function decodeFullLog({ steps, plaintexts }: FullLog, budget = createDecodeBudget()): LogStep[] {
+  const decode = createDecoder(plaintexts, budget)
   const message = (message: LogMessage): LogMessage => {
+    if (budget.left < 0) return { ...message, decoded: NOT_DECODED }
     const headers = Object.entries(message.headers).flatMap(([name, value]) => {
       const decoded = decode(value)
       return isSame(decoded, value) ? [] : [[name, decoded]]
@@ -113,13 +138,16 @@ function decodeQuery(url: string, decode: Decode): LogValue | undefined {
 }
 
 /** A name can come up more than once, which can be what is wrong. */
-const decodeParams = (params: URLSearchParams, decode: Decode): LogValue =>
-  Object.fromEntries(
-    [...new Set(params.keys())].map((name) => {
-      const values = params.getAll(name).map(decode)
-      return [name, values.length === 1 ? (values[0] as LogValue) : values]
-    })
-  )
+function decodeParams(params: URLSearchParams, decode: Decode): LogValue {
+  // Not with `getAll`, which looks through all of them for each name
+  const all = new Map<string, string[]>()
+  for (const [name, value] of params) {
+    const values = all.get(name)
+    if (values) values.push(value)
+    else all.set(name, [value])
+  }
+  return decode(Object.fromEntries([...all].map(([name, values]) => [name, values.length === 1 ? values[0] : values])))
+}
 
 function decodeBody(body: string, type: string, decode: Decode): LogValue | undefined {
   if (/^application\/x-www-form-urlencoded\b/i.test(type.trim())) return decodeParams(new URLSearchParams(body), decode)
@@ -128,21 +156,38 @@ function decodeBody(body: string, type: string, decode: Decode): LogValue | unde
 }
 
 /** Decodes all that it recognizes, wherever it is. What it doesn't is left as it is. */
-function createDecoder(plaintexts: Record<string, string>): Decode {
-  let left = MAX_DECODED
+function createDecoder(plaintexts: Record<string, string>, budget: DecodeBudget): Decode {
+  /** Whether there was enough left for it. */
+  const spend = (cost: number) => {
+    budget.left -= cost
+    return budget.left >= 0
+  }
+  const costOf = (value: unknown) => (typeof value === 'string' ? value.length + VALUE_COST : VALUE_COST)
+  /** Ends with the first one that is too much, as saying that for each of them would be long as well. */
+  const each = <T, R>(values: T[], decodeOne: (value: T) => R): R[] => {
+    const decoded: R[] = []
+    for (const value of values) {
+      decoded.push(decodeOne(value))
+      if (budget.left < 0) break
+    }
+    return decoded
+  }
+  const certificate: Decode = (value) =>
+    spend(costOf(value) + CERTIFICATE_COST) ? describeCertificate(value) : NOT_DECODED
+
   const decode = (value: unknown, depth: number): LogValue => {
     // Before it is parsed, as that takes time as well
-    left -= typeof value === 'string' ? value.length + VALUE_COST : VALUE_COST
-    if (left < 0) return '[not decoded, as there is too much in this log]'
+    if (!spend(costOf(value))) return NOT_DECODED
     if (depth > MAX_DEPTH) return typeof value === 'object' && value !== null ? '[nested too deep]' : toValue(value)
     const next = (child: unknown) => decode(child, depth + 1)
-    if (Array.isArray(value)) return value.map(next)
+    if (Array.isArray(value)) return each(value, next)
     if (isObject(value)) {
       return Object.fromEntries(
-        Object.entries(value).map(([name, child]) => [
-          name,
-          name === 'x5c' && Array.isArray(child) ? child.map(certificate) : next(child),
-        ])
+        each(Object.entries(value), ([name, child]) => {
+          // The names are in the result too
+          spend(name.length)
+          return [name, name === 'x5c' && Array.isArray(child) ? each(child, certificate) : next(child)]
+        })
       )
     }
     return typeof value === 'string' ? decodeText(value, next) : toValue(value)
@@ -150,7 +195,7 @@ function createDecoder(plaintexts: Record<string, string>): Decode {
 
   const decodeText = (value: string, next: Decode): LogValue => {
     const text = value.trim()
-    const plaintext = Object.hasOwn(plaintexts, keyOf(text)) ? plaintexts[keyOf(text)] : undefined
+    const plaintext = findPlaintext(plaintexts, text)
     const attempts = [
       () => (/^[[{]/.test(text) ? next(JSON.parse(text)) : undefined),
       () => {
@@ -159,13 +204,17 @@ function createDecoder(plaintexts: Record<string, string>): Decode {
         return isJwe || (plaintext !== undefined && /^eyJ[\w-]*\./.test(text)) ? jwe(text, plaintext, next) : undefined
       },
       () => (plaintext === undefined ? undefined : { $type: 'Encrypted', ...decrypted(plaintext, next) }),
-      () => (/^eyJ[\w-]*\.[\w-]*\.[\w-]*~/.test(text) ? sdJwt(text, next) : undefined),
+      () => (/^eyJ[\w-]*\.[\w-]*\.[\w-]*~/.test(text) ? sdJwt(text, next, disclosuresOf) : undefined),
       () => (/^eyJ[\w-]*\.[\w-]+\.[\w-]*$/.test(text) ? jwt(text, next) : undefined),
       // Encoded JSON, such as `transaction_data`
       () => (/^(?:eyJ|W3si|WyJ)[\w-]*$/.test(text) ? next(parseJson(text)) : undefined),
       // How a map starts in CBOR
       ...(/^[op][\w-]{60,}$/.test(text)
-        ? [() => deviceResponse(text, next), () => mdoc(text, next), () => deviceRequest(text)]
+        ? [
+            () => deviceResponse(text, next, certificate),
+            () => mdoc(text, next, certificate),
+            () => deviceRequest(text),
+          ].map((attempt) => () => (spend(MDOC_COST) ? attempt() : NOT_DECODED))
         : []),
     ]
     for (const attempt of attempts) {
@@ -174,10 +223,22 @@ function createDecoder(plaintexts: Record<string, string>): Decode {
         if (decoded !== undefined) return decoded
       } catch {
         // It only looked like that
+        spend(FAILURE_COST)
       }
     }
     return value
   }
+
+  const disclosuresOf = (disclosures: string[]) =>
+    each(disclosures, (disclosure) => {
+      if (!spend(costOf(disclosure))) return NOT_DECODED
+      try {
+        return toValue(parseJson(disclosure))
+      } catch {
+        spend(FAILURE_COST)
+        return disclosure
+      }
+    })
 
   return (value) => decode(value, 0)
 }
@@ -205,7 +266,7 @@ function jwe(text: string, plaintext: string | undefined, next: Decode): LogValu
 /** Also as it was, as nobody else can decrypt it to look at a signature or a digest. */
 const decrypted = (plaintext: string, next: Decode) => ({ content: next(plaintext), plaintext })
 
-function sdJwt(text: string, next: Decode): LogValue {
+function sdJwt(text: string, next: Decode, disclosuresOf: (disclosures: string[]) => LogValue[]): LogValue {
   const [credential = '', ...rest] = text.split('~')
   const keyBinding = rest.pop()
   const [header, payload, signature = ''] = credential.split('.')
@@ -215,18 +276,12 @@ function sdJwt(text: string, next: Decode): LogValue {
     payload: next(parseJson(payload)),
     signature,
     // The salt, the name and the value
-    disclosures: rest.map((disclosure) => {
-      try {
-        return toValue(parseJson(disclosure))
-      } catch {
-        return disclosure
-      }
-    }),
+    disclosures: disclosuresOf(rest),
     ...(keyBinding ? { keyBinding: next(keyBinding) } : {}),
   }
 }
 
-function certificate(value: unknown): LogValue {
+function describeCertificate(value: unknown): LogValue {
   try {
     const { subject, issuer, notBefore, notAfter } = parseCertificate(String(value))
     return {
@@ -242,7 +297,7 @@ function certificate(value: unknown): LogValue {
   }
 }
 
-const issuerSigned = (signed: IssuerSigned, next: Decode): Record<string, LogValue> => {
+const issuerSigned = (signed: IssuerSigned, next: Decode, certificate: Decode): Record<string, LogValue> => {
   const { mobileSecurityObject, certificateChain } = signed.issuerAuth
   const { docType, version, digestAlgorithm, validityInfo, deviceKeyInfo, status } = mobileSecurityObject
   return {
@@ -262,15 +317,16 @@ const issuerSigned = (signed: IssuerSigned, next: Decode): Record<string, LogVal
   }
 }
 
-const mdoc = (text: string, next: Decode) => issuerSigned(IssuerSigned.fromEncodedForOid4Vci(text), next)
+const mdoc = (text: string, next: Decode, certificate: Decode) =>
+  issuerSigned(IssuerSigned.fromEncodedForOid4Vci(text), next, certificate)
 
-function deviceResponse(text: string, next: Decode): LogValue {
+function deviceResponse(text: string, next: Decode, certificate: Decode): LogValue {
   const { version, status, documents = [] } = DeviceResponse.decode(base64url.decode(text))
   return {
     $type: 'DeviceResponse',
     version,
     status,
-    documents: (documents ?? []).map((document) => issuerSigned(document.issuerSigned, next)),
+    documents: (documents ?? []).map((document) => issuerSigned(document.issuerSigned, next, certificate)),
   }
 }
 

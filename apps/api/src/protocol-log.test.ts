@@ -8,6 +8,7 @@ import type { Auth } from './auth.ts'
 import { openDatabase } from './db.ts'
 import { createKeyVault } from './key-vault.ts'
 import { createProtocolLog, type ProtocolLogStore } from './protocol-log.ts'
+import { LIMITS } from './rate-limits.ts'
 import { credential, type Database, holderKey, passkey, protocolLog, user } from './schema.ts'
 import { createSoftwarePasskey } from './software-passkey.ts'
 
@@ -424,4 +425,50 @@ test('can still read a copy, and shows the rest when only the full log can not b
     .where(eq(protocolLog.logId, 'b'))
   expect(await alice.get('b', { full: true })).toMatchObject([{ full: 'available', steps: [{ data: '' }] }])
   error.mockRestore()
+})
+
+/** A log with many parts that all have the same text many times. */
+const addParts = async (id: string, encrypted: string, plaintext: string, text = encrypted) => {
+  const data = Array.from({ length: 1500 }, () => text)
+  const plaintexts = { [`${encrypted.length} ${encrypted.slice(-32)}`]: plaintext }
+  for (let count = 0; count < 10; count++) {
+    await logFor('alice').add(id, part(), { full: { steps: [{ type: 'received', at: 1, data }], plaintexts } })
+  }
+}
+const sizeOf = async (path: string) =>
+  (await (await app.request(path, { headers: { 'x-user': 'alice' } })).text()).length
+
+test('decodes only so much of a log, however many parts it has', async () => {
+  const jwe = `eyJ6aXAiOiJERUYifQ..aXY.${'c'.repeat(200)}.${'d'.repeat(22)}`
+  await addParts('a', jwe, 'x'.repeat(100_000))
+  let turns = 0
+  const timer = setInterval(() => turns++)
+  const parts = await logFor('alice').get('a', { full: true })
+  clearInterval(timer)
+  expect(turns).toBeGreaterThan(1)
+  expect(parts.map(({ full }) => full)).toEqual(parts.map(() => 'included'))
+  expect(JSON.stringify(parts.at(-1)).length).toBeLessThan(1_000_000)
+  for (const path of ['', '/export'])
+    expect(await sizeOf(`/api/protocol-logs/a${path}?full=true`)).toBeLessThan(40_000_000)
+})
+
+test('does not repeat what was decrypted for a text that only says that it was cut', async () => {
+  const jwe = `eyJ6aXAiOiJERUYifQ..aXY.${'c'.repeat(5000)}.${'d'.repeat(22)}`
+  await addParts('a', jwe, 'x'.repeat(4000), `… [cut, it has ${jwe.length} characters] …${jwe.slice(-32)}`)
+  // 15,000 texts with about 80 characters each
+  expect(await sizeOf('/api/protocol-logs/a?full=true')).toBeLessThan(3_000_000)
+})
+
+test('has a limit of its own for logs with everything', async () => {
+  const get = (path: string) => app.request(path, { headers: { 'x-user': 'alice' } })
+  const { burst } = LIMITS.fullLogs
+  for (let count = 0; count < burst; count++) {
+    expect((await get(`/api/protocol-logs/a${count % 2 ? '/export' : ''}?full=true`)).status).toBe(200)
+  }
+  for (const path of ['/api/protocol-logs/a?full=true', '/api/protocol-logs/a/export?full=true']) {
+    const refused = await get(path)
+    expect(refused.status).toBe(429)
+    expect(refused.headers.get('Retry-After')).toBeTruthy()
+  }
+  for (const path of ['/api/protocol-logs/a', '/api/protocol-logs/a/export']) expect((await get(path)).status).toBe(200)
 })

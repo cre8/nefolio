@@ -212,6 +212,11 @@ export function createApp(options: AppOptions) {
       await next()
     })
 
+  const readLog = ({ user, protocolLog }: Variables, id: string, full: boolean) => {
+    if (full) takeFrom('fullLogs', user.id)
+    return protocolLog.get(id, { full })
+  }
+
   const withWallet = createMiddleware<{ Variables: Variables }>(async (c, next) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers })
     if (!session) return c.json({ error: 'unauthorized', message: 'Sign in first' }, 401)
@@ -307,13 +312,13 @@ export function createApp(options: AppOptions) {
     .get('/protocol-logs', async (c) => c.json(await c.var.protocolLog.listFailed()))
     .get('/protocol-logs/:id', query(zLogQuery), async (c) => {
       const full = c.req.valid('query').full === 'true'
-      const log = await c.var.protocolLog.get(c.req.param('id'), { full })
+      const log = await readLog(c.var, c.req.param('id'), full)
       return c.json(log, 200, { 'Cache-Control': 'no-store' })
     })
     // For a bug report. A link in the web app downloads it. Without `full` it never has secrets or data of the user
     .get('/protocol-logs/:id/export', query(zLogQuery), async (c) => {
       const full = c.req.valid('query').full === 'true'
-      const log = await c.var.protocolLog.get(c.req.param('id'), { full })
+      const log = await readLog(c.var, c.req.param('id'), full)
       const warning = full
         ? 'This has secrets and personal data. Only share it with someone who may see them.'
         : undefined
