@@ -1,6 +1,6 @@
 import { base64url } from '@owf/identity-common'
 import { expect, test } from 'vitest'
-import { captureHeaders, createFullLog, decodeFullLog } from './full-log.ts'
+import { captureHeaders, createDecodeBudget, createFullLog, decodeFullLog } from './full-log.ts'
 import type { LogStep } from './protocol-log.ts'
 
 const encode = (value: unknown) => base64url.encode(new TextEncoder().encode(JSON.stringify(value)))
@@ -54,6 +54,52 @@ test('does not grow without an end when a party repeats what is encrypted', () =
   expect(decoded).toContain('not decoded, as there is too much')
   // Only its end is not enough
   expect(decodeBody(JSON.stringify([a.slice(-32)]), {}, plaintexts)?.decoded).toEqual({ body: [a.slice(-32)] })
+})
+
+test('only takes a text for one that was cut when it is as long as those', () => {
+  const jwe = `${encode({ enc: 'A256GCM' })}..aXY.${'c'.repeat(5000)}.${'d'.repeat(22)}`
+  const marker = `… [cut, it has ${jwe.length} characters] …${jwe.slice(-32)}`
+  const plaintexts: [string, string][] = [[jwe, 'x'.repeat(3000)]]
+  for (const text of [marker, `eyJ.${marker}`]) {
+    const body = JSON.stringify(Array.from({ length: 1500 }, () => text))
+    expect(decodeBody(body, {}, plaintexts)?.decoded).toEqual({ body: JSON.parse(body) })
+  }
+  expect(JSON.stringify(decodeBody(jwe, {}, plaintexts)?.decoded)).toContain('xxx')
+})
+
+test('decodes only so much of all logs that share a budget', () => {
+  const jwe = `${encode({ zip: 'DEF' })}..aXY.${'c'.repeat(200)}.${'d'.repeat(22)}`
+  const body = JSON.stringify(Array.from({ length: 1500 }, () => jwe))
+  const log = createFullLog([exchange(body)], new Map([[jwe, 'x'.repeat(100_000)]]))
+  if (!log) throw new Error('There is no log')
+  const budget = createDecodeBudget()
+  const all = Array.from({ length: 10 }, () => JSON.stringify(decodeFullLog(log, budget)))
+  expect(all.join('').length).toBeLessThan(40_000_000)
+  // What was exchanged is still there
+  expect(all[9]).toContain(JSON.stringify(body))
+  expect(all[9]).toContain('not decoded, as there is too much')
+  expect(all[9]?.length).toBeLessThan(body.length * 2)
+})
+
+test('counts what takes long to decode for more than its length', () => {
+  const costOf = (body: string) => {
+    const budget = createDecodeBudget()
+    const { left } = budget
+    const log = createFullLog([exchange(body)], new Map())
+    if (log) decodeFullLog(log, budget)
+    return left - budget.left
+  }
+  const certificates = JSON.stringify({ x5c: Array.from({ length: 100 }, () => 'a') })
+  expect(costOf(certificates)).toBeGreaterThan(100 * 1000)
+  expect(costOf(`${encode({ a: 1 })}.${encode({ a: 1 })}.a${'~'.repeat(1000)}`)).toBeGreaterThan(1000 * 100)
+})
+
+test('reads a form with many names in a short time', () => {
+  const names = Array.from({ length: 60_000 }, (_, index) => `n${index}`)
+  const start = performance.now()
+  const decoded = decodeBody(`${names.join('=&')}=&n0=2`, { 'content-type': 'application/x-www-form-urlencoded' })
+  expect(performance.now() - start).toBeLessThan(5000)
+  expect(decoded?.decoded).toMatchObject({ body: { n0: ['', '2'], n59999: '' } })
 })
 
 test('leaves what only looks encoded as it is', () => {

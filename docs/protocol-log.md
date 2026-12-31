@@ -41,6 +41,9 @@ some of them, so only give it to someone who may see them. For scripts, that is
   request that you closed without an answer has no entry, and goes after the seven days.
 - Each user has up to 16 MB. When there is more, the oldest logs only keep what is not secret. Above 800 KB for one step of the
   user, such as approving, the longest texts are cut. A body of more than 512 KB is left out.
+- What is decoded has a limit too, for all steps of a log together. A log that is above it says so where it ends. What was exchanged
+  is still there as text.
+- You can show or export logs with everything ten times at once, and then 20 times per minute, see [Limits](docker.md#limits).
 - An encrypted response is there as it was sent. What is in it is shown without the signatures of your keys, as the
   [signer](docker.md#encrypted-responses) doesn't give them to the wallet. Private keys are never in a log.
 - When a server redirects, only the last answer is there, with the address it is from.

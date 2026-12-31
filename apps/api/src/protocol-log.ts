@@ -1,4 +1,11 @@
-import { decodeFullLog, type FullLog, type LogFlow, type LogPart, type ProtocolLog } from '@wallet/core'
+import {
+  createDecodeBudget,
+  decodeFullLog,
+  type FullLog,
+  type LogFlow,
+  type LogPart,
+  type ProtocolLog,
+} from '@wallet/core'
 import { and, asc, desc, eq, gte, isNotNull, lt, lte, notInArray, sql } from 'drizzle-orm'
 import type { EncryptedValue, KeyVault } from './key-vault.ts'
 import { type Database, historyEntry, protocolLog } from './schema.ts'
@@ -32,6 +39,9 @@ export interface ProtocolLogStore extends ProtocolLog {
 export const deleteExpiredLogs = async (db: Database) => {
   await db.delete(protocolLog).where(lt(protocolLog.createdAt, Date.now() - LIFETIME_MS))
 }
+
+/** Lets the server answer others before it goes on. */
+const giveWay = () => new Promise<void>((resolve) => setTimeout(resolve))
 
 const isEncrypted = (value: FullLog | EncryptedValue): value is EncryptedValue => 'encrypted' in value
 
@@ -124,13 +134,17 @@ export function createProtocolLog(
         .from(protocolLog)
         .where(and(ownLog(id), isCurrent()))
         .orderBy(asc(protocolLog.createdAt), asc(protocolLog.id))
-      return Promise.all(
-        rows.map(async ({ data, createdAt, hasFull, full }): Promise<StoredLogPart> => {
-          const opened = full && (await open(createdAt, full))
-          if (opened) return { ...data, steps: decodeFullLog(opened), full: 'included' }
-          return hasFull ? { ...data, full: 'available' } : data
-        })
-      )
+      const parts: StoredLogPart[] = []
+      const budget = createDecodeBudget()
+      // One after the other, as decoding them keeps the server from anything else
+      for (const { data, createdAt, hasFull, full } of rows) {
+        const opened = full && (await open(createdAt, full))
+        if (opened) {
+          parts.push({ ...data, steps: decodeFullLog(opened, budget), full: 'included' })
+          await giveWay()
+        } else parts.push(hasFull ? { ...data, full: 'available' } : data)
+      }
+      return parts
     },
     async listFailed() {
       const entries = db.select({ id: historyEntry.id }).from(historyEntry).where(eq(historyEntry.userId, userId))

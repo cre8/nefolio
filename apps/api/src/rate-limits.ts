@@ -20,6 +20,8 @@ export const LIMITS = {
   requests: { burst: 60, perMinute: 60 },
   /** What clients do by themselves for each credential, or once a minute, and what also asks the issuers. */
   background: { burst: 300, perMinute: 120 },
+  /** Showing or exporting a protocol log with everything, which can be large and has to be decrypted and decoded. */
+  fullLogs: { burst: 10, perMinute: 20 },
   /** Per network of the client. Many can share one, for example at an event. */
   newWallets: { burst: 60, perMinute: 1 },
   /** Per network of an issuer, which can look at the status lists for each wallet. They are kept once signed. */
@@ -63,6 +65,7 @@ export const createRateLimits = (): RateLimits => ({
   images: createRateLimiter(LIMITS.images),
   requests: createRateLimiter(LIMITS.requests),
   background: createRateLimiter(LIMITS.background),
+  fullLogs: createRateLimiter(LIMITS.fullLogs),
   newWallets: createRateLimiter(LIMITS.newWallets),
   statusList: createRateLimiter(LIMITS.statusList),
 })
