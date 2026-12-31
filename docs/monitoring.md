@@ -33,6 +33,9 @@ for the build.
 - **Web app and Android app**: crashes and mistakes in the code. Not when there is no connection, or when the user cancels.
 - **Android app**: also crashes of the native part, before JavaScript starts and on the screen of the Digital Credentials API.
 
+When the user chose [another server](android.md#use-it-with-your-own-server) than the one that the app was built for, the app
+stops reporting as soon as JavaScript starts. Only a crash of the native part before that is still reported.
+
 Each report has the error, where in the code it happened, the version, the kind of device, and the addresses of the last
 requests without what is behind the `?`. The clients also count how often they are opened, to tell how many of them crash.
 

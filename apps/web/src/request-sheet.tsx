@@ -30,6 +30,7 @@ import type {
 import { BadgeCheck, Check, Clock, ExternalLink, Fingerprint, KeyRound } from 'lucide-react'
 import { type FormEvent, Fragment, useEffect, useId, useState } from 'react'
 import { api } from './api.ts'
+import { rememberSignIn } from './callback.ts'
 import { CredentialCard, StoredCredentialCard } from './credential-card.tsx'
 import { useCredentialNames } from './credential-list.ts'
 import { useProblems } from './credentials.tsx'
@@ -84,8 +85,10 @@ export function RequestSheet(props: {
     },
     onSuccess: (result) => {
       // The issuer returns the user to `/callback`, see `AuthorizationResponse`
-      if (result.type === 'authorization') window.location.assign(result.url)
-      else if (result.type === 'presentation_required') onNext(result.request)
+      if (result.type === 'authorization') {
+        rememberSignIn()
+        window.location.assign(result.url)
+      } else if (result.type === 'presentation_required') onNext(result.request)
       else queryClient.invalidateQueries({ queryKey: ['credentials'] })
       if (result.type === 'presentation' && (result.response || result.redirectUri)) finishExtensionRequest(result)
     },
