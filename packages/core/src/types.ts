@@ -220,6 +220,8 @@ export interface RefreshGrant {
   credentialIdentifier?: string
   /** The token is bound to this key, which is also that of the wallet attestation. */
   instanceKey: KeyRef
+  /** The token is also bound to this. Not set when it is from before the wallet kept it. */
+  clientId?: string
 }
 
 /** A credential that the issuer needs more time for. The wallet asks for it again until it is ready. */
@@ -241,6 +243,8 @@ export interface DeferredCredential {
   keys: KeyRef[]
   /** The key that the tokens are bound to. */
   instanceKey: KeyRef
+  /** What the tokens were requested with. Not set when it is from before the wallet kept it. */
+  clientId?: string
   accessToken: string
   /** Of the access token. */
   expiresAt?: number
@@ -324,6 +328,8 @@ export type PendingRequest = { id: string; createdAt: number } & (
       view: OfferView
       /** The key of the DPoP proofs and the wallet attestation, which the authorization is bound to. */
       key: KeyRef
+      /** What the authorization was requested with. Not set when it is from before the wallet kept it. */
+      clientId?: string
       pkceCodeVerifier?: string
       redirectUri: string
     }

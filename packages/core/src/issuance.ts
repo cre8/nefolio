@@ -4,6 +4,7 @@ import {
   type CallbackContext,
   clientAuthenticationClientAttestationJwt,
   clientAuthenticationClientAttestationJwtDpop,
+  clientAuthenticationNone,
   Oauth2Client,
   Oauth2ClientErrorResponseError,
   preAuthorizedCodeGrantIdentifier,
@@ -53,6 +54,8 @@ type Received = { access: Access; notificationId?: string; credential?: StoredCr
 type Offer = Pick<OfferRequest, 'offer' | 'issuerMetadata' | 'view'>
 /** An access token, and how to prove that the wallet may use it. */
 type Access = { accessToken: string; dpop?: AccessToken['dpop'] }
+/** What the wallet is to an authorization server, from the first request for a credential to the last renewal. */
+type Instance = { instanceKey: KeyRef; clientId: string }
 /** A credential of an issuer, and how the wallet got to it. */
 type Target = { issuerMetadata: IssuerMetadataResult; issuerName?: string; configurationId: string }
 /** What the wallet has to keep to ask for the credential again. */
@@ -119,6 +122,8 @@ export class IssuanceFlow {
     client: Openid4vciClient
     callbacks: ReturnType<typeof createCallbacks>
     clientId: string
+    /** For what was started before the wallet kept the client ID with it. */
+    formerClientId: string
     crypto: WalletCrypto
     formats: CredentialFormats
     signer: Signer
@@ -299,7 +304,8 @@ export class IssuanceFlow {
 
   /** Receives the credentials of an offer with a pre-authorized code. */
   async approve(request: OfferRequest, txCode?: string): Promise<ReceivedCredentials> {
-    return this.receiveCredentials(request, await this.options.signer.createKey(), async (client, dpop) => {
+    const instance = { instanceKey: await this.options.signer.createKey(), clientId: this.options.clientId }
+    return this.receiveCredentials(request, instance, async (client, dpop) => {
       try {
         return await client.retrievePreAuthorizedCodeAccessTokenFromOffer({
           credentialOffer: request.offer,
@@ -348,7 +354,7 @@ export class IssuanceFlow {
     try {
       return await withErrorCode('issuer_error', 'The issuer did not accept the request', async () => {
         const authorizationServer = authorizationServerFor({ offer, issuerMetadata })
-        const client = await this.authenticatedClient(authorizationServer, key)
+        const client = await this.authenticatedClient(authorizationServer, { instanceKey: key, clientId })
         const { authorizationRequestUrl: url, pkce } = await client.createAuthorizationRequestUrlFromOffer({
           credentialOffer: offer,
           issuerMetadata,
@@ -368,6 +374,7 @@ export class IssuanceFlow {
             issuerMetadata,
             view,
             key,
+            clientId,
             pkceCodeVerifier: pkce?.codeVerifier,
             redirectUri,
           },
@@ -382,7 +389,7 @@ export class IssuanceFlow {
   /** Receives the credentials after the user signed in. `responseUrl` is where the issuer redirected the user to. */
   async complete(request: AuthorizationRequest, responseUrl: string): Promise<ReceivedCredentials> {
     const { offer, issuerMetadata, key, pkceCodeVerifier, redirectUri } = request
-    return this.receiveCredentials(request, key, (client, dpop) => {
+    return this.receiveCredentials(request, this.instanceOf({ ...request, instanceKey: key }), (client, dpop) => {
       const response = client.parseAndVerifyAuthorizationResponseRedirectUrl({
         url: responseUrl,
         authorizationServerMetadata: authorizationServerFor(request) as AuthorizationServerMetadata,
@@ -405,7 +412,7 @@ export class IssuanceFlow {
   /** The keys that no credential needs are deleted, also when it fails. */
   private async receiveCredentials(
     { offer, issuerMetadata, view }: Offer,
-    instanceKey: KeyRef,
+    { instanceKey, clientId }: Instance,
     retrieveToken: (
       client: Openid4vciClient,
       dpop: ReturnType<IssuanceFlow['dpopFor']>
@@ -426,7 +433,7 @@ export class IssuanceFlow {
     try {
       await withErrorCode('issuer_error', 'The credential could not be received', async () => {
         const authorizationServer = authorizationServerFor({ offer, issuerMetadata })
-        const client = await this.authenticatedClient(authorizationServer, instanceKey)
+        const client = await this.authenticatedClient(authorizationServer, { instanceKey, clientId })
         const token = await retrieveToken(client, this.dpopFor(authorizationServer, instanceKey))
         const { refresh_token: refreshToken } = token.accessTokenResponse
 
@@ -453,6 +460,7 @@ export class IssuanceFlow {
               issuer: view.issuer,
               credentialIdentifier: granted.credentialIdentifier,
               instanceKey,
+              clientId,
               authorizationServer: authorizationServer?.issuer,
               refreshToken,
             })
@@ -465,6 +473,7 @@ export class IssuanceFlow {
               authorizationServer: authorizationServer?.issuer,
               ...granted,
               instanceKey,
+              clientId,
             }),
           }
           credentials.push(response.credential)
@@ -565,7 +574,8 @@ export class IssuanceFlow {
     if ((await storage.listDeferred()).some(({ renews }) => renews === id)) {
       throw new WalletError('issuer_error', 'The issuer is still preparing the new credential')
     }
-    const { configurationId, instanceKey, authorizationServer } = refresh
+    const { configurationId, authorizationServer } = refresh
+    const { instanceKey, clientId } = this.instanceOf(refresh)
 
     const issuerMetadata = await withErrorCode('issuer_error', 'The issuer could not be reached', () =>
       client.resolveIssuerMetadata(credential.credentialIssuer)
@@ -616,6 +626,7 @@ export class IssuanceFlow {
           issuer: { identifier: credential.credentialIssuer, name: issuerName, trust },
           credentialIdentifier,
           instanceKey,
+          clientId,
           authorizationServer,
           refreshToken,
           renews: id,
@@ -625,7 +636,7 @@ export class IssuanceFlow {
       }
       const renewed = await this.replace(id, issuerMetadata, response, {
         ...issued,
-        refresh: { ...refresh, credentialIdentifier, token: refreshToken },
+        refresh: { ...refresh, clientId, credentialIdentifier, token: refreshToken },
       })
       if (!renewed) throw new WalletError('request_not_found', 'The credential was deleted')
       return renewed
@@ -687,7 +698,7 @@ export class IssuanceFlow {
 
   private async checkWithLease(deferred: DeferredCredential): Promise<DeferredResult> {
     const { client, storage } = this.options
-    const { id, configurationId, instanceKey, keys, renews, authorizationServer } = deferred
+    const { id, configurationId, keys, renews, authorizationServer } = deferred
     const postpone = async (nextCheckAt: number, error?: unknown): Promise<DeferredResult> => {
       const current = (await storage.listDeferred()).find((other) => other.id === id)
       if (current) await storage.saveDeferred({ ...current, nextCheckAt })
@@ -727,7 +738,7 @@ export class IssuanceFlow {
       authorizationServer,
       configurationId,
       credentialIdentifier,
-      instanceKey,
+      ...this.instanceOf(deferred),
     })
     if (!(await storage.listDeferred()).some((other) => other.id === id)) {
       await this.notify(issuerMetadata, [received], new Set(), DELETED_BY_USER, 'credential_deleted')
@@ -750,7 +761,8 @@ export class IssuanceFlow {
       this.withGrant(instanceKey, async () => {
         // The renewal of another credential of the same offer can have replaced it
         const token = (await find())?.refreshToken ?? previous
-        const response = await this.refreshAccessToken({ token, authorizationServer, instanceKey }, issuerMetadata)
+        const grant = { token, authorizationServer, ...this.instanceOf(deferred) }
+        const response = await this.refreshAccessToken(grant, issuerMetadata)
         ;({ accessToken, dpop } = accessOf(response))
         refreshToken = response.accessTokenResponse.refresh_token ?? token
         const current = await find()
@@ -783,7 +795,7 @@ export class IssuanceFlow {
 
   /** The issuer can replace the refresh token with a new one, which is then saved wherever the previous one was. */
   private async refreshAccessToken(
-    grant: Pick<RefreshGrant, 'token' | 'authorizationServer' | 'instanceKey'>,
+    grant: Pick<RefreshGrant, 'token' | 'authorizationServer' | 'instanceKey' | 'clientId'>,
     issuerMetadata: IssuerMetadataResult
   ): Promise<AccessToken> {
     const { storage } = this.options
@@ -805,17 +817,14 @@ export class IssuanceFlow {
   }
 
   private requestAccessToken(
-    {
-      token,
-      authorizationServer: issuer,
-      instanceKey,
-    }: Pick<RefreshGrant, 'token' | 'authorizationServer' | 'instanceKey'>,
+    grant: Pick<RefreshGrant, 'token' | 'authorizationServer' | 'instanceKey' | 'clientId'>,
     { authorizationServers }: IssuerMetadataResult
   ): Promise<AccessToken> {
+    const { token, authorizationServer: issuer, instanceKey } = grant
     return withErrorCode('issuer_error', 'The issuer did not give access again', async () => {
       const authorizationServer = authorizationServers.find((server) => server.issuer === issuer)
       if (!authorizationServer) throw new Error(`The issuer no longer uses the authorization server '${issuer}'`)
-      const callbacks = await this.authenticatedCallbacks(authorizationServer, instanceKey)
+      const callbacks = await this.authenticatedCallbacks(authorizationServer, this.instanceOf(grant))
       try {
         const response = await new Oauth2Client({ callbacks }).retrieveRefreshTokenAccessToken({
           authorizationServerMetadata: authorizationServer,
@@ -892,18 +901,24 @@ export class IssuanceFlow {
     return WALLET_ATTESTATION_METHODS.find((method) => supported?.includes(method))
   }
 
+  /** The user can have changed the client ID since, but what the issuer gave the wallet is bound to the one from then. */
+  private instanceOf({ instanceKey, clientId }: { instanceKey: KeyRef; clientId?: string }): Instance {
+    return { instanceKey, clientId: clientId ?? this.options.formerClientId }
+  }
+
   private async authenticatedClient(
     ...options: Parameters<IssuanceFlow['authenticatedCallbacks']>
   ): Promise<Openid4vciClient> {
     return new Openid4vciClient({ callbacks: await this.authenticatedCallbacks(...options) })
   }
 
-  /** They send a wallet attestation, when the authorization server supports it. */
+  /** They send the client ID, or a wallet attestation with it when the authorization server supports that. */
   private async authenticatedCallbacks(
     authorizationServer: AuthorizationServerMetadata | undefined,
-    instanceKey: KeyRef
+    { instanceKey, clientId }: Instance
   ): Promise<ReturnType<typeof createCallbacks>> {
-    const { callbacks, clientId, provider } = this.options
+    const { provider } = this.options
+    const callbacks = { ...this.options.callbacks, clientAuthentication: clientAuthenticationNone({ clientId }) }
     const method = this.walletAttestationMethod(authorizationServer)
     if (!provider || !authorizationServer || !method) return callbacks
 
@@ -1157,9 +1172,10 @@ function refreshGrant(
     authorizationServer?: string
   }
 ): RefreshGrant | undefined {
-  const { refreshToken: token, authorizationServer, configurationId, credentialIdentifier, instanceKey } = options
+  const { refreshToken: token, authorizationServer, ...grant } = options
   if (!token || !authorizationServer) return undefined
-  return { token, authorizationServer, configurationId, credentialIdentifier, instanceKey }
+  const { configurationId, credentialIdentifier, instanceKey, clientId } = grant
+  return { token, authorizationServer, configurationId, credentialIdentifier, instanceKey, clientId }
 }
 
 const pickDecrypt = (encryption: Awaited<ReturnType<typeof responseEncryption>>) =>

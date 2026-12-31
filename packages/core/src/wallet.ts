@@ -38,6 +38,8 @@ import type {
 } from './types.ts'
 import { createStatusReader } from './validity.ts'
 
+export const DEFAULT_CLIENT_ID = 'nefolio'
+
 const MINUTE_MS = 60 * 1000
 /** Signing in at an issuer can take a while, for example with an eID card. */
 const REQUEST_LIFETIME_MS = { offer: 10 * MINUTE_MS, presentation: 10 * MINUTE_MS, authorization: 60 * MINUTE_MS }
@@ -54,8 +56,10 @@ export interface WalletOptions {
   requireTrustedVerifiers?: boolean
   /** Without it the wallet can't use issuers that require an attestation. */
   provider?: WalletProvider
-  /** The `client_id` of the wallet at authorization servers. */
+  /** The `client_id` of the wallet at authorization servers. What was started with another one goes on with that. */
   clientId?: string
+  /** The one that was used before the wallet kept it with what it receives. By default `clientId`. */
+  formerClientId?: string
   /**
    * Where issuers return the user to after they signed in. The client passes the whole URL to `completeAuthorization`.
    * Without it the wallet only supports offers with a pre-authorized code.
@@ -65,6 +69,8 @@ export interface WalletOptions {
   statusLists?: TrustListCache
   /** Keeps what the wallet exchanged with the parties, so that a developer can see why something failed. */
   log?: ProtocolLog
+  /** What to say in the log about how this wallet is set up. It must not have secrets, as it is not redacted. */
+  setup?: string[]
 }
 
 /** What talks to issuers and verifiers. */
@@ -88,14 +94,14 @@ export class Wallet {
 
   constructor(options: WalletOptions) {
     const { storage, signer, crypto, fetch, provider, redirectUri } = options
-    const { trust = noTrustAnchors, clientId = 'nefolio' } = options
+    const { trust = noTrustAnchors, clientId = DEFAULT_CLIENT_ID, formerClientId = clientId } = options
 
     this.storage = storage
     this.signer = signer
     this.crypto = crypto
     this.fetch = fetch
     this.statusLists = options.statusLists
-    this.protocolLog = new FlowLog(options.log)
+    this.protocolLog = new FlowLog(options.log, options.setup)
     this.formats = createFormats({ crypto, fetch })
     this.createFlows = ({ crypto, fetch, onEncrypted }) => {
       const callbacks = createCallbacks({ signer, crypto, fetch, clientId })
@@ -106,6 +112,7 @@ export class Wallet {
           client: new Openid4vciClient({ callbacks }),
           callbacks,
           clientId,
+          formerClientId,
           crypto,
           formats,
           signer,
