@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "playwright test",
+    "screenshots": "playwright test --config playwright.docs.config.ts",
     "types:check": "tsc --noEmit"
   },
   "devDependencies": {
