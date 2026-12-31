@@ -62,6 +62,7 @@ export async function confirmPresentation(id: string, json: Required<Presentatio
   try {
     return await getPasskey(options)
   } catch (error) {
-    throw new Error('Nothing was shared, as you did not confirm it with your passkey.', { cause: error })
+    // Often not the choice of the user, such as when Android doesn't accept the app for the wallet
+    throw new Error(`Nothing was shared. ${(error as Error).message}`, { cause: error })
   }
 }

@@ -29,6 +29,8 @@ let parties: Awaited<ReturnType<typeof createTestParties>>
 
 beforeEach(async () => {
   native.storage.clear()
+  // The client of Better Auth remembers the session
+  vi.resetModules()
   const db = await openDatabase(':memory:')
   parties = await createTestParties({
     baseUrl: 'https://parties.example',
@@ -84,4 +86,17 @@ test('says why the passkey could not be used', async () => {
   const { signIn } = await import('./api.ts')
   native.passkey.get.mockRejectedValue({ error: 'NoCredentials', message: 'x' })
   await expect(signIn()).rejects.toThrow('no passkey for this wallet')
+})
+
+test('says why nothing was shared', async () => {
+  const { api, confirmPresentation, signUp } = await import('./api.ts')
+  await signUp('My phone')
+  const input = parties.createPresentationRequest().url
+  const { id } = (await (await api.requests.$post({ json: { input } })).json()) as { id: string }
+  const confirm = () => confirmPresentation(id, { selection: {}, choices: [] })
+
+  native.passkey.get.mockRejectedValue({ error: 'UserCancelled' })
+  await expect(confirm()).rejects.toThrow('Nothing was shared. You cancelled it.')
+  native.passkey.get.mockRejectedValue({ error: 'Native error', message: 'The incoming request cannot be validated' })
+  await expect(confirm()).rejects.toThrow('The incoming request cannot be validated')
 })
