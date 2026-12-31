@@ -62,9 +62,13 @@ prepares a new one.
 
 Read it at <https://docs.nefolio.eudi-wallet.dev>, or here:
 
+- [Using the wallet](docs/using.md): get a credential and share it
+- [Test your issuer](docs/test-issuer.md) and [your verifier](docs/test-verifier.md), step by step
+- [Troubleshooting](docs/troubleshooting.md): what the errors mean
 - [What the wallet supports](docs/features.md): what works and what is missing
 - [Deploy it to Cloudflare](docs/deploy.md): database, settings, encrypting the keys
 - [Run it with Docker](docs/docker.md): the wallet and its signer, on your own server
+- [Settings](docs/settings.md): all settings of a server, with their defaults
 - [Monitoring](docs/monitoring.md): errors in Sentry, what is sent and what is not
 - [Android app](docs/android.md): signing key, installation
 - [Browser extension](docs/browser-extension.md): installation, what it opens, limits

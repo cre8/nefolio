@@ -8,10 +8,20 @@ export default {
       type: 'category',
       label: 'Use the wallet',
       collapsed: false,
-      items: ['features', 'browser-extension', 'android', 'protocol-log'],
+      items: ['using', 'features', 'browser-extension', 'android'],
     },
-    { type: 'category', label: 'Test with it', collapsed: false, items: ['testing', 'protocols'] },
-    { type: 'category', label: 'Run your own', collapsed: false, items: ['docker', 'deploy', 'monitoring'] },
+    {
+      type: 'category',
+      label: 'Test with it',
+      collapsed: false,
+      items: ['test-issuer', 'test-verifier', 'troubleshooting', 'protocol-log', 'protocols', 'testing'],
+    },
+    {
+      type: 'category',
+      label: 'Run your own',
+      collapsed: false,
+      items: ['docker', 'deploy', 'settings', 'monitoring'],
+    },
     { type: 'category', label: 'Develop it', collapsed: false, items: ['architecture'] },
   ],
 } satisfies SidebarsConfig

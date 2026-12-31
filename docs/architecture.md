@@ -135,6 +135,9 @@ pnpm --dir apps/docs build   # fails for a broken link or anchor, as in CI
 
 - The pages are also read on GitHub, so use plain Markdown, and links to the file such as `docker.md#limits`.
 - Add a new page to `apps/docs/sidebars.ts`. `docs/README.md` is the start page.
+- `docs/images` has pictures of the wallet. After a change to its look, take them again with `pnpm build` and
+  `pnpm --filter @wallet/browser-tests screenshots`.
+- A new setting of the server goes to `docs/settings.md` too.
 - The page `/get` of the wallet links to some pages, so keep their names.
 
 ## Updates of dependencies

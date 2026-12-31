@@ -24,3 +24,8 @@
   --ifm-background-color: #0e1016;
   --ifm-background-surface-color: #191c25;
 }
+
+/* The explanations. A table that gets too wide scrolls, instead of having one word in each line */
+.markdown td:nth-child(3):last-child {
+  min-width: 18rem;
+}
