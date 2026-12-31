@@ -1,13 +1,14 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   describeLog,
   type FailedRequest,
-  LOG_HINT,
-  type LogPart,
+  hasFullLog,
   type LogStepView,
+  logHint,
   logIdOf,
   mistakeOf,
-  NO_LOG,
+  SHOW_FULL_LOG,
+  type StoredLogPart,
   unwrap,
 } from '@wallet/client'
 import { ChevronDown, CircleAlert, Download, ListTree, Trash2 } from 'lucide-react'
@@ -32,10 +33,19 @@ export function LogSheet(props: {
 }) {
   const { id, removable, onClose } = props
   const queryClient = useQueryClient()
+  const [full, setFull] = useState(false)
   const { data, error } = useQuery({
-    queryKey: ['protocol-log', id],
-    queryFn: () => unwrap(api['protocol-logs'][':id'].$get({ param: { id } })) as Promise<LogPart[]>,
+    queryKey: ['protocol-log', id, full],
+    queryFn: () =>
+      unwrap(api['protocol-logs'][':id'].$get({ param: { id }, query: { full: full ? 'true' : 'false' } })) as Promise<
+        StoredLogPart[]
+      >,
+    placeholderData: keepPreviousData,
+    // Secrets don't stay in memory once it is closed
+    gcTime: full ? 0 : undefined,
   })
+  // Also when it could not be loaded, to get back to the other one
+  const isFull = full || hasFullLog(data)
   const remove = useMutation({
     mutationFn: () => unwrap(api['protocol-logs'][':id'].$delete({ param: { id } })),
     onSuccess: async () => {
@@ -47,7 +57,18 @@ export function LogSheet(props: {
   return (
     <Sheet title="Protocol log" onClose={onClose} busy={remove.isPending}>
       <ErrorMessage error={error ?? remove.error} />
-      {data && <p className="text-muted text-sm">{data.length > 0 ? LOG_HINT : NO_LOG}</p>}
+      {data && <p className="text-muted text-sm">{logHint(data)}</p>}
+      {isFull && (
+        <label className="flex min-h-11 items-center gap-3">
+          <input
+            type="checkbox"
+            className="size-5 shrink-0 accent-action"
+            checked={full}
+            onChange={(event) => setFull(event.target.checked)}
+          />
+          {SHOW_FULL_LOG}
+        </label>
+      )}
       {data &&
         describeLog(data).map(({ title, time, setup, mistake, steps }, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: steps are only added at the end
@@ -75,7 +96,13 @@ export function LogSheet(props: {
       {data && data.length > 0 && (
         <LinkButton variant="secondary" href={`/api/protocol-logs/${encodeURIComponent(id)}/export`} download>
           <Download size={18} />
-          Export as JSON
+          {isFull ? 'Export without secrets and my data' : 'Export as JSON'}
+        </LinkButton>
+      )}
+      {isFull && (
+        <LinkButton variant="secondary" href={`/api/protocol-logs/${encodeURIComponent(id)}/export?full=true`} download>
+          <Download size={18} />
+          Export everything
         </LinkButton>
       )}
       {removable && (

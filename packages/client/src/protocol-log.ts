@@ -18,7 +18,32 @@ export const logIdOf = (error: Error | null): string | undefined => (error as { 
 
 export const hasLog = ({ type, createdAt }: HistoryEntry) => type !== 'deletion' && createdAt > Date.now() - LIFETIME_MS
 
-export const LOG_HINT = 'Tokens, codes and the values of your data are not in here.'
+/** As the API returns it. */
+export interface StoredLogPart extends LogPart {
+  /** Whether this part was also kept with all secrets and data, and whether `steps` has that. */
+  full?: 'available' | 'included'
+}
+
+export const LOG_HINT =
+  'Tokens, codes and the values of your data are not in here. The settings can also keep those for the next request, if this server allows it.'
+export const FULL_LOG_AVAILABLE = 'Tokens, codes and the values of your data are hidden.'
+export const FULL_LOG_HINT =
+  'This has tokens, codes, credentials and the values of your data. Only show it to someone who may see them.'
+export const FULL_LOG_PARTIAL = 'Some steps were not recorded in full, so in those they are still hidden.'
+export const SHOW_FULL_LOG = 'Show secrets and my data'
+
+/** What to say above a log. */
+export function logHint(parts: StoredLogPart[]): string {
+  if (parts.length === 0) return NO_LOG
+  if (parts.some(({ full }) => full === 'included')) {
+    return parts.every(({ full }) => full === 'included') ? FULL_LOG_HINT : `${FULL_LOG_HINT} ${FULL_LOG_PARTIAL}`
+  }
+  return hasFullLog(parts) ? FULL_LOG_AVAILABLE : LOG_HINT
+}
+
+/** Whether there is more to show than what is without secrets and data of the user. */
+export const hasFullLog = (parts: StoredLogPart[] = []) => parts.some(({ full }) => full !== undefined)
+
 export const NO_LOG = 'There is nothing in this log. The wallet deletes it after seven days.'
 
 const FAILURES: Record<LogFlow, string> = {
@@ -84,15 +109,25 @@ const wasRefused = (step: LogStep) => step.type === 'exchange' && (step.status =
 
 function describeStep(step: LogStep): Omit<LogStepView, 'failed'> {
   if (step.type === 'received') {
-    const { address, protocol, origin, data } = step
+    const { address, protocol, origin, data, decoded } = step
+    // The whole link of a full log is too long for a line
+    const short = decoded === undefined ? address : address?.split(/[?#]/)[0]
     return {
       title: 'Received by the wallet',
-      detail: [protocol, origin, address].filter(Boolean).join(' · '),
-      sections: sectionsOf({ Content: data }),
+      detail: [protocol, origin, short].filter(Boolean).join(' · '),
+      sections: sectionsOf({
+        Address: short === address ? undefined : address,
+        Content: data,
+        'Content, decoded': decoded,
+      }),
     }
   }
   if (step.type === 'returned') {
-    return { title: 'Returned to the website', detail: step.protocol, sections: sectionsOf({ Content: step.data }) }
+    return {
+      title: 'Returned to the website',
+      detail: step.protocol,
+      sections: sectionsOf({ Content: step.data, 'Content, decoded': step.decoded }),
+    }
   }
   if (step.type === 'error') {
     const [message = 'Something went wrong', ...causes] = step.messages
@@ -102,18 +137,21 @@ function describeStep(step: LogStep): Omit<LogStepView, 'failed'> {
       sections: sectionsOf({ 'Caused by': causes.join('\n\n') || undefined }),
     }
   }
-  const { method, url, query, status, duration, failure, request, response } = step
+  const { method, url, query, status, duration, failure, redirectedTo, request, response } = step
   const { host, pathname } = URL.canParse(url) ? new URL(url) : { host: '', pathname: url }
   return {
     title: `${method.toUpperCase()} ${decodePath(pathname)}`,
     detail: [host, status ?? failure ?? 'No response', `${duration} ms`].filter(Boolean).join(' · '),
     sections: sectionsOf({
       Address: url,
+      'Redirected to': redirectedTo,
       Query: query,
       'Request headers': request.headers,
       'Request body': request.body,
+      'Request, decoded': request.decoded,
       'Response headers': response?.headers,
       'Response body': response?.body,
+      'Response, decoded': response?.decoded,
     }),
   }
 }

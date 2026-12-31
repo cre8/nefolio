@@ -102,6 +102,8 @@ const zAddPasskey = zPasskeyName.extend({
 })
 /** For what the user confirms without anything else to send. */
 const zConfirmed = z.object({ confirmation: zConfirmation })
+/** With `true` it is the log with all secrets and data of the user, as far as that was kept. */
+const zLogQuery = z.object({ full: z.enum(['true', 'false']).optional() })
 const zSeen = z.object({ ids: z.array(z.string().min(1).max(100)).min(1).max(50) })
 /** What `PushSubscription.toJSON()` of a browser returns. */
 const zPushSubscription = z.object({
@@ -112,6 +114,13 @@ const zPushSubscription = z.object({
 /** Validates the body, and reports what is wrong with it in the format of the other errors. */
 const json = <Schema extends z.ZodType>(schema: Schema) =>
   validator('json', (value): z.output<Schema> => {
+    const result = schema.safeParse(value)
+    if (!result.success) throw new WalletError('invalid_request', z.prettifyError(result.error))
+    return result.data
+  })
+
+const query = <Schema extends z.ZodType>(schema: Schema) =>
+  validator('query', (value): z.output<Schema> => {
     const result = schema.safeParse(value)
     if (!result.success) throw new WalletError('invalid_request', z.prettifyError(result.error))
     return result.data
@@ -296,14 +305,23 @@ export function createApp(options: AppOptions) {
     })
     // Requests that failed before they got an entry in the history
     .get('/protocol-logs', async (c) => c.json(await c.var.protocolLog.listFailed()))
-    .get('/protocol-logs/:id', async (c) => c.json(await c.var.protocolLog.get(c.req.param('id'))))
-    // For a bug report. A link in the web app downloads it
-    .get('/protocol-logs/:id/export', async (c) => {
-      const log = await c.var.protocolLog.get(c.req.param('id'))
-      const content = { wallet: 'Nefolio', commit: options.commit, exportedAt: new Date().toISOString(), log }
+    .get('/protocol-logs/:id', query(zLogQuery), async (c) => {
+      const full = c.req.valid('query').full === 'true'
+      const log = await c.var.protocolLog.get(c.req.param('id'), { full })
+      return c.json(log, 200, { 'Cache-Control': 'no-store' })
+    })
+    // For a bug report. A link in the web app downloads it. Without `full` it never has secrets or data of the user
+    .get('/protocol-logs/:id/export', query(zLogQuery), async (c) => {
+      const full = c.req.valid('query').full === 'true'
+      const log = await c.var.protocolLog.get(c.req.param('id'), { full })
+      const warning = full
+        ? 'This has secrets and personal data. Only share it with someone who may see them.'
+        : undefined
+      const content = { wallet: 'Nefolio', commit: options.commit, exportedAt: new Date().toISOString(), warning, log }
       return c.body(JSON.stringify(content, null, 2), 200, {
         'Content-Type': 'application/json',
-        'Content-Disposition': 'attachment; filename="protocol-log.json"',
+        'Content-Disposition': `attachment; filename="protocol-log${full ? '-with-personal-data' : ''}.json"`,
+        'Cache-Control': 'no-store',
       })
     })
     .delete('/protocol-logs/:id', async (c) => {

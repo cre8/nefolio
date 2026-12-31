@@ -274,3 +274,40 @@ test('has no log for the address of an issuer that works', async () => {
   const error = await failureOf(wallet.receiveRequest('https://parties.example/nobody'))
   expect(logs.get(error.logId ?? '')).toMatchObject([{ flow: 'issuer' }])
 })
+
+test('keeps everything next to it when that is wanted, but no query of the storage and where a redirect led', async () => {
+  const all: LogStep[] = []
+  const { add } = log
+  log = {
+    ...log,
+    keepsAll: true,
+    add: async (id, part, options) => {
+      all.push(...(options?.full?.steps ?? []))
+      await add(id, part, options)
+    },
+  }
+  intercept = (request) => {
+    if (!request.url.includes('openid-credential-issuer')) return undefined
+    const response = Response.json({ secret: 'value' })
+    Object.defineProperties(response, { redirected: { value: true }, url: { value: 'https://b.example/' } })
+    return Promise.resolve(response)
+  }
+  const error = await failureOf(createWallet().receiveRequest(parties.createOffer()))
+  expect(all).toContainEqual(
+    expect.objectContaining({
+      redirectedTo: 'https://b.example/',
+      response: expect.objectContaining({ body: '{"secret":"value"}' }),
+    })
+  )
+  expect(JSON.stringify(stepsOf(error.logId))).not.toContain('b.example')
+
+  const failed = Object.assign(new Error('Failed query, params: private key'), {
+    ...{ query: 'insert', params: ['private key'], cause: new Error('The disk is full') },
+  })
+  all.length = 0
+  intercept = () => Promise.reject(failed)
+  await failureOf(createWallet().receiveRequest(parties.createOffer()))
+  expect(JSON.stringify(all)).toContain('A query of the database failed')
+  expect(JSON.stringify(all.at(-1))).toContain('The disk is full')
+  expect(JSON.stringify(all.filter(({ type }) => type === 'exchange'))).not.toContain('private key')
+})

@@ -475,3 +475,10 @@ test('are deleted with the user', async () => {
 test('have presets that are valid', () => {
   for (const { change } of PRESETS) expect(checkSettings(change)).toEqual(change)
 })
+
+test('turns off the full log when an app resets the settings that does not know it', async () => {
+  await change('alice', { fullLog: true, clientId: 'mine' })
+  expect((await change('alice', { clientId: null })).own).toEqual({ fullLog: true })
+  const older = { trustLists: null, requireTrustedVerifiers: null, clientId: null, catalogs: null }
+  expect((await change('alice', older)).own).toEqual({})
+})

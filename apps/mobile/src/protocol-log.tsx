@@ -1,13 +1,13 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   describeLog,
   type FailedRequest,
-  LOG_HINT,
-  type LogPart,
+  hasFullLog,
   type LogStepView,
+  logHint,
   logIdOf,
   mistakeOf,
-  NO_LOG,
+  type StoredLogPart,
   unwrap,
 } from '@wallet/client'
 import ChevronDown from 'lucide-react-native/icons/chevron-down'
@@ -20,6 +20,7 @@ import { useState } from 'react'
 import { Platform, Pressable, Share, StyleSheet, View } from 'react-native'
 import { api } from './api.ts'
 import { MistakeOutcome } from './mistake.tsx'
+import { Options } from './options.tsx'
 import { useColors } from './theme.ts'
 import { Button, ErrorMessage, Panel, Row, Sheet, SheetContext, Text } from './ui.tsx'
 
@@ -33,8 +34,11 @@ export const useFailedRequests = () =>
     queryFn: () => unwrap(api['protocol-logs'].$get()) as Promise<FailedRequest[]>,
   })
 
-async function share(id: string): Promise<void> {
-  const response = await api['protocol-logs'][':id'].export.$get({ param: { id } })
+async function share(id: string, full: boolean): Promise<void> {
+  const response = await api['protocol-logs'][':id'].export.$get({
+    param: { id },
+    query: { full: full ? 'true' : 'false' },
+  })
   if (!response.ok) throw new Error('The log could not be loaded')
   const message = await response.text()
   if (message.length > MAX_SHARED)
@@ -51,11 +55,20 @@ export function LogSheet(props: {
 }) {
   const { id, removable, onClose } = props
   const queryClient = useQueryClient()
+  const [full, setFull] = useState(false)
   const { data, error } = useQuery({
-    queryKey: ['protocol-log', id],
-    queryFn: () => unwrap(api['protocol-logs'][':id'].$get({ param: { id } })) as Promise<LogPart[]>,
+    queryKey: ['protocol-log', id, full],
+    queryFn: () =>
+      unwrap(api['protocol-logs'][':id'].$get({ param: { id }, query: { full: full ? 'true' : 'false' } })) as Promise<
+        StoredLogPart[]
+      >,
+    placeholderData: keepPreviousData,
+    // Secrets don't stay in memory once it is closed
+    gcTime: full ? 0 : undefined,
   })
-  const exported = useMutation({ mutationFn: () => share(id) })
+  // Also when it could not be loaded, to get back to the other one
+  const isFull = full || hasFullLog(data)
+  const exported = useMutation({ mutationFn: (full: boolean) => share(id, full) })
   const remove = useMutation({
     mutationFn: () => unwrap(api['protocol-logs'][':id'].$delete({ param: { id } })),
     onSuccess: async () => {
@@ -71,8 +84,19 @@ export function LogSheet(props: {
         <ErrorMessage error={error ?? remove.error ?? exported.error} />
         {data && (
           <Text size="sm" color="muted">
-            {data.length > 0 ? LOG_HINT : NO_LOG}
+            {logHint(data)}
           </Text>
+        )}
+        {isFull && (
+          <Options
+            label="Show"
+            options={[
+              { value: false, label: 'Without secrets and my data' },
+              { value: true, label: 'Everything' },
+            ]}
+            values={[full]}
+            onChange={setFull}
+          />
         )}
         {data &&
           describeLog(data).map(({ title, time, setup, mistake, steps }, index) => (
@@ -98,8 +122,25 @@ export function LogSheet(props: {
           ))}
         {data && data.length > 0 && (
           <Row>
-            <Button variant="secondary" icon={Share2} onPress={() => exported.mutate()} disabled={exported.isPending}>
-              Share as JSON
+            <Button
+              variant="secondary"
+              icon={Share2}
+              onPress={() => exported.mutate(false)}
+              disabled={exported.isPending}
+            >
+              {isFull ? 'Share without secrets and my data' : 'Share as JSON'}
+            </Button>
+          </Row>
+        )}
+        {isFull && (
+          <Row>
+            <Button
+              variant="secondary"
+              icon={Share2}
+              onPress={() => exported.mutate(true)}
+              disabled={exported.isPending}
+            >
+              Share everything
             </Button>
           </Row>
         )}

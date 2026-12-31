@@ -81,3 +81,36 @@ test('sets up the wallet for the public test services with one tap', async ({ pa
   await expect(setting(page, 'Trust lists')).toContainText('Only 6 of your own')
   await expect(setting(page, 'Verifiers that are not trusted')).toContainText('Refused')
 })
+
+test('keeps everything in the protocol log when asked to, and can still export it without that', async ({ page }) => {
+  await openTab(page, 'Settings')
+  await expect(setting(page, 'Protocol log')).toContainText('Without secrets and your data')
+  await change(page, 'Protocol log', 'Everything')
+  await expect(setting(page, 'Protocol log')).toContainText('Everything')
+  await openTab(page, 'Overview')
+  await receive(page)
+
+  await openTab(page, 'Activity')
+  await page.getByRole('main').getByRole('button').first().click()
+  await page.getByRole('button', { name: 'Protocol log' }).click()
+  const log = sheet(page, 'Protocol log')
+  await expect(log.getByText('Tokens, codes and the values of your data are hidden.')).toBeVisible()
+  await expect(log.getByText('Erika')).toHaveCount(0)
+  await log.getByRole('checkbox', { name: 'Show secrets and my data' }).check()
+  await expect(log.getByText('This has tokens, codes, credentials')).toBeVisible()
+  await expect(log.getByText('Erika').first()).toBeAttached()
+
+  const exported = async (name: string) => {
+    const [download] = await Promise.all([page.waitForEvent('download'), log.getByRole('link', { name }).click()])
+    const chunks: Buffer[] = []
+    for await (const chunk of await download.createReadStream()) chunks.push(chunk as Buffer)
+    return { file: download.suggestedFilename(), content: Buffer.concat(chunks).toString() }
+  }
+  const clean = await exported('Export without secrets and my data')
+  expect(clean.file).toBe('protocol-log.json')
+  expect(clean.content).toContain('[hidden]')
+  expect(clean.content).not.toContain('Erika')
+  const full = await exported('Export everything')
+  expect(full.file).toBe('protocol-log-with-personal-data.json')
+  expect(full.content).toContain('Erika')
+})

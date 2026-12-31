@@ -1,6 +1,6 @@
 import type { HistoryEntry, LogPart, LogStep } from '@wallet/core'
 import { expect, test } from 'vitest'
-import { describeLog, type FailedRequest, hasLog, logIdOf, mergeActivity } from './protocol-log.ts'
+import { describeLog, type FailedRequest, hasFullLog, hasLog, logHint, logIdOf, mergeActivity } from './protocol-log.ts'
 import { unwrap } from './unwrap.ts'
 
 const exchange = (path: string, status?: number): LogStep => ({
@@ -69,4 +69,40 @@ test('says which settings the user had changed', () => {
   const [usual, changed] = describeLog([part([]), { ...part([]), setup: ['No trust lists', 'Client ID mine'] }])
   expect(usual?.setup).toBeUndefined()
   expect(changed?.setup).toBe('Your settings: No trust lists · Client ID mine')
+})
+
+test('says whether a log has secrets, and whether there is more to show', () => {
+  const [usual, available, included] = [part([]), 'available', 'included'].map((full) =>
+    typeof full === 'string' ? { ...part([]), full: full as 'available' | 'included' } : full
+  ) as [LogPart, LogPart, LogPart]
+  expect([hasFullLog(undefined), hasFullLog([usual]), hasFullLog([usual, available])]).toEqual([false, false, true])
+  expect(logHint([])).toContain('nothing in this log')
+  expect(logHint([usual])).toContain('are not in here')
+  expect(logHint([usual, available])).toContain('are hidden')
+  expect(logHint([included])).toMatch(/^This has tokens.*may see them\.$/)
+  expect(logHint([usual, included])).toContain('Some steps were not recorded in full')
+})
+
+test('shows what was sent next to what is in it, and only the start of a long link', () => {
+  const [group] = describeLog([
+    part([
+      { type: 'received', at: 1, address: 'openid4vp://?request=eyJ', decoded: { request: { $type: 'JWT' } } },
+      {
+        ...{ type: 'exchange', at: 1, duration: 1, method: 'POST', url: 'https://a.example/token', status: 200 },
+        request: { headers: {}, body: 'code=abc', decoded: { body: { code: 'abc' } } },
+        response: { headers: {}, body: '{}' },
+      },
+    ]),
+  ])
+  expect(group?.steps).toMatchObject([
+    { detail: 'openid4vp://', sections: [{ title: 'Address' }, { title: 'Content, decoded' }] },
+    {
+      sections: [
+        { title: 'Address' },
+        { title: 'Request body', content: 'code=abc' },
+        { title: 'Request, decoded' },
+        { title: 'Response body' },
+      ],
+    },
+  ])
 })

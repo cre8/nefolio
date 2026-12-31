@@ -65,8 +65,8 @@ export function createUserWallets(options: UserWalletOptions): UserWallets {
     async open(userId, { fetch = options.fetch } = {}) {
       const signer = signers(userId)
       const { storage } = createStores(db, userId, vault, deleteKey, { cleanUp })
-      const protocolLog = createProtocolLog(db, userId)
       const setup = await setupOf(userId)
+      const protocolLog = createProtocolLog(db, userId, { vault, keepsAll: setup.fullLog })
       const wallet = new Wallet({
         storage,
         signer: signer.signer,

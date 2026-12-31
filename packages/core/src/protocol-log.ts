@@ -1,6 +1,7 @@
 import { type ValidationIssue, validationErrorMessage } from '@owf/identity-common'
 import type { WalletFetch } from './callbacks.ts'
 import { WalletError } from './error.ts'
+import { captureHeaders, createFullLog, type FullLog } from './full-log.ts'
 import type { MistakeResult } from './mistakes.ts'
 import { body, createRedactor, describeData, describeHeaders, describeIsoMdocResponse } from './protocol-fields.ts'
 import { fit, id as identifier, isObject, type LogValue, party, type Redactor, splitUrl, text } from './redactor.ts'
@@ -8,11 +9,13 @@ import type { DcApiIssuanceResponse, DcApiRequest, DcApiResponse, WalletCrypto }
 
 export type { LogValue }
 
-/** Something with headers, that was sent or received. Everything in it is redacted. */
+/** Something with headers, that was sent or received. Everything in it is redacted, unless it is from a `FullLog`. */
 export interface LogMessage {
   headers: Record<string, LogValue>
   /** Decoded: what was a JWT is an object with a `$type`. */
   body?: LogValue
+  /** Only of a `FullLog`, where `body` is what was sent: what is in the encoded parts of the headers and the body. */
+  decoded?: LogValue
 }
 
 /** What the client passed to the wallet: a link, or the request of a website. */
@@ -23,6 +26,8 @@ interface ReceivedStep {
   protocol?: string
   origin?: string
   data?: LogValue
+  /** As in `LogMessage`. */
+  decoded?: LogValue
 }
 
 interface ExchangeStep {
@@ -39,6 +44,8 @@ interface ExchangeStep {
   response?: LogMessage
   /** Why there was no response. */
   failure?: string
+  /** Only of a `FullLog`: where the response is from, when `fetch` followed a redirect. */
+  redirectedTo?: string
 }
 
 /** What the client has to pass on to the website. */
@@ -47,6 +54,8 @@ interface ReturnedStep {
   at: number
   protocol: string
   data: LogValue
+  /** As in `LogMessage`. */
+  decoded?: LogValue
 }
 
 /** Why it failed, with what caused that. */
@@ -78,11 +87,13 @@ export interface LogPart {
 
 /**
  * Where to keep what the wallet exchanged with issuers and verifiers, by the id of the request, which is also that of its
- * history entry. What it gets has no secrets and no values of claims.
+ * history entry. A `LogPart` has no secrets and no values of claims.
  */
 export interface ProtocolLog {
+  /** Whether the user wants to keep everything. Only then `add` gets `full`, which has secrets and data of the user. */
+  readonly keepsAll?: boolean
   /** `replace` is for an action that is tried again and again: only the last time counts. */
-  add(id: string, part: LogPart, options?: { replace?: boolean }): Promise<void>
+  add(id: string, part: LogPart, options?: { replace?: boolean; full?: FullLog }): Promise<void>
   /** Also adds everything in a log to another one. */
   copy(from: string, to: string): Promise<void>
   delete(id: string): Promise<void>
@@ -175,6 +186,29 @@ export class Recorder {
     describe()
     const steps = describe()
     return { steps: limit(steps), party: partyOf(steps) }
+  }
+
+  /** The same as it was, with all secrets and data of the user. */
+  async capture({ received, returned, error }: Parameters<Recorder['describe']>[0]): Promise<FullLog | undefined> {
+    const contents = await Promise.all(this.exchanges.map(({ content }) => content && withTimeout(content)))
+    const steps = this.exchanges.map((exchange, index) => captureExchange(exchange, contents[index]))
+    if (received) {
+      const at = this.exchanges[0]?.at ?? Date.now()
+      const { protocol, origin, data } = 'protocol' in received ? received : {}
+      steps.unshift({
+        ...{ type: 'received', at },
+        ...('input' in received ? { address: received.input } : { protocol, origin, data: data as LogValue }),
+      })
+    }
+    if (returned) {
+      const { protocol, data } = returned
+      steps.push({ type: 'returned', at: Date.now(), protocol, data: data as LogValue })
+    }
+    if (error !== undefined) {
+      const code = error instanceof WalletError ? error.code : undefined
+      steps.push({ type: 'error', at: Date.now(), code, messages: allMessagesOf(error) })
+    }
+    return createFullLog(steps, this.plaintexts)
   }
 
   private steps(
@@ -282,6 +316,35 @@ function describeExchange(
   }
 }
 
+function captureExchange(
+  { at, duration, url, init, response, failure }: Exchange,
+  content: string | undefined
+): LogStep {
+  const sent = init?.body
+  const headers = captureHeaders(new Headers(init?.headers))
+  // As `fetch` does it
+  if (sent instanceof URLSearchParams) headers['content-type'] ??= 'application/x-www-form-urlencoded;charset=UTF-8'
+  return {
+    ...{ type: 'exchange', at, duration, method: init?.method ?? 'GET', url },
+    request: {
+      headers,
+      ...(sent !== undefined &&
+        sent !== null && {
+          body: typeof sent === 'string' || sent instanceof URLSearchParams ? String(sent) : '[not a text]',
+        }),
+    },
+    ...(response && {
+      status: response.status,
+      ...(response.redirected && { redirectedTo: response.url }),
+      response: {
+        headers: captureHeaders(response.headers),
+        ...(content !== '' && { body: content ?? '[left out, as it is too large or could not be read]' }),
+      },
+    }),
+    ...(failure !== undefined && { failure: allMessagesOf(failure).join(': ') }),
+  }
+}
+
 function describeReceived(received: Received, at: number, redactor: Redactor): LogStep {
   if ('protocol' in received) {
     const { protocol, data, origin } = received
@@ -313,6 +376,26 @@ function messagesOf(error: unknown, redactor: Redactor): string[] {
     if (message && !messages.at(-1)?.endsWith(message)) messages.push(message)
     const invalid = invalidResponseOf(current)
     if (invalid) messages.push(String(text(invalid, redactor)))
+    current = current instanceof Error ? current.cause : undefined
+  }
+  return messages
+}
+
+/** The same with all that is in them. But a failed query of the storage has what was to be saved, such as a new key. */
+function allMessagesOf(error: unknown): string[] {
+  const messages: string[] = []
+  let current = error
+  for (let count = 0; count < MAX_CAUSES && current !== undefined && current !== null; count++) {
+    const isQuery = current instanceof Error && 'query' in current && 'params' in current
+    messages.push(
+      isQuery
+        ? 'A query of the database failed'
+        : current instanceof Error
+          ? current.message || current.name
+          : String(current)
+    )
+    const invalid = invalidResponseOf(current)
+    if (invalid) messages.push(invalid)
     current = current instanceof Error ? current.cause : undefined
   }
   return messages
@@ -413,11 +496,14 @@ export class FlowLog {
       const id = typeof options.id === 'string' ? options.id : options.id(result)
       const saved = await this.quietly(async (log) => {
         const returned = result === undefined ? undefined : options.returned?.(result)
-        const { steps, party } = await recorder.describe({ received: options.received, returned, error })
+        const happened = { received: options.received, returned, error }
+        const { steps, party } = await recorder.describe(happened)
+        // The other one is still worth to have without it
+        const full = log.keepsAll ? await recorder.capture(happened).catch(() => undefined) : undefined
         const { flow, action, mistakeOf } = options
         const mistake = error instanceof WalletError ? error.mistake : result && mistakeOf?.(result)
         const part = { createdAt, flow, action, party, setup: this.setup, ...(mistake && { mistake }), steps }
-        await log.add(id, part, { replace: options.replace })
+        await log.add(id, part, { replace: options.replace, ...(full && { full }) })
       })
       return saved ? id : undefined
     }

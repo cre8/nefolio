@@ -1,0 +1,1 @@
+ALTER TABLE `protocol_log` ADD `full` text;

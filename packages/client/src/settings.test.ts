@@ -34,12 +34,14 @@ test('says what is used, and whose it is', () => {
     'You decide · as on the server',
     'nefolio · as on the server',
     'None',
+    'Without secrets and your data',
   ])
   expect(details({ trustLists, requireTrustedVerifiers: true, clientId: 'mine' })).toEqual([
     'Only 2 of your own',
     'Refused · your setting',
     'mine · your setting',
     'None',
+    'Without secrets and your data',
   ])
   expect(describeSetting(view({ trustLists: { ...trustLists, mode: 'add' } }), 'trustLists').detail).toBe(
     '1 of the server, and 2 of your own'
@@ -55,6 +57,7 @@ test.each<[SettingName, SettingsView['own']]>([
   ['requireTrustedVerifiers', { requireTrustedVerifiers: true }],
   ['requireTrustedVerifiers', { requireTrustedVerifiers: false }],
   ['clientId', { clientId: 'mine' }],
+  ['fullLog', { fullLog: true }],
 ])('keeps %s when it is saved without a change (%j)', (name, own) => {
   const { choice, text } = settingForm(view(own), name)
   expect(settingChange(name, choice, text)).toEqual(own)

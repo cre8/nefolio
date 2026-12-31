@@ -376,7 +376,7 @@ What is not checked:
 ## Settings of a wallet
 
 `TRUST_LISTS`, `REQUIRE_TRUSTED_VERIFIERS`, `CLIENT_ID` and `CATALOGS` are the defaults of the server. Under **Settings → Setup
-for your tests**, each user can change them for their own wallet: use other trust lists and catalogs in addition to those of
+for your tests**, each user can change them for their own wallet, and let the [protocol log](protocol-log.md#everything-as-it-was) keep everything: use other trust lists and catalogs in addition to those of
 the server or in place of them, refuse verifiers that are not trusted or not, and choose a client ID. What is not changed
 follows the server. A request and its [protocol log](protocol-log.md) say what was changed.
 
@@ -393,6 +393,8 @@ clear. Whether a list can be loaded shows right after that in the settings, as i
 - **A change needs no confirmation with the passkey.** Someone with a stolen session could make their verifier look trusted.
   But they can already see the claims in the wallet, and sharing a credential still needs your passkey. You would see that the
   verifier is on _your own_ trust list, and that your own settings are used.
+- **With the full protocol log a session can read more**: also tokens and whole credentials, of what is exchanged after it is turned
+  on. They can't be used without the keys of the wallet when they are bound to them, but one without such a binding can.
 
 The [wallet attestation](#attestations) contains the client ID, so with your own the server attests a wallet with that name.
 
