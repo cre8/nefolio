@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  checkedStatus,
   displayOf,
   FORMAT_NAMES,
   type Problem,
@@ -13,7 +14,7 @@ import { ChevronDown, RefreshCw, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from './api.ts'
 import { StoredCredentialCard } from './credential-card.tsx'
-import { useCredentialList } from './credential-list.ts'
+import { refreshWallet, useCredentialList } from './credential-list.ts'
 import { CredentialUses } from './history.tsx'
 import { RequestError } from './protocol-log.tsx'
 import { Button, Claims, ErrorMessage, Panel, ProblemMessage, Sheet, UnboundMessage } from './ui.tsx'
@@ -60,7 +61,7 @@ function useAutomaticRenewal(credentials: CredentialView[] = []) {
           console.warn('Not renewed:', error)
         )
       }
-      await queryClient.invalidateQueries({ queryKey: ['credentials'] })
+      await refreshWallet(queryClient)
     }
     renew()
   }, [credentials, queryClient])
@@ -116,13 +117,13 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
     mutationFn: () => unwrap(api.credentials[':id'].$delete({ param: { id: credential.id } })),
     onSuccess: () => {
       onClose()
-      return queryClient.invalidateQueries({ queryKey: ['credentials'] })
+      return refreshWallet(queryClient)
     },
   })
 
   const renew = useMutation({
     mutationFn: () => unwrap(api.credentials[':id'].renew.$post({ param: { id: credential.id } })),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['credentials'] }),
+    onSettled: () => refreshWallet(queryClient),
   })
 
   // The server keeps the lists of the issuers for some minutes, which is long for someone who tests them. The overview
@@ -131,9 +132,9 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
   const checkStatus = useMutation({
     mutationFn: async () => {
       const response = await unwrap(api.credentials[':id'].status.check.$post({ param: { id: credential.id } }))
-      return (response as { status: CredentialStatus | null }).status
+      return { status: (response as { status: CredentialStatus | null }).status, at: Date.now() }
     },
-    onSuccess: (status) => {
+    onSuccess: ({ status }) => {
       // What is known from before still counts when the list can't be read now
       if (!status || status === 'unknown') return
       queryClient.setQueryData<Record<string, CredentialStatus>>(STATUSES_KEY, (all) => ({
@@ -142,7 +143,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
       }))
     },
   })
-  const status = checkStatus.data === 'unknown' ? 'unknown' : statuses[credential.id]
+  const status = checkStatus.data?.status === 'unknown' ? 'unknown' : statuses[credential.id]
 
   return (
     <Sheet
@@ -152,6 +153,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
       footer={
         confirming && (
           <div className="space-y-3">
+            <RequestError error={remove.error} />
             <p className="text-center font-medium">Delete this credential? You can't undo this.</p>
             <div className="flex gap-3">
               <Button variant="secondary" onClick={() => setConfirming(false)} disabled={remove.isPending}>
@@ -169,7 +171,6 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
       {description && <p className="text-muted">{description}</p>}
       <ProblemMessage problem={problem} />
       <UnboundMessage unbound={credential.unbound} />
-      <RequestError error={remove.error ?? renew.error ?? checkStatus.error} />
       <Panel>
         <Claims format={credential.format} claims={credential.claims} labels={credential.claimLabels} />
       </Panel>
@@ -203,7 +204,12 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
             ))}
           </dl>
           {status && (
-            <div className="mt-4">
+            <div className="mt-4 space-y-3">
+              {/* Next to the button, as the top of the sheet can be out of sight here */}
+              <RequestError error={checkStatus.error} />
+              <p role="status" className={checkStatus.data ? 'text-sm' : 'sr-only'}>
+                {checkedStatus(checkStatus.data)}
+              </p>
               <Button variant="secondary" onClick={() => checkStatus.mutate()} disabled={checkStatus.isPending}>
                 {checkStatus.isPending ? 'Checking…' : 'Check the status now'}
               </Button>
@@ -214,6 +220,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
           </pre>
         </details>
       </Panel>
+      <RequestError error={renew.error} />
       {!confirming && credential.renewable && (
         <Button variant="secondary" onClick={() => renew.mutate()} disabled={renew.isPending}>
           <RefreshCw size={18} className={renew.isPending ? 'animate-spin' : ''} />

@@ -9,8 +9,16 @@ import { describeClaims, offered, presented, stored } from './history.ts'
 import { type DeferredResult, ISSUANCE_PROTOCOL, IssuanceFlow, type ReceivedCredentials } from './issuance.ts'
 import { fetchCheckedImage, fetchImage } from './limited-fetch.ts'
 import { MdocFormat } from './mdoc.ts'
+import {
+  checkMistake,
+  type IssuanceMistake,
+  type Mistake,
+  type MistakeResult,
+  presentationMistakes,
+} from './mistakes.ts'
 import { isUnbound, PresentationFlow, type PresentationSelection, selectedOptions, userClaims } from './presentation.ts'
 import { FlowLog, type LogFlow, type Parties, type ProtocolLog, type RecordOptions } from './protocol-log.ts'
+import { needsRenewal } from './renewal.ts'
 import { SdJwtVcFormat } from './sd-jwt-vc.ts'
 import { noTrustAnchors } from './trust.ts'
 import type { TrustListCache } from './trust-lists.ts'
@@ -36,11 +44,17 @@ import type {
   WalletProvider,
   WalletStorage,
 } from './types.ts'
-import { createStatusReader } from './validity.ts'
+import { createStatusReader, type StatusReference } from './validity.ts'
+import { MistakeMaker } from './wrong-issuance.ts'
+
+export const DEFAULT_CLIENT_ID = 'nefolio'
 
 const MINUTE_MS = 60 * 1000
 /** Signing in at an issuer can take a while, for example with an eID card. */
 const REQUEST_LIFETIME_MS = { offer: 10 * MINUTE_MS, presentation: 10 * MINUTE_MS, authorization: 60 * MINUTE_MS }
+
+/** How many status lists are read at the same time. */
+const LISTS_AT_ONCE = 5
 
 export interface WalletOptions {
   storage: WalletStorage
@@ -54,8 +68,10 @@ export interface WalletOptions {
   requireTrustedVerifiers?: boolean
   /** Without it the wallet can't use issuers that require an attestation. */
   provider?: WalletProvider
-  /** The `client_id` of the wallet at authorization servers. */
+  /** The `client_id` of the wallet at authorization servers. What was started with another one goes on with that. */
   clientId?: string
+  /** The one that was used before the wallet kept it with what it receives. By default `clientId`. */
+  formerClientId?: string
   /**
    * Where issuers return the user to after they signed in. The client passes the whole URL to `completeAuthorization`.
    * Without it the wallet only supports offers with a pre-authorized code.
@@ -65,6 +81,17 @@ export interface WalletOptions {
   statusLists?: TrustListCache
   /** Keeps what the wallet exchanged with the parties, so that a developer can see why something failed. */
   log?: ProtocolLog
+  /** What to say in the log about how this wallet is set up. It must not have secrets, as it is not redacted. */
+  setup?: string[]
+  /** Let the user choose to do something wrong in a request, to test an issuer or a verifier. The signer also has to. */
+  allowMistakes?: boolean
+}
+
+/** What the client passes on from the user. */
+interface Approval extends Omit<PresentationSelection, 'mistake'> {
+  txCode?: string
+  confirmation?: unknown
+  mistake?: Mistake
 }
 
 /** What talks to issuers and verifiers. */
@@ -85,17 +112,19 @@ export class Wallet {
   private readonly issuance: IssuanceFlow
   private readonly createFlows: (options: Parties) => Flows
   private readonly protocolLog: FlowLog
+  private readonly allowMistakes: boolean
 
   constructor(options: WalletOptions) {
     const { storage, signer, crypto, fetch, provider, redirectUri } = options
-    const { trust = noTrustAnchors, clientId = 'nefolio' } = options
+    const { trust = noTrustAnchors, clientId = DEFAULT_CLIENT_ID, formerClientId = clientId } = options
 
     this.storage = storage
     this.signer = signer
     this.crypto = crypto
     this.fetch = fetch
     this.statusLists = options.statusLists
-    this.protocolLog = new FlowLog(options.log)
+    this.allowMistakes = options.allowMistakes ?? false
+    this.protocolLog = new FlowLog(options.log, options.setup)
     this.formats = createFormats({ crypto, fetch })
     this.createFlows = ({ crypto, fetch, onEncrypted }) => {
       const callbacks = createCallbacks({ signer, crypto, fetch, clientId })
@@ -106,6 +135,7 @@ export class Wallet {
           client: new Openid4vciClient({ callbacks }),
           callbacks,
           clientId,
+          formerClientId,
           crypto,
           formats,
           signer,
@@ -154,7 +184,7 @@ export class Wallet {
         if (flow === 'issuer') return describeIssuer(issuance, input, base.id)
         const request = await (isOffer ? issuance : presentation).receive(input, base)
         await this.storage.saveRequest(request)
-        return request.view
+        return this.withMistakes(request, issuance)
       }
     )
   }
@@ -171,15 +201,24 @@ export class Wallet {
     return this.record({ id: base.id, flow, action: 'receive', received: input }, async (flows) => {
       const request = await (flow === 'offer' ? flows.issuance : flows.presentation).receiveDcApi(input, base)
       await this.storage.saveRequest(request)
-      return request.view
+      return this.withMistakes(request, flows.issuance)
     })
   }
 
+  /** The view with what can be done wrong. It is not stored like that, as the user confirms what is stored. */
+  private withMistakes(request: PendingRequest, issuance: IssuanceFlow): RequestView {
+    if (!this.allowMistakes || request.type === 'authorization') return request.view
+    if (request.type === 'offer') return { ...request.view, mistakes: issuance.mistakesFor(request) }
+    const queries = request.view.queries.map(({ queryId, options, ...query }) => ({
+      ...query,
+      queryId,
+      options: options.map((option) => ({ ...option, mistakes: presentationMistakes(request, { queryId, option }) })),
+    }))
+    return { ...request.view, queries }
+  }
+
   /** When it fails the request can be approved again, for example with the right transaction code. */
-  async approve(
-    id: string,
-    options: { txCode?: string; confirmation?: unknown } & PresentationSelection = {}
-  ): Promise<ApproveResult> {
+  async approve(id: string, options: Approval = {}): Promise<ApproveResult> {
     const request = await this.takeRequest(id)
     const result = await this.record<ApproveResult>(
       {
@@ -187,6 +226,7 @@ export class Wallet {
         flow: request.view.type,
         action: 'approve',
         returned: (result) => (result.type === 'presentation' || result.type === 'offer' ? result.response : undefined),
+        mistakeOf: (result) => ('mistake' in result ? result.mistake : undefined),
       },
       (flows) => this.answer(request, options, flows)
     )
@@ -195,37 +235,70 @@ export class Wallet {
     return this.continueIssuance(request.authorizationId, result.redirectUri)
   }
 
-  private async answer(
-    request: PendingRequest,
-    options: { txCode?: string; confirmation?: unknown } & PresentationSelection,
-    flows: Flows
-  ): Promise<ApproveResult> {
+  /** Answering a request again replaces its entry in the history. What came of a mistake before gets one of its own. */
+  private async keepMistake(id: string): Promise<void> {
+    const entry = (await this.storage.listHistory()).find((entry) => entry.id === id)
+    // One that is pending is still about the same
+    if (!entry?.mistake || entry.status === 'pending') return
+    const kept = { ...entry, id: await randomId(this.crypto) }
+    await this.storage.saveHistoryEntry(kept)
+    await this.protocolLog.copy(id, kept.id)
+  }
+
+  private async answer(request: PendingRequest, options: Approval, flows: Flows): Promise<ApproveResult> {
     const { id } = request
     let submission: { redirectUri?: string; response?: DcApiResponse }
+    let mistake: MistakeResult | undefined
     try {
       if (request.type === 'authorization') {
         throw new WalletError('request_not_found', 'The request waits for the user to sign in at the issuer')
       }
-      if (request.type === 'offer' && request.view.signIn) {
-        return await this.logFailure(request, () => this.authorize(request, flows))
-      }
+      const { allowMistakes: allowed } = this
       if (request.type === 'offer') {
-        return await this.issue(request, () => flows.issuance.approve(request, options.txCode))
+        const { mistake } = options
+        checkMistake(mistake, { allowed, possible: flows.issuance.mistakesFor(request) })
+        const maker = this.mistakeMaker(mistake)
+        const issuance = maker ? flows.issuance.making(maker) : flows.issuance
+        if (!request.view.signIn)
+          return await this.issue(request, () => issuance.approve(request, options.txCode), maker)
+        return await this.logFailure(request, () => this.authorize(request, { ...flows, issuance }, maker), maker)
       }
       const { selection, choices, confirmation } = options
-      const approved = await this.signer.approve(request, { selection, choices }, confirmation)
+      const { mistake: chosen } = options
+      const select = () => selectedOptions(request.view, { selection, choices })
+      const possible = chosen ? select().flatMap((entry) => presentationMistakes(request, entry)) : []
+      checkMistake(chosen, { allowed, possible })
+      // Without a mistake it is as it always was, also for a signer that doesn't know them
+      const confirmed = { selection, choices, ...(chosen && { mistake: chosen }) }
+      const approved = await this.signer.approve(request, confirmed, confirmation)
+      if (approved.mistake !== confirmed.mistake) {
+        throw new WalletError(
+          'unsupported',
+          'The signer of this server does not know this mistake yet. Update it first'
+        )
+      }
       const { verifier: party, transactions } = request.view
-      const credentials = presented(selectedOptions(request.view, { selection, choices }).map(({ option }) => option))
+      const credentials = presented(select().map(({ option }) => option))
+      // A verifier can refuse a second answer to a request whatever is in it
+      const isAnswered = chosen && (await this.storage.listHistory()).some((entry) => entry.id === id)
       try {
-        submission = await flows.presentation.approve(request, { selection, choices }, approved)
+        submission = await flows.presentation.approve(request, confirmed, approved)
+        // With a response, the website has yet to get it
+        if (confirmed.mistake) {
+          mistake = { type: confirmed.mistake, outcome: submission.response ? 'unknown' : 'accepted' }
+        }
       } catch (error) {
         // Any other error is from before something was sent
         if (error instanceof WalletError && error.code === 'verifier_error') {
+          if (confirmed.mistake) {
+            error.mistake = { type: confirmed.mistake, outcome: error.refused && !isAnswered ? 'refused' : 'unknown' }
+          }
           await this.log({
             id,
             type: 'presentation',
             status: 'failed',
             reason: error.message,
+            mistake: error.mistake,
             party,
             credentials,
             transactions,
@@ -233,15 +306,18 @@ export class Wallet {
         }
         throw error
       }
-      await this.log({ id, type: 'presentation', status: 'completed', party, credentials, transactions })
+      await this.log({ id, type: 'presentation', status: 'completed', mistake, party, credentials, transactions })
     } catch (error) {
       await this.storage.saveRequest(request)
       throw error
     }
 
     // From here on the presentation is sent, so it can't be approved again
-    return { type: 'presentation', ...submission }
+    return { type: 'presentation', ...submission, ...(mistake && { mistake }) }
   }
+
+  private readonly mistakeMaker = (mistake: IssuanceMistake | undefined) =>
+    mistake && new MistakeMaker(mistake, this.crypto)
 
   /** The entries of credentials that take longer have ids of their own, and should also show how it started. */
   private async copyLog(id: string, { credentials, deferred }: OfferResult): Promise<void> {
@@ -251,14 +327,20 @@ export class Wallet {
   }
 
   /** Receives credentials, and keeps in the history how that went. */
-  private async issue(request: { view: OfferView }, receive: () => Promise<ReceivedCredentials>): Promise<OfferResult> {
-    const { credentials, deferred } = await this.logFailure(request, receive)
+  private async issue(
+    request: { view: OfferView },
+    receive: () => Promise<ReceivedCredentials>,
+    maker?: MistakeMaker
+  ): Promise<OfferResult> {
+    const { credentials, deferred } = await this.logFailure(request, receive, maker)
+    const mistake = maker?.result()
     const views = credentials.map((credential) => this.toView(credential))
     if (views.length > 0) {
       await this.log({
         id: request.view.id,
         type: 'issuance',
         status: 'completed',
+        mistake,
         party: request.view.issuer,
         credentials: views.map(issuedEntry),
       })
@@ -270,45 +352,60 @@ export class Wallet {
       deferred: deferred.map(deferredView),
       // Only an offer over the Digital Credentials API has a website
       ...(request.view.website && { response: { protocol: ISSUANCE_PROTOCOL, data: {} } }),
+      ...(mistake && { mistake }),
     }
   }
 
-  private async logFailure<T>({ view }: { view: OfferView }, action: () => Promise<T>): Promise<T> {
+  private async logFailure<T>(
+    { view }: { view: OfferView },
+    action: () => Promise<T>,
+    maker?: MistakeMaker
+  ): Promise<T> {
     try {
       return await action()
     } catch (error) {
       const reason = error instanceof WalletError ? error.message : 'Something went wrong'
-      const credentials = offered(view)
-      await this.log({ id: view.id, type: 'issuance', status: 'failed', reason, party: view.issuer, credentials })
+      const { id, issuer: party } = view
+      const mistake = maker?.result(error)
+      if (error instanceof WalletError) error.mistake = mistake
+      await this.log({ id, type: 'issuance', status: 'failed', reason, mistake, party, credentials: offered(view) })
       throw error
     }
   }
 
   /** The entry of a deferred credential is replaced when it is known what became of it. */
   private logDeferred(
-    { id, name, format, claims, issuer, renews }: DeferredCredential,
-    outcome: Pick<HistoryEntry, 'status' | 'reason'> & Partial<Pick<HistoryEntry, 'credentials'>>
+    { id, name, format, claims, issuer, renews, mistake }: DeferredCredential,
+    outcome: Pick<HistoryEntry, 'status' | 'reason' | 'unseen'> & Partial<Pick<HistoryEntry, 'credentials'>>
   ): Promise<void> {
     const renewed = renews ? true : undefined
     return this.log({
       id,
       type: 'issuance',
       renewed,
+      mistake,
       party: issuer,
       credentials: [{ name, format, claims }],
       ...outcome,
     })
   }
 
-  private log(entry: Omit<HistoryEntry, 'createdAt'>): Promise<void> {
-    return this.storage.saveHistoryEntry({ ...entry, createdAt: Date.now() })
+  private async log(entry: Omit<HistoryEntry, 'createdAt'>): Promise<void> {
+    await this.keepMistake(entry.id)
+    await this.storage.saveHistoryEntry({ ...entry, createdAt: Date.now() })
   }
 
-  private async authorize(offer: Extract<PendingRequest, { type: 'offer' }>, flows: Flows): Promise<ApproveResult> {
+  private async authorize(
+    offer: Extract<PendingRequest, { type: 'offer' }>,
+    flows: Flows,
+    maker?: MistakeMaker
+  ): Promise<ApproveResult> {
     const { request, url, presentation } = await flows.issuance.authorize(offer)
     if (!presentation) {
       await this.storage.saveRequest(request)
-      return { type: 'authorization', url }
+      // Without a pushed request nothing was sent to the issuer yet
+      const mistake = new URL(url).searchParams.has('request_uri') ? maker?.result() : undefined
+      return { type: 'authorization', url, ...(mistake && { mistake }) }
     }
 
     try {
@@ -349,8 +446,12 @@ export class Wallet {
       () => this.takeAuthorization(url)
     )
     const { id } = request.view
-    const result = await this.record({ id, flow: 'offer', action: 'complete', received }, ({ issuance }) =>
-      this.issue(request, () => issuance.complete(request, url))
+    // Not when the operator turned it off since the user approved the offer
+    const maker = this.mistakeMaker(this.allowMistakes ? request.mistake : undefined)
+    const result = await this.record<OfferResult>(
+      { id, flow: 'offer', action: 'complete', received, mistakeOf: ({ mistake }) => mistake },
+      ({ issuance }) =>
+        this.issue(request, () => (maker ? issuance.making(maker) : issuance).complete(request, url), maker)
     )
     await this.copyLog(id, result)
     return result
@@ -378,11 +479,19 @@ export class Wallet {
     }
 
     const { verifier, transactions } = request.view
-    const credentials = presented(selectedOptions(request.view).map(({ option }) => option))
-    await this.log({ id, type: 'presentation', status: 'declined', party: verifier, credentials, transactions })
+    // Then the verifier may have the data already, and the entry has to go on saying so
+    const wasSent = (await this.storage.listHistory()).some((entry) => entry.id === id)
+    if (!wasSent) {
+      const credentials = presented(selectedOptions(request.view).map(({ option }) => option))
+      await this.log({ id, type: 'presentation', status: 'declined', party: verifier, credentials, transactions })
+    }
     // The offer that the presentation is for is over as well
     if (request.authorizationId) await this.abandon(request.authorizationId)
-    await this.record({ id, flow: 'presentation', action: 'decline' }, (flows) => flows.presentation.decline(request))
+    const told = this.record({ id, flow: 'presentation', action: 'decline' }, (flows) =>
+      flows.presentation.decline(request)
+    )
+    // Most verifiers take only one answer. That they refuse this one means nothing to the user, who is done with it
+    await (wasSent ? told.catch(() => {}) : told)
   }
 
   private async abandon(authorizationId: string): Promise<void> {
@@ -393,6 +502,11 @@ export class Wallet {
   /** What the user did with the wallet, the newest first. It has which data was shared, but not the values. */
   listHistory(): Promise<HistoryEntry[]> {
     return this.storage.listHistory()
+  }
+
+  /** The user saw these entries, so they are no longer `unseen`. */
+  markHistorySeen(ids: string[]): Promise<void> {
+    return this.storage.markHistorySeen(ids)
   }
 
   async deleteHistoryEntry(id: string): Promise<void> {
@@ -406,14 +520,24 @@ export class Wallet {
 
   /** Whether the issuers revoked or suspended credentials. Those without a status are left out. */
   async credentialStatuses(): Promise<Record<string, CredentialStatus>> {
-    const readStatus = this.statusReader()
-    const statuses = await Promise.all(
-      (await this.storage.listCredentials()).map(async (credential) => {
-        const status = this.statusReference(credential)
-        return status ? [[credential.id, await readStatus(status)] as const] : []
-      })
-    )
-    return Object.fromEntries(statuses.flat())
+    const lists = new Map<string, { id: string; status: StatusReference }[]>()
+    for (const credential of await this.storage.listCredentials()) {
+      const status = this.statusReference(credential)
+      if (!status) continue
+      const others = lists.get(status.uri) ?? []
+      lists.set(status.uri, [...others, { id: credential.id, status }])
+    }
+    const waiting = [...lists.values()]
+    const statuses: Record<string, CredentialStatus> = {}
+    // A small list can unpack to many megabytes. So only a few are in memory at once, each with a reader of its own
+    const readLists = async () => {
+      for (let list = waiting.shift(); list; list = waiting.shift()) {
+        const readStatus = this.statusReader()
+        for (const { id, status } of list) statuses[id] = await readStatus(status)
+      }
+    }
+    await Promise.all(Array.from({ length: LISTS_AT_ONCE }, readLists))
+    return statuses
   }
 
   /** Asks the issuer now, for a user who doesn't want to wait. `undefined` when the credential has no status. */
@@ -457,19 +581,39 @@ export class Wallet {
 
   /** Gets new copies of a credential from its issuer, which can also have other data in them. */
   async renewCredential(id: string): Promise<CredentialView> {
+    // Only without a condition it always returns one
+    return (await this.renew(id)) as CredentialView
+  }
+
+  /**
+   * The same without the user, for a server that does it by itself. Returns nothing when the credential doesn't need it, also
+   * because a client is renewing it right now.
+   */
+  async renewIfNeeded(id: string): Promise<CredentialView | undefined> {
+    return this.renew(id, (credential) => needsRenewal(this.toView(credential)))
+  }
+
+  private async renew(
+    id: string,
+    isNeeded?: (credential: StoredCredential) => boolean
+  ): Promise<CredentialView | undefined> {
     const credential = (await this.storage.listCredentials()).find((credential) => credential.id === id)
     if (!credential) throw new WalletError('request_not_found', 'The credential does not exist')
-    const entryId = await randomId(this.crypto)
-    const renewed = await this.record<StoredCredential | DeferredCredential>(
+    if (isNeeded && !isNeeded(credential)) return undefined
+    // What the server does by itself has one entry for each credential, as it can be every hour
+    const entryId = isNeeded ? `renewal-${id}` : await randomId(this.crypto)
+    const renewed = await this.record<StoredCredential | DeferredCredential | undefined>(
       {
         // A failure has no entry in the history. The next one replaces it, as the wallet tries it again by itself
         id: (renewed) => (!renewed ? id : 'transactionId' in renewed ? renewed.id : entryId),
         replace: true,
         flow: 'renewal',
         action: 'renew',
+        keep: (renewed) => renewed !== undefined,
       },
-      ({ issuance }) => issuance.renew(credential)
+      ({ issuance }) => issuance.renew(credential, isNeeded)
     )
+    if (!renewed) return undefined
     await this.protocolLog.delete(id)
     if ('transactionId' in renewed) {
       await this.logDeferred(renewed, { status: 'pending' })
@@ -487,41 +631,70 @@ export class Wallet {
     return view
   }
 
+  /** Tells the user that a credential is no longer renewed without them, as they didn't see the attempts. */
+  async reportFailedRenewal(id: string, reason: string): Promise<void> {
+    const credential = (await this.storage.listCredentials()).find((credential) => credential.id === id)
+    if (!credential) return
+    const entryId = await randomId(this.crypto)
+    // The log of the last attempt goes with the entry
+    await this.protocolLog.copy(id, entryId)
+    await this.protocolLog.delete(id)
+    await this.log({
+      id: entryId,
+      type: 'issuance',
+      renewed: true,
+      status: 'failed',
+      reason,
+      party: { identifier: credential.credentialIssuer, name: credential.issuerName, trust: credential.trust },
+      credentials: [stored(credential)],
+      unseen: true,
+    })
+  }
+
   /**
-   * Asks the issuers again for the credentials that they needed more time for, when it is time to. The client has to
-   * call it, as the wallet does nothing by itself.
+   * Asks the issuers again for the credentials that they needed more time for, when it is time to. The client or the
+   * server has to call it, as the wallet does nothing by itself.
    */
   async checkDeferred(): Promise<{ deferred: DeferredView[]; changed: boolean }> {
     let changed = false
     // One after the other, as credentials of the same offer can share a refresh token that can be used once
     for (const { id, nextCheckAt } of await this.storage.listDeferred()) {
       if (nextCheckAt > Date.now()) continue
-      const deferred = await this.storage.claimDeferred(id, Date.now() + MINUTE_MS)
-      if (!deferred) continue
-      const errorOf = (result: DeferredResult) => ('error' in result ? result.error : undefined)
-      const result = await this.record<DeferredResult>(
-        {
-          id,
-          flow: 'deferred',
-          action: 'check',
-          replace: true,
-          errorOf,
-          // The wallet asks every few seconds
-          keep: (result) => result.status !== 'pending' || errorOf(result) !== undefined,
-        },
-        ({ issuance }) => issuance.checkDeferred(deferred)
-      )
-      if (result.status === 'pending' || result.status === 'cancelled') continue
-
-      changed = true
-      await this.forgetDeferred(deferred)
-      if (result.status === 'failed') await this.logDeferred(deferred, { status: 'failed', reason: result.reason })
-      else {
-        const credentials = [issuedEntry(this.toView(result.credential))]
-        await this.logDeferred(deferred, { status: 'completed', credentials })
-      }
+      const result = await this.checkDeferredCredential(id)
+      if (result?.status === 'issued' || result?.status === 'failed') changed = true
     }
     return { deferred: (await this.storage.listDeferred()).map(deferredView), changed }
+  }
+
+  /** The same for one of them. Returns nothing when it isn't due, or someone else is asking for it. */
+  async checkDeferredCredential(id: string): Promise<DeferredResult | undefined> {
+    const deferred = await this.storage.claimDeferred(id, Date.now() + MINUTE_MS)
+    if (!deferred) return undefined
+    const errorOf = (result: DeferredResult) => ('error' in result ? result.error : undefined)
+    const result = await this.record<DeferredResult>(
+      {
+        id,
+        flow: 'deferred',
+        action: 'check',
+        replace: true,
+        errorOf,
+        // The wallet asks every few seconds
+        keep: (result) => result.status !== 'pending' || errorOf(result) !== undefined,
+      },
+      ({ issuance }) => issuance.checkDeferred(deferred)
+    )
+    if (result.status === 'pending' || result.status === 'cancelled') return result
+
+    await this.forgetDeferred(deferred)
+    if (result.status === 'failed') {
+      await this.logDeferred(deferred, { status: 'failed', reason: result.reason, unseen: true })
+    } else {
+      const credentials = [issuedEntry(this.toView(result.credential))]
+      // The user waits for a new credential, but not for new copies of one that they have
+      const unseen = deferred.renews ? undefined : true
+      await this.logDeferred(deferred, { status: 'completed', credentials, unseen })
+    }
+    return result
   }
 
   /** Stops asking for a credential that the issuer is still preparing. The issuer is not told. */

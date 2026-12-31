@@ -3,6 +3,7 @@ import type { CredentialOfferObject, IssuerMetadataResult } from '@openid4vc/ope
 import type { Openid4vpAuthorizationRequest, Openid4vpAuthorizationRequestDcApi } from '@openid4vc/openid4vp'
 import type { Jwk } from '@owf/jose'
 import type { ClaimQuery } from './disclosure.ts'
+import type { IssuanceMistake, MistakeResult, PresentationMistake } from './mistakes.ts'
 import type { PresentationSelection } from './presentation.ts'
 import type { Transaction } from './transaction.ts'
 
@@ -44,6 +45,8 @@ export interface Signer {
 
 /** Signs only with the claims that the user was shown, and each credential that they selected only once. */
 export interface ApprovedPresentation {
+  /** The mistake that it makes. A signer that doesn't know mistakes makes none, and must not be believed to have made one. */
+  mistake?: PresentationMistake
   /** For a response that is not encrypted. Refuses any other request. */
   present(copy: CopyToPresent & { keyId: string }): Promise<string>
   /**
@@ -91,7 +94,12 @@ export interface WalletCrypto extends Pick<CallbackContext, 'hash' | 'generateRa
  */
 export interface WalletProvider {
   /** A wallet attestation for the authorization server of an issuer, bound to a key only used with that issuer. */
-  attestWallet(options: { clientId: string; publicJwk: Jwk }): Promise<string>
+  attestWallet(options: {
+    clientId: string
+    publicJwk: Jwk
+    /** For someone who tests whether an issuer refuses an attestation like that. */
+    state?: 'expired' | 'revoked'
+  }): Promise<string>
   /** A key attestation for the keys of one batch of credentials. The levels are those the issuer accepts. */
   attestKeys(options: {
     publicJwks: Jwk[]
@@ -116,8 +124,11 @@ export type TrustRole = 'pid' | 'attestation' | 'access' | 'registration'
 
 /** Decides whether a party is trusted. The result is shown to the user, and does not block a flow. */
 export interface TrustPolicy {
-  /** Whether a trust list, by its URL, has an issuer. Verifiers can ask for credentials of the issuers on a list. */
-  isListed?(options: { url: string; x5c: string[] }): Promise<boolean>
+  /**
+   * For one request of a verifier, which can ask for credentials of the issuers on trust lists. Returns whether the list at a
+   * URL has an issuer. Each list is only loaded once, and after the first few the others count as lists without the issuer.
+   */
+  createListCheck?(): (options: { url: string; x5c: string[] }) => Promise<boolean>
   /** `x5c` is the chain the party signed with. That it did is already verified. */
   evaluate(party: { role: TrustRole; x5c?: string[] }): Promise<TrustResult>
 }
@@ -220,6 +231,8 @@ export interface RefreshGrant {
   credentialIdentifier?: string
   /** The token is bound to this key, which is also that of the wallet attestation. */
   instanceKey: KeyRef
+  /** The token is also bound to this. Not set when it is from before the wallet kept it. */
+  clientId?: string
 }
 
 /** A credential that the issuer needs more time for. The wallet asks for it again until it is ready. */
@@ -241,6 +254,8 @@ export interface DeferredCredential {
   keys: KeyRef[]
   /** The key that the tokens are bound to. */
   instanceKey: KeyRef
+  /** What the tokens were requested with. Not set when it is from before the wallet kept it. */
+  clientId?: string
   accessToken: string
   /** Of the access token. */
   expiresAt?: number
@@ -249,6 +264,8 @@ export interface DeferredCredential {
   refreshToken?: string
   /** The credential in the wallet that it replaces. */
   renews?: string
+  /** Set when it was requested with a mistake. Everything after that is done right. */
+  mistake?: MistakeResult
 }
 
 /** Those of OpenID4VP 1.0 Appendix A.1, without requests that are signed more than once. */
@@ -324,8 +341,12 @@ export type PendingRequest = { id: string; createdAt: number } & (
       view: OfferView
       /** The key of the DPoP proofs and the wallet attestation, which the authorization is bound to. */
       key: KeyRef
+      /** What the authorization was requested with. Not set when it is from before the wallet kept it. */
+      clientId?: string
       pkceCodeVerifier?: string
       redirectUri: string
+      /** What the user chose to do wrong. */
+      mistake?: IssuanceMistake
     }
   | OpenId4VpRequest
   | IsoMdocRequest
@@ -365,6 +386,8 @@ export interface WalletStorage {
   /** Replaces the entry with the same id, if there is one. */
   saveHistoryEntry(entry: HistoryEntry): Promise<void>
   deleteHistoryEntry(id: string): Promise<void>
+  /** In one step, so that an entry that is deleted at the same time doesn't come back. */
+  markHistorySeen(ids: string[]): Promise<void>
 }
 
 export interface PartyView {
@@ -403,6 +426,8 @@ export interface OfferView {
   signIn?: { host: string }
   /** Set when the user has to enter a transaction code. */
   txCode?: { inputMode: 'numeric' | 'text'; length?: number; description?: string }
+  /** What can be done wrong to test the issuer, where that is allowed. It is not part of a stored request. */
+  mistakes?: IssuanceMistake[]
 }
 
 export interface PresentationView {
@@ -441,6 +466,8 @@ export interface PresentationOption {
   transactionTypes?: TransactionType[]
   /** Set when it is not bound to a key of the wallet. The verifier then gets a copy that it could use itself. */
   unbound?: boolean
+  /** What can be done wrong with it to test the verifier, where that is allowed. It is not part of a stored request. */
+  mistakes?: PresentationMistake[]
 }
 
 /** An issuer that the user named, to pick a credential from. The client then sends an offer for that credential. */
@@ -482,11 +509,11 @@ export interface CredentialView {
 export type ApproveResult =
   | OfferResult
   /** The user has to sign in at this URL. The issuer then redirects to the wallet, see `Wallet.completeAuthorization`. */
-  | { type: 'authorization'; url: string }
+  | { type: 'authorization'; url: string; mistake?: MistakeResult }
   /** The issuer first asks for a credential the user already has. This request also has to be approved. */
   | { type: 'presentation_required'; request: PresentationView }
   /** With a `response`, nothing was sent yet: the client has to return it to the Digital Credentials API. */
-  | { type: 'presentation'; redirectUri?: string; response?: DcApiResponse }
+  | { type: 'presentation'; redirectUri?: string; response?: DcApiResponse; mistake?: MistakeResult }
 
 export interface OfferResult {
   type: 'offer'
@@ -495,6 +522,7 @@ export interface OfferResult {
   deferred: DeferredView[]
   /** Set when the offer came over the Digital Credentials API. The client has to return it to there. */
   response?: DcApiIssuanceResponse
+  mistake?: MistakeResult
 }
 
 export interface DeferredView
@@ -517,11 +545,15 @@ export interface HistoryEntry {
   renewed?: boolean
   /** Why it failed. */
   reason?: string
+  /** What the wallet did wrong because the user chose it, and whether the other side noticed. */
+  mistake?: MistakeResult
   /** The issuer or the verifier. */
   party: Omit<PartyView, 'signed'>
   credentials: HistoryCredential[]
   /** What the user was asked to confirm with a presentation. */
   transactions?: Transaction[]
+  /** Set for what happened without the user, until a client tells the storage that they saw it. */
+  unseen?: boolean
 }
 
 export interface HistoryCredential {

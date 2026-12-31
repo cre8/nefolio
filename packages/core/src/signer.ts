@@ -3,9 +3,11 @@ import { encryptResponse, isEncrypted, type SignedPresentation } from './encrypt
 import { WalletError } from './error.ts'
 import type { CredentialFormats } from './format.ts'
 import { MdocFormat } from './mdoc.ts'
+import { checkMistake, checkMistakesAllowed, presentationMistakes } from './mistakes.ts'
 import { createBindings, type PresentationSelection, selectedOptions, userClaims } from './presentation.ts'
 import { SdJwtVcFormat } from './sd-jwt-vc.ts'
 import type { CopyToPresent, KeyStore, PresentationRequest, Signer, WalletCrypto } from './types.ts'
+import { changeClaim, presentWrongly } from './wrong-presentation.ts'
 
 /**
  * What the wallet signs without the user, to receive and renew credentials. A presentation is never one of these: an
@@ -25,6 +27,8 @@ export interface SignerOptions {
     selection: PresentationSelection,
     confirmation: unknown
   ) => Promise<void>
+  /** Make a mistake that the user chose and confirmed, to test a verifier. By default the signer refuses that. */
+  allowMistakes?: boolean
 }
 
 /**
@@ -32,11 +36,12 @@ export interface SignerOptions {
  * from it: it never signs bytes for a presentation that it is given, but creates them from the request that the user
  * confirmed.
  */
-export function createSigner({ keys, crypto, verifyConfirmation }: SignerOptions): Signer {
-  const formats: CredentialFormats = {
+export function createSigner({ keys, crypto, verifyConfirmation, allowMistakes }: SignerOptions): Signer {
+  const createFormats = (keys: Pick<KeyStore, 'sign'>): CredentialFormats => ({
     'dc+sd-jwt': new SdJwtVcFormat({ keys, crypto, fetch: notUsed }),
     mso_mdoc: new MdocFormat({ keys, crypto }),
-  }
+  })
+  const formats = createFormats(keys)
 
   return {
     createKey: () => keys.create(),
@@ -47,11 +52,16 @@ export function createSigner({ keys, crypto, verifyConfirmation }: SignerOptions
       return keys.sign(keyId, signingInput)
     },
 
-    async approve(request, selection, confirmation) {
+    async approve(request, chosen, confirmation) {
       // A copy, so that nothing in it can change after the confirmation, such as the key to encrypt to
       const confirmed = structuredClone(request)
+      const selection = structuredClone(chosen)
+      const { mistake } = selection
+      checkMistakesAllowed(mistake, allowMistakes)
       await verifyConfirmation(confirmed, selection, confirmation)
       const selected = selectedOptions(confirmed.view, selection)
+      const mistakesWith = (entry: (typeof selected)[number]) => presentationMistakes(confirmed, entry)
+      checkMistake(mistake, { allowed: allowMistakes, possible: selected.flatMap(mistakesWith) })
       const bindingFor = await createBindings(confirmed, selected, crypto)
       const encrypted = isEncrypted(confirmed)
       const pending = new Set(selected)
@@ -67,13 +77,13 @@ export function createSigner({ keys, crypto, verifyConfirmation }: SignerOptions
       }
 
       async function sign(
-        { option }: ReturnType<typeof take>,
+        entry: ReturnType<typeof take>,
         { queryId, encoded, keyId, claims }: CopyToPresent
       ): Promise<SignedPresentation> {
-        const { format, disclosedClaims, unbound } = option
+        const { format, disclosedClaims, unbound } = entry.option
         if (keyId === undefined && !unbound) throw new Error('The credential has a key, so it has to be proven')
         const handler = formats[format]
-        const unsigned = await handler.present(encoded, claims)
+        let unsigned = await handler.present(encoded, claims)
         const disclosed = await handler.claims(unsigned)
         if (canonical(userClaims({ format, claims: disclosed })) !== canonical(disclosedClaims)) {
           throw new WalletError(
@@ -81,8 +91,14 @@ export function createSigner({ keys, crypto, verifyConfirmation }: SignerOptions
             'The credential changed since it was shown. Open the request again'
           )
         }
+        // Only after the check of the claims, so that a mistake can't be used to share others
+        const made = mistake && mistakesWith(entry).includes(mistake) ? mistake : undefined
+        if (made === 'changed_claim') unsigned = changeClaim(format, unsigned)
         if (keyId === undefined) return { queryId, presentation: unsigned, unsigned }
-        const presentation = await handler.present(encoded, claims, bindingFor(queryId, keyId))
+        const binding = bindingFor(queryId, keyId)
+        const presentation = made
+          ? await presentWrongly(made, { format, encoded, claims, binding, keys, crypto, createFormats })
+          : await handler.present(encoded, claims, binding)
         return {
           queryId,
           presentation,
@@ -92,6 +108,8 @@ export function createSigner({ keys, crypto, verifyConfirmation }: SignerOptions
       }
 
       return {
+        mistake,
+
         async present(copy) {
           if (encrypted) throw new Error('The signer only gives out the encrypted response for this request')
           return (await sign(take(copy), copy)).presentation

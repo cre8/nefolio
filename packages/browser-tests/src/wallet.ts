@@ -7,6 +7,8 @@ export interface Authenticator {
   uses: () => Promise<number>
   /** Whether the user proves who they are, such as with their finger. */
   setVerifies: (verifies: boolean) => Promise<void>
+  /** How many passkeys it has. */
+  count: () => Promise<number>
 }
 
 async function addAuthenticator(client: CDPSession): Promise<Authenticator> {
@@ -27,6 +29,7 @@ async function addAuthenticator(client: CDPSession): Promise<Authenticator> {
     setVerifies: async (isUserVerified) => {
       await client.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified })
     },
+    count: async () => (await client.send('WebAuthn.getCredentials', { authenticatorId })).credentials.length,
   }
 }
 

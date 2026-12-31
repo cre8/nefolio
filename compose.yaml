@@ -30,7 +30,8 @@ services:
     environment:
       WEB_URL: ${WEB_URL:?Run scripts/docker-env.sh first}
       AUTH_SECRET: ${AUTH_SECRET:?Run scripts/docker-env.sh first}
-      # Of the wallet provider, which signs attestations. The keys of the credentials are in the signer
+      # For the key of the wallet provider, the tokens for issuers and the addresses for notifications. The keys of the
+      # credentials are in the signer
       KEY_ENCRYPTION_SECRET: ${WALLET_KEY_ENCRYPTION_SECRET:?Run scripts/docker-env.sh first}
       SIGNER_URL: http://signer:3001
       SIGNER_TOKEN: ${SIGNER_TOKEN:?Run scripts/docker-env.sh first}
@@ -38,8 +39,14 @@ services:
       CATALOGS: ${CATALOGS:-}
       REQUIRE_TRUSTED_VERIFIERS: ${REQUIRE_TRUSTED_VERIFIERS:-false}
       CLIENT_ID: ${CLIENT_ID:-}
+      ALLOW_OWN_SETTINGS: ${ALLOW_OWN_SETTINGS:-true}
+      ALLOW_MISTAKES: ${ALLOW_MISTAKES:-true}
       ANDROID_CERT_SHA256: ${ANDROID_CERT_SHA256:-}
       SENTRY_DSN: ${SENTRY_DSN:-}
+      # Deletes wallets for good that nobody used for so many days. Off by default, see docs/docker.md
+      ABANDONED_WALLET_DAYS: ${ABANDONED_WALLET_DAYS:-}
+      ABANDONED_EMPTY_WALLET_DAYS: ${ABANDONED_EMPTY_WALLET_DAYS:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       # One, as only the proxy below or your own can reach the port. It must add the client to X-Forwarded-For
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-1}
 
@@ -59,6 +66,8 @@ services:
       SIGNER_TOKEN: ${SIGNER_TOKEN:?Run scripts/docker-env.sh first}
       KEY_ENCRYPTION_SECRET: ${SIGNER_KEY_ENCRYPTION_SECRET:?Run scripts/docker-env.sh first}
       ANDROID_CERT_SHA256: ${ANDROID_CERT_SHA256:-}
+      # The signer decides for itself what it signs, so it has to know this too
+      ALLOW_MISTAKES: ${ALLOW_MISTAKES:-true}
 
   # Moves wallets from before there was a signer to it, see docs/docker.md: docker compose run --rm move-to-signer
   move-to-signer:

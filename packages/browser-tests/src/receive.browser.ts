@@ -86,3 +86,44 @@ test('deletes a credential, which can then not be shared', async ({ page }) => {
   await expect(asked.getByRole('button', { name: 'Decline' })).toBeVisible()
   await expect(asked.getByRole('button', { name: 'Share' })).toHaveCount(0)
 })
+
+test('says next to the button why the status could not be checked', async ({ page }) => {
+  await receive(page)
+  await page.route('**/api/credentials/*/status/check', (route) =>
+    route.fulfill({ status: 429, json: { error: 'too_many_requests', message: 'Too many requests. Try again in 9 s' } })
+  )
+  await credentials(page, 'Test PID, SD-JWT VC').click()
+  const details = sheet(page, 'Test PID')
+  await details.getByText('Technical details').click()
+  await details.getByRole('button', { name: 'Check the status now' }).click()
+  await expect(details.getByRole('alert')).toHaveText('Too many requests. Try again in 9 s')
+  await expect(details.getByRole('alert')).toBeInViewport()
+})
+
+test('says when it checked the status, also when nothing changed', async ({ page }) => {
+  await receive(page)
+  await credentials(page, 'Test PID, SD-JWT VC').click()
+  const details = sheet(page, 'Test PID')
+  await details.getByText('Technical details').click()
+  await details.getByRole('button', { name: 'Check the status now' }).click()
+  await expect(details.getByRole('status')).toHaveText(/^Valid, checked at \d\d:\d\d:\d\d$/)
+})
+
+test('does not say that nothing happened while the activity loads', async ({ page }) => {
+  await openTab(page, 'Activity')
+  await expect(page.getByText('Nothing yet')).toBeVisible()
+  await openTab(page, 'Overview')
+  let answer = () => {}
+  const waiting = new Promise<void>((resolve) => {
+    answer = resolve
+  })
+  await page.route('**/api/history', async (route) => {
+    await waiting
+    await route.continue()
+  })
+  await receive(page)
+  await openTab(page, 'Activity')
+  await expect(page.getByText('Nothing yet')).toHaveCount(0)
+  answer()
+  await expect(page.getByRole('main').getByRole('listitem')).toHaveCount(1)
+})

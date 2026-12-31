@@ -1,37 +1,39 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { displayOf, nextCheckIn, nextCheckTime, unwrap } from '@wallet/client'
+import { type DeferredCheck, displayOf, hasNews, nextCheckIn, nextCheckTime, unwrap } from '@wallet/client'
 import type { DeferredView } from '@wallet/core'
 import { Clock } from 'lucide-react'
 import { useState } from 'react'
 import { api } from './api.ts'
 import { Button, ErrorMessage, Panel } from './ui.tsx'
 
+const QUERY_KEY = ['credentials', 'deferred']
+
 /** The credentials that issuers are still preparing. It asks for them again as long as it is shown. */
 export function DeferredCredentials() {
   const queryClient = useQueryClient()
-  const { data = [] } = useQuery({
-    queryKey: ['credentials', 'deferred'],
+  const { data } = useQuery({
+    queryKey: QUERY_KEY,
     queryFn: async () => {
-      const { deferred, changed } = await unwrap(api['deferred-credentials'].check.$post())
-      if (changed) {
+      const check = (await unwrap(api['deferred-credentials'].check.$post())) as DeferredCheck
+      if (hasNews(check, queryClient.getQueryData(QUERY_KEY))) {
         queryClient.invalidateQueries({ queryKey: ['credentials'], exact: true })
         queryClient.invalidateQueries({ queryKey: ['history'] })
       }
-      return deferred as DeferredView[]
+      return check
     },
-    refetchInterval: ({ state }) => nextCheckIn(state.data),
+    refetchInterval: ({ state }) => nextCheckIn(state.data?.deferred),
   })
-  if (data.length === 0) return null
+  if (!data?.deferred.length) return null
   return (
     <section aria-label="Not ready yet" className="mt-6 space-y-3">
-      {data.map((deferred) => (
-        <Deferred key={deferred.id} deferred={deferred} />
+      {data.deferred.map((deferred) => (
+        <Deferred key={deferred.id} deferred={deferred} background={data.background} />
       ))}
     </section>
   )
 }
 
-function Deferred({ deferred }: { deferred: DeferredView }) {
+function Deferred({ deferred, background }: { deferred: DeferredView; background?: boolean }) {
   const queryClient = useQueryClient()
   const [confirming, setConfirming] = useState(false)
   const cancel = useMutation({
@@ -52,7 +54,7 @@ function Deferred({ deferred }: { deferred: DeferredView }) {
         <div className="min-w-0">
           <h3 className="font-semibold">{deferred.renewal ? `New version of ${name}` : name}</h3>
           <p className="text-sm">{issuer} is still preparing it.</p>
-          <p className="text-muted text-sm">{nextCheckTime(deferred)}</p>
+          <p className="text-muted text-sm">{nextCheckTime(deferred, background)}</p>
         </div>
       </div>
       <ErrorMessage error={cancel.error} />

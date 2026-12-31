@@ -1,5 +1,5 @@
 import { QueryClientProvider, useMutation } from '@tanstack/react-query'
-import { issuerOffer, type RequestView, unwrap } from '@wallet/client'
+import { issuerOffer, type RequestView, unseenIn, unwrap } from '@wallet/client'
 import { StatusBar } from 'expo-status-bar'
 import History from 'lucide-react-native/icons/history'
 import Plus from 'lucide-react-native/icons/plus'
@@ -13,14 +13,15 @@ import { api, auth } from './api.ts'
 import { CatalogSheet } from './catalog.tsx'
 import { useCredentialList } from './credential-list.ts'
 import { Credentials } from './credentials.tsx'
-import { registerCredentials } from './dc-api.ts'
+import { registerCredentials, unregisterWallet } from './dc-api.ts'
 import { DeferredCredentials } from './deferred.tsx'
-import { Activity } from './history.tsx'
+import { Activity, useHistory } from './history.tsx'
 import { IssuerSheet } from './issuer-sheet.tsx'
 import { type IncomingLink, useIncomingLink } from './links.ts'
 import { reportError } from './monitoring.ts'
 import { RequestError } from './protocol-log.tsx'
 import { queryClient } from './query-client.ts'
+import { passAuthorizationResponse, registerReceiving } from './receive-credentials.ts'
 import { PasteLink, Scanner } from './receive-request.tsx'
 import { AuthorizationResponse, RequestSheet } from './request-sheet.tsx'
 import { Settings } from './settings.tsx'
@@ -57,6 +58,11 @@ function Main() {
     // Of another user, or of nobody
     if (!userId) queryClient.clear()
   }, [userId])
+  const isSignedOut = !session.data && !session.isPending && !session.error
+  useEffect(() => {
+    // Also when another device deleted the wallet or signed this one out. Android would keep the claims of its credentials
+    if (isSignedOut) unregisterWallet().catch(reportError)
+  }, [isSignedOut])
 
   if (session.data) {
     const { id, name } = session.data.user
@@ -73,6 +79,7 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
   const [request, setRequest] = useState<{ view: RequestView; fromLink: boolean }>()
   const [response, setResponse] = useState<string>()
   const { data: credentials } = useCredentialList()
+  const news = unseenIn(useHistory().data).length
 
   const receive = useMutation({
     mutationFn: async ({ input, fromLink = false }: { input: string; fromLink?: boolean }) => ({
@@ -94,7 +101,12 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
     if (link.type === 'request') mutate({ input: link.url, fromLink: true })
     else {
       setRequest(undefined)
-      setResponse(link.url)
+      // The offer can also be from a website, see `receive-screen.tsx`
+      passAuthorizationResponse(link.url)
+        .catch(() => false)
+        .then((passed) => {
+          if (!passed) setResponse(link.url)
+        })
     }
   }, [link, onLinkOpened, mutate])
   useEffect(() => {
@@ -105,6 +117,12 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
       })
     }
   }, [credentials])
+  useEffect(() => {
+    registerReceiving().catch((error) => {
+      console.warn('The wallet could not be registered to receive credentials', error)
+      reportError(error)
+    })
+  }, [])
 
   useEffect(() => {
     if (tab === 'overview') return
@@ -188,11 +206,13 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
       >
         {TABS.map(({ id, label, Icon }) => {
           const selected = tab === id
+          const count = id === 'activity' ? news : 0
           return (
             <Pressable
               key={id}
               accessibilityRole="tab"
               accessibilityState={{ selected }}
+              accessibilityLabel={count > 0 ? `${label}, ${count} new` : label}
               onPress={() => {
                 receive.reset()
                 setTab(id)
@@ -201,6 +221,13 @@ function Home({ name, link, onLinkOpened }: { name: string; link?: IncomingLink;
             >
               <View style={[styles.tabIcon, selected && { backgroundColor: colors.ground }]}>
                 <Icon size={22} color={selected ? colors.ink : colors.muted} />
+                {count > 0 && (
+                  <View style={[styles.count, { backgroundColor: colors.action }]}>
+                    <Text size="sm" weight="600" color="onAction">
+                      {count}
+                    </Text>
+                  </View>
+                )}
               </View>
               <Text size="sm" weight={selected ? '600' : '400'} color={selected ? 'ink' : 'muted'}>
                 {label}
@@ -279,5 +306,9 @@ const styles = StyleSheet.create({
     ...{ borderTopLeftRadius: 24, borderTopRightRadius: 24, elevation: 12 },
   },
   tab: { flex: 1, alignItems: 'center', gap: 2, paddingVertical: 4 },
+  count: {
+    ...{ position: 'absolute', top: -2, right: 4, minWidth: 20, borderRadius: 10 },
+    ...{ alignItems: 'center', paddingHorizontal: 4 },
+  },
   tabIcon: { paddingHorizontal: 20, paddingVertical: 4, borderRadius: 16 },
 })
