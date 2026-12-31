@@ -7,7 +7,10 @@ import { openDatabase } from '../../api/src/db.ts'
 import { createSoftwarePasskey } from '../../api/src/software-passkey.ts'
 
 // The app as it is on Android, with the real server and a passkey in software. Only the native modules are replaced
-const native = vi.hoisted(() => ({ storage: new Map<string, string>(), passkey: { get: vi.fn(), create: vi.fn() } }))
+const native = vi.hoisted(() => ({
+  storage: new Map<string, string>(),
+  passkey: { get: vi.fn(), create: vi.fn(), signalUnknownCredential: vi.fn() },
+}))
 vi.mock('react-native', () => ({
   Platform: { OS: 'android' },
   AppState: { addEventListener: () => ({ remove() {} }) },
@@ -99,4 +102,26 @@ test('says why nothing was shared', async () => {
   await expect(confirm()).rejects.toThrow('Nothing was shared. You cancelled it.')
   native.passkey.get.mockRejectedValue({ error: 'Native error', message: 'The incoming request cannot be validated' })
   await expect(confirm()).rejects.toThrow('The incoming request cannot be validated')
+})
+
+test('deletes the wallet after a confirmation, and tells the password manager', async () => {
+  const { api, auth, deleteWallet, signIn, signUp } = await import('./api.ts')
+  await signUp('My phone')
+  const confirm = native.passkey.get.getMockImplementation()
+  native.passkey.get.mockRejectedValue({ error: 'UserCancelled' })
+  await expect(deleteWallet()).rejects.toThrow('Nothing was deleted. You cancelled it.')
+  expect((await api.credentials.$get()).status).toBe(200)
+
+  native.passkey.get.mockImplementation(confirm as never)
+  // Such as an old version of Play services
+  native.passkey.signalUnknownCredential.mockRejectedValue(new Error('Not supported'))
+  await deleteWallet()
+  const credentialId = Buffer.from('phone').toString('base64url')
+  expect(native.passkey.signalUnknownCredential.mock.calls).toEqual([[{ rpId: new URL(URL_).hostname, credentialId }]])
+  expect((await api.credentials.$get()).status).toBe(401)
+  // For the screen that then signs out
+  await expect(deleteWallet()).rejects.toMatchObject({ cause: 'unauthorized' })
+  await auth.signOut()
+  expect((await auth.getSession()).data).toBeNull()
+  await expect(signIn()).rejects.toThrow()
 })

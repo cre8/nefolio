@@ -132,9 +132,10 @@ export function settingForm({ server, own }: SettingsView, name: SettingName): S
     input: {
       for: ['add', 'replace'],
       label: 'Your own addresses, one in each line',
+      // The server doesn't encrypt them
       hint: isTrust
-        ? "For the certificate of an authority, put access=, registration=, pid= or attestation= in front. With #sha256= and a fingerprint at the end, only that signer is accepted. 'none' in place of all lists trusts nobody."
-        : "Each is a JSON file with credentials. 'none' in place of all catalogs shows none.",
+        ? "For the certificate of an authority, put access=, registration=, pid= or attestation= in front. With #sha256= and a fingerprint at the end, only that signer is accepted. 'none' in place of all lists trusts nobody. Use no address with a secret in it."
+        : "Each is a JSON file with credentials. 'none' in place of all catalogs shows none. Use no address with a secret in it.",
       multiline: true,
     },
     choice: own[name]?.mode ?? 'server',

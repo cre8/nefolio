@@ -14,6 +14,7 @@ import { createVpToken, encryptionJwk, isEncrypted, isIsoMdoc } from './encrypte
 import { WalletError, withErrorCode } from './error.ts'
 import type { CredentialFormats, CredentialInfo, PresentationBinding } from './format.ts'
 import { type DocumentQueries, readDeviceRequest, verifyIsoMdocRequest } from './iso-mdoc.ts'
+import { isRefusal, type PresentationMistake } from './mistakes.ts'
 import { checkRegistration, registeredName } from './registration.ts'
 import { postForRequestObject } from './request-uri.ts'
 import { choicesFor, readTransactions, transactionClaims } from './transaction.ts'
@@ -36,11 +37,14 @@ import type {
   WalletCrypto,
   WalletStorage,
 } from './types.ts'
+import { changeClaim } from './wrong-presentation.ts'
 
 export interface PresentationSelection {
   /** The credential for each query, or a list of them where the view says `multiple`. */
   selection?: Record<string, string | string[]>
   choices?: number[]
+  /** What to do wrong, for someone who tests the verifier. The user confirms it with the rest. */
+  mistake?: PresentationMistake
 }
 
 const OPENID4VP_PROTOCOLS: OpenId4VpDcApiProtocol[] = ['openid4vp-v1-signed', 'openid4vp-v1-unsigned']
@@ -395,6 +399,7 @@ export class PresentationFlow {
   }
 
   private matchDcql(dcqlQuery: unknown): Promise<Matches | undefined> {
+    const isListed = this.options.trust.createListCheck?.()
     return this.match((credentials, chainOf) =>
       matchCredentials(dcqlQuery, credentials, async (credential, authority) => {
         const x5c = chainOf(credential)
@@ -404,7 +409,7 @@ export class PresentationFlow {
           return authority.values.some((value) => identifiers.includes(hex.encode(base64url.decode(value))))
         }
         if (authority.type !== 'etsi_tl') return false
-        for (const url of authority.values) if (await this.options.trust.isListed?.({ url, x5c })) return true
+        for (const url of authority.values) if (await isListed?.({ url, x5c })) return true
         return false
       })
     )
@@ -578,7 +583,9 @@ export class PresentationFlow {
         keyId === undefined
           ? await this.options.formats[format].present(encoded, claims)
           : await approved.present({ ...copy, keyId })
-      presentations.push({ queryId, presentation })
+      // The signer has no part in it without a key. With one it already made the mistake
+      const isWrong = keyId === undefined && selection.mistake === 'changed_claim'
+      presentations.push({ queryId, presentation: isWrong ? changeClaim(format, presentation) : presentation })
     }
     return this.submit(pending as OpenId4VpRequest, { vp_token: createVpToken(presentations) })
   }
@@ -666,12 +673,15 @@ export class PresentationFlow {
       const reason = [body?.error_description, body?.message, problem?.get('error_description')].find(
         (text) => typeof text === 'string'
       )
-      if (!response.ok || problem?.has('error')) {
+      const hasError = !('error' in answer) && typeof body?.error === 'string'
+      if (!response.ok || hasError || problem?.has('error')) {
         const status = response.ok ? '' : ` with status ${response.status}`
-        throw new WalletError(
+        const error = new WalletError(
           'verifier_error',
           `The verifier rejected the response${status}${reason ? `: ${reason}` : ''}`
         )
+        error.refused = response.ok || isRefusal(response.status)
+        throw error
       }
       return { redirectUri }
     })

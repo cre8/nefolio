@@ -34,6 +34,7 @@ beforeEach(async () => {
   remote = createRemoteSigners({
     db,
     url: 'http://signer',
+    webUrl: origin,
     token,
     fetch: async (request) => {
       if (!online) throw new TypeError('fetch failed')
@@ -209,7 +210,7 @@ test('someone who controls the API and its database can not share without the us
   await expect(remote.signers(mallory.userId).signer.signForIssuance(keyId, jwt)).rejects.toThrow('status 500')
   await expect(signer.signForIssuance(keyId, new TextEncoder().encode('kb'))).rejects.toThrow('status 500')
   // A key for a wallet that has no passkey
-  await expect(remote.signers('nobody').signer.createKey()).rejects.toThrow('status 500')
+  await expect(remote.signers('nobody').signer.createKey()).rejects.toThrow('was deleted')
 })
 
 test('an approval is only for its user, and expires', async () => {

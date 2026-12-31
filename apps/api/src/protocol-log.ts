@@ -20,6 +20,10 @@ export interface ProtocolLogStore extends ProtocolLog {
   listFailed(): Promise<FailedRequest[]>
 }
 
+export const deleteExpiredLogs = async (db: Database) => {
+  await db.delete(protocolLog).where(lt(protocolLog.createdAt, Date.now() - LIFETIME_MS))
+}
+
 /** What the wallet of one user exchanged. The wallet already removed the secrets and the values of claims. */
 export function createProtocolLog(db: Database, userId: string): ProtocolLogStore {
   const own = eq(protocolLog.userId, userId)
@@ -44,7 +48,7 @@ export function createProtocolLog(db: Database, userId: string): ProtocolLogStor
   return {
     async add(id, part, { replace } = {}) {
       // Of all users, as someone who doesn't come back would keep theirs
-      await db.delete(protocolLog).where(lt(protocolLog.createdAt, Date.now() - LIFETIME_MS))
+      await deleteExpiredLogs(db)
       const { createdAt, action, flow, party, steps } = part
       if (replace) await db.delete(protocolLog).where(and(ownLog(id), eq(protocolLog.action, action)))
       const error = steps.find((step) => step.type === 'error')

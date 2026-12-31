@@ -1,5 +1,5 @@
 import { and, desc, eq, gt, ne } from 'drizzle-orm'
-import { type Database, session } from './schema.ts'
+import { type Database, pushSubscription, session } from './schema.ts'
 
 /**
  * Where a user is signed in. Better Auth can list the sessions too, but only for a day after the sign-in, and with their
@@ -32,10 +32,16 @@ export function createSessions(options: { db: Database; userId: string; currentI
 
     async signOut(id: string) {
       await db.delete(session).where(and(eq(session.userId, userId), eq(session.id, id)))
+      await db
+        .delete(pushSubscription)
+        .where(and(eq(pushSubscription.userId, userId), eq(pushSubscription.sessionId, id)))
     },
 
     async signOutOthers() {
       await db.delete(session).where(and(eq(session.userId, userId), ne(session.id, currentId)))
+      await db
+        .delete(pushSubscription)
+        .where(and(eq(pushSubscription.userId, userId), ne(pushSubscription.sessionId, currentId)))
     },
   }
 }

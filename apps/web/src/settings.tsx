@@ -3,8 +3,10 @@ import { unwrap } from '@wallet/client'
 import type { InferResponseType } from 'hono/client'
 import { Download, LogOut, MonitorSmartphone, RefreshCw } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
-import { api, auth } from './api.ts'
+import { api } from './api.ts'
+import { DeleteWallet } from './delete-wallet.tsx'
 import { Devices } from './devices.tsx'
+import { Notifications, signOut } from './notifications.tsx'
 import { OwnSettings } from './own-settings.tsx'
 import { Passkeys } from './passkeys.tsx'
 import { Button, ErrorMessage, INPUT, OpenRow, Panel, Sheet } from './ui.tsx'
@@ -156,6 +158,7 @@ export function Settings() {
     <div className="space-y-4">
       <Passkeys />
       <Devices />
+      <Notifications />
       <OwnSettings />
       <TrustLists />
       <Panel>
@@ -194,10 +197,11 @@ export function Settings() {
         </p>
       </Panel>
       <Version />
-      <Button variant="secondary" onClick={() => auth.signOut()}>
+      <Button variant="secondary" onClick={() => signOut()}>
         <LogOut size={18} />
         Sign out
       </Button>
+      <DeleteWallet />
     </div>
   )
 }
