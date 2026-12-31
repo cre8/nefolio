@@ -10,6 +10,21 @@ A merge to `main` deploys the server: CI publishes the images, and <https://nefo
 hour, see docs/docker.md. So say in the pull request when it changes the database, as that needs a backup before the merge. A
 merge doesn't release the Android app and the extension, see docs/android.md. Work on a branch and open a pull request.
 
+## Checks by agents
+
+`.claude/agents/` has four agents that review a change. They only report. Before you open a pull request, run those that fit what
+changed, at the same time, and fix what they find or say in the pull request why not:
+
+| Agent             | Run it after a change to                                                                                 |
+| ----------------- | -------------------------------------------------------------------------------------------------------- |
+| `client-parity`   | The web app, the Android app, the extension, `packages/client`, or the routes of the API                 |
+| `docs-check`      | What a user, operator or tester can notice: features, settings, limits, commands, texts                  |
+| `security-check`  | `packages/core`, `apps/api`, `packages/monitoring`, the extension, or signing in, confirming and storing |
+| `usability-check` | A screen, a text on it or a flow                                                                         |
+
+Without more they check what the branch changes. Ask one for "everything" to check the whole repository. Check a finding in the
+code before you act on it, and don't fix what was there before in the same pull request, unless it is small.
+
 ## Working in parallel
 
 Tasks that change code at the same time each get their own git worktree, in `.claude/worktrees/`. Give subagents that edit
