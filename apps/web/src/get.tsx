@@ -5,12 +5,13 @@ import { LinkButton, Panel } from './ui.tsx'
 const REPOSITORY = 'https://github.com/cre8/nefolio'
 /** The names of the files are set in `.github/workflows/android.yml`. */
 const download = (file: string) => `${REPOSITORY}/releases/latest/download/${file}`
-const doc = (file: string) => `${REPOSITORY}/blob/main/docs/${file}`
+/** A page of `docs/`, see `apps/docs`. */
+const doc = (page: string) => `https://docs.nefolio.eudi-wallet.dev/${page}`
 
 const DOCS = [
-  { href: doc('features.md'), label: 'Everything that works, and what is missing' },
-  { href: doc('protocols.md'), label: 'How it uses the protocols' },
-  { href: doc('testing.md'), label: 'Test it against others' },
+  { href: doc('features'), label: 'Everything that works, and what is missing' },
+  { href: doc('protocols'), label: 'How it uses the protocols' },
+  { href: doc('testing'), label: 'Test it against others' },
   { href: `${REPOSITORY}/releases`, label: 'All builds' },
   { href: REPOSITORY, label: 'Source code' },
 ]
@@ -53,7 +54,7 @@ export const GetPage = () => (
         <li>Allow your browser to install apps when Android asks.</li>
         <li>To update it, install the latest build over it.</li>
       </Steps>
-      <TextLink href={doc('android.md')}>More about the app</TextLink>
+      <TextLink href={doc('android')}>More about the app</TextLink>
     </Client>
 
     <Client Icon={Puzzle} title="Browser extension">
@@ -74,7 +75,7 @@ export const GetPage = () => (
         <li>Reload the pages that are already open.</li>
         <li>To update it, replace the folder and reload the extension there.</li>
       </Steps>
-      <TextLink href={doc('browser-extension.md')}>More about the extension</TextLink>
+      <TextLink href={doc('browser-extension')}>More about the extension</TextLink>
     </Client>
 
     <Panel>
