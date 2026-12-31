@@ -1,6 +1,6 @@
-import type { Transaction } from '@wallet/core'
+import type { PresentationView, Transaction, TransactionType } from '@wallet/core'
 import { expect, test } from 'vitest'
-import { describeTransaction, presentationWords } from './transaction.ts'
+import { describeTransaction, presentationWords, transactionIssuers } from './transaction.ts'
 
 const payee = { name: 'Example Shop', id: 'DE02100100109307118603' }
 const payment = (payload: object) =>
@@ -62,4 +62,63 @@ test('asks for what the user does', () => {
     approve: 'Confirm',
   })
   expect(presentationWords({ transactions: [payment({}), payment({})] }).title).toBe('Confirm transactions?')
+})
+
+const labels = (path: string[], name: string): TransactionType => ({
+  type: 'urn:eudi:sca:payment:1',
+  title: [{ locale: 'en', name: 'Card payment' }],
+  hint: [],
+  claimLabels: [{ path: ['payload', ...path], names: [{ locale: 'en', name }] }],
+})
+
+test('adds what the issuer calls a value, next to the words of the wallet', () => {
+  const { rows } = describeTransaction(payment({}), labels(['transaction_id'], 'Order'))
+  expect(rows[0]).toEqual({ label: 'Transaction ID', value: 'order-4711', issuerLabel: 'Order' })
+})
+
+test('lets no label of the issuer change what matters most', () => {
+  const plain = describeTransaction(payment({}))
+  for (const path of [['amount'], ['currency'], ['payee', 'name']]) {
+    expect(describeTransaction(payment({}), labels(path, 'Free of charge'))).toEqual(plain)
+  }
+})
+
+const viewOf = (
+  transactionTypes: Record<string, TransactionType[] | undefined>,
+  queryIds = Object.keys(transactionTypes)
+) =>
+  ({
+    transactions: [payment({})],
+    transactionQueries: [queryIds],
+    choices: [Object.keys(transactionTypes).map((id) => [id])],
+    queries: Object.entries(transactionTypes).map(([queryId, types]) => ({
+      queryId,
+      options: [{ credentialId: `c-${queryId}`, name: queryId, transactionTypes: types }],
+    })),
+  }) as unknown as PresentationView
+
+test('warns when the issuer does not allow the credential to confirm it, or says nothing', () => {
+  const view = viewOf({ card: [labels([], '')], login: [], pid: undefined })
+  const issuerOf = (choice: number) => transactionIssuers(view, { choices: [choice] })[0]
+  expect(issuerOf(0)).toMatchObject({ title: 'Card payment', hint: undefined })
+  expect(issuerOf(0)?.warning).toBeUndefined()
+  expect(issuerOf(1)?.warning).toContain("doesn't allow it to confirm this (payment)")
+  expect(issuerOf(2)?.warning).toContain("doesn't know whether the issuer")
+})
+
+test('keeps the warning readable, whatever the credential is called', () => {
+  const view = viewOf({ card: [] })
+  Object.assign(view.queries[0]?.options[0] ?? {}, {
+    name: `\u202eCard${'\u0301'.repeat(40)}${'\n'.repeat(40)}${'x'.repeat(500)}`,
+  })
+  const warning = transactionIssuers(view, {})[0]?.warning ?? ''
+  expect(warning).toMatch(/^The issuer of “Card\u0301{3} x+…” doesn't allow it/)
+  expect(warning.length).toBeLessThan(200)
+})
+
+test('looks at the credential that is selected', () => {
+  const view = viewOf({ card: [] })
+  view.queries[0]?.options.push({ credentialId: 'other', name: 'Other', transactionTypes: [labels([], '')] } as never)
+  expect(transactionIssuers(view, {})[0]?.warning).toBeDefined()
+  expect(transactionIssuers(view, { selection: { card: 'other' } })[0]?.warning).toBeUndefined()
 })

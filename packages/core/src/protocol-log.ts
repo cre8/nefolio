@@ -1,6 +1,7 @@
 import { type ValidationIssue, validationErrorMessage } from '@owf/identity-common'
 import type { WalletFetch } from './callbacks.ts'
 import { WalletError } from './error.ts'
+import type { MistakeResult } from './mistakes.ts'
 import { body, createRedactor, describeData, describeHeaders, describeIsoMdocResponse } from './protocol-fields.ts'
 import { fit, id as identifier, isObject, type LogValue, party, type Redactor, splitUrl, text } from './redactor.ts'
 import type { DcApiIssuanceResponse, DcApiRequest, DcApiResponse, WalletCrypto } from './types.ts'
@@ -68,6 +69,10 @@ export interface LogPart {
   action: LogAction
   /** The issuer or the verifier, as it is called in the request. */
   party?: string
+  /** How the wallet was set up, when that is not as usual. In words, and without secrets. */
+  setup?: string[]
+  /** What the wallet did wrong on purpose, and what the other side made of it. Both are from a fixed list. */
+  mistake?: MistakeResult
   steps: LogStep[]
 }
 
@@ -112,11 +117,10 @@ export class Recorder {
   readonly fetch: WalletFetch
   readonly crypto: WalletCrypto
   private readonly exchanges: Exchange[] = []
-  /** By the JWE. */
+  /** By the encrypted text. */
   private readonly plaintexts = new Map<string, string>()
-  private sealed: Uint8Array | undefined
 
-  constructor({ fetch, crypto }: { fetch: WalletFetch; crypto: WalletCrypto }) {
+  constructor({ fetch, crypto }: Parties) {
     this.fetch = (async (url: string | URL, init?: RequestInit, ...rest: unknown[]) => {
       const exchange: Exchange = { at: Date.now(), duration: 0, url: String(url), init }
       this.exchanges.push(exchange)
@@ -152,12 +156,11 @@ export class Recorder {
           },
         }
       },
-      sealHpke: (options) => {
-        this.sealed = options.plaintext
-        return crypto.sealHpke(options)
-      },
     }
   }
+
+  /** For what the signer encrypted, which only it can decode. */
+  readonly onEncrypted = (response: string, content: string): void => void this.plaintexts.set(response, content)
 
   /** What happened, without anything that must not be kept. */
   async describe(options: { received?: Received; returned?: Returned; error?: unknown }): Promise<{
@@ -189,7 +192,7 @@ export class Recorder {
         at: Date.now(),
         protocol,
         data: isIsoMdoc
-          ? describeIsoMdocResponse(this.sealed ?? new Uint8Array(), redactor)
+          ? describeIsoMdocResponse(this.plaintexts.get(String((data as { response?: unknown }).response)), redactor)
           : describeData(data as Record<string, unknown>, redactor),
       })
     }
@@ -378,18 +381,27 @@ export interface RecordOptions<T> {
   /** For actions that say what went wrong instead of throwing it. */
   errorOf?: (result: T) => unknown
   returned?: (result: T) => Returned | undefined
+  /** The mistake that was made on purpose. When it fails, the error has it. */
+  mistakeOf?: (result: T) => MistakeResult | undefined
   /** Keep only the last time that this was done for the id. */
   replace?: boolean
 }
 
-type Parties = ConstructorParameters<typeof Recorder>[0]
+/** What an action talks to others with. */
+export interface Parties {
+  fetch: WalletFetch
+  crypto: WalletCrypto
+  onEncrypted?: (response: string, content: string) => void
+}
 
 /** Writes the log of a wallet, if it has one. Whatever goes wrong with that, the wallet goes on. */
 export class FlowLog {
   private readonly log: ProtocolLog | undefined
+  private readonly setup: string[] | undefined
 
-  constructor(log: ProtocolLog | undefined) {
+  constructor(log: ProtocolLog | undefined, setup?: string[]) {
     this.log = log
+    this.setup = setup
   }
 
   /** Runs one action. When it fails, the error gets the id of the log, so that the client can show it. */
@@ -402,7 +414,9 @@ export class FlowLog {
       const saved = await this.quietly(async (log) => {
         const returned = result === undefined ? undefined : options.returned?.(result)
         const { steps, party } = await recorder.describe({ received: options.received, returned, error })
-        const part = { createdAt, flow: options.flow, action: options.action, party, steps }
+        const { flow, action, mistakeOf } = options
+        const mistake = error instanceof WalletError ? error.mistake : result && mistakeOf?.(result)
+        const part = { createdAt, flow, action, party, setup: this.setup, ...(mistake && { mistake }), steps }
         await log.add(id, part, { replace: options.replace })
       })
       return saved ? id : undefined

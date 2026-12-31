@@ -43,7 +43,7 @@ export function scrubBreadcrumb<T extends Breadcrumb>(breadcrumb: T): T | null {
   if (!/^(fetch|xhr|http|navigation|app\.lifecycle|ui\.lifecycle)$/.test(category ?? '')) return null
   const kept: Record<string, unknown> = {}
   for (const key of ['method', 'status_code', 'state', 'screen']) if (key in data) kept[key] = data[key]
-  for (const key of ['url', 'from', 'to']) if (typeof data[key] === 'string') kept[key] = scrubUrl(data[key])
+  for (const key of ['url', 'from', 'to']) if (typeof data[key] === 'string') kept[key] = scrubText(scrubUrl(data[key]))
   return { type, category, level, timestamp, data: kept } as T
 }
 

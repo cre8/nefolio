@@ -55,8 +55,10 @@ test('shows what an issuer has, and stores nothing', async () => {
     ['pid-attested', 'Test PID (attested)', 'dc+sd-jwt'],
     ['pid-attestation-proof', 'Test PID (mdoc, attested)', 'mso_mdoc'],
     ['pid-mdoc', 'Test PID (mdoc)', 'mso_mdoc'],
+    // Only its type metadata has a name, which isn't loaded before the user wants the credential
+    ['card', 'card', 'dc+sd-jwt'],
   ])
-  expect(view.credentials.map(({ unbound }) => unbound ?? false)).toEqual([false, true, false, false, false])
+  expect(view.credentials.map(({ unbound }) => unbound ?? false)).toEqual([false, true, false, false, false, false])
   expect(view.credentials[0]?.display).toHaveLength(2)
   await expect(wallet.approve(view.id)).rejects.toMatchObject({ code: 'request_not_found' })
   expect(await wallet.listHistory()).toEqual([])
@@ -79,7 +81,7 @@ test('says which credentials it does not accept', async () => {
   parties.settings.keyBinding = false
   parties.settings.unknownFormat = true
   const view = await describeIssuer(issuer, createWallet({ provider: undefined }))
-  expect(view.credentials.map(({ configurationId }) => configurationId)).toEqual(['pid', 'pid-unbound'])
+  expect(view.credentials.map(({ configurationId }) => configurationId)).toEqual(['pid', 'pid-unbound', 'card'])
   expect(view.unsupported).toEqual([
     { configurationId: 'pid-attested', name: 'Test PID (attested)', reason: expect.stringContaining('attestation') },
     expect.objectContaining({ configurationId: 'pid-attestation-proof' }),

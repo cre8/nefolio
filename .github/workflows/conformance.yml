@@ -1,0 +1,50 @@
+name: Conformance
+
+# Runs the wallet against services that others run, see docs/testing.md. So it is not part of CI: when they are down or
+# change, that must not hold up a pull request
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: conformance
+
+jobs:
+  conformance:
+    name: ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Without the tests that wait for a credential to expire
+          - suite: wallet-qa
+            args: --fast
+          - suite: playground
+    env:
+      QA_URL: https://conformance.eudiplo.com
+      PLAYGROUND_URL: https://playground.eudi-wallet.org
+      TRUST_LISTS: https://trustlists-sandbox.eudihub.de/wrpac-provider.jwt
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @wallet/conformance...
+      # With `bash` the step also fails when the first command of a pipe does
+      - run: pnpm --silent --filter @wallet/conformance ${{ matrix.suite }} ${{ matrix.args }} 2>&1 | tee result.txt
+        shell: bash
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f result.txt ]; then
+            { echo '````text'; cat result.txt; echo '````'; } >> "$GITHUB_STEP_SUMMARY"
+          fi

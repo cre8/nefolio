@@ -1,8 +1,10 @@
 import { useMutation } from '@tanstack/react-query'
+import { passkeyHint, WALLET_DELETED } from '@wallet/client'
 import { Fingerprint } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 import { auth } from './api.ts'
-import { Button, ErrorMessage, Field, INPUT } from './ui.tsx'
+import { lastDeletion } from './delete-wallet.tsx'
+import { Button, ErrorMessage, Field, INPUT, Panel } from './ui.tsx'
 
 export function SignIn() {
   const [name, setName] = useState('')
@@ -14,6 +16,7 @@ export function SignIn() {
           ? await auth.signIn.passkey()
           : await auth.passkey.addPasskey({ name, context: name, createSession: true })
       if (error) throw new Error(error.message ?? 'The passkey could not be used')
+      lastDeletion.done = false
       auth.$store.notify('$sessionSignal')
     },
   })
@@ -32,6 +35,14 @@ export function SignIn() {
       </div>
 
       <div className="space-y-4">
+        {lastDeletion.done && (
+          <Panel>
+            <div role="status">
+              <p className="font-semibold">{WALLET_DELETED}</p>
+              <p className="mt-1 text-muted text-sm">{passkeyHint(window.location.hostname)}</p>
+            </div>
+          </Panel>
+        )}
         <form onSubmit={signUp} className="space-y-4">
           <Field label="Name of the wallet">
             <input

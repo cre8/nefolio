@@ -202,16 +202,20 @@ export function readDeviceRequest(encoded: string): DocumentQueries {
 
 const idOf = (index: number) => `document-${index + 1}`
 
-/** Puts presentations with one document each in one response, and encrypts it to the website. */
-export async function createIsoMdocResponse(
-  presentations: string[],
-  request: IsoMdocRequestData,
-  options: { origin: string; crypto: WalletCrypto }
-): Promise<{ response: string }> {
+/** Puts presentations with one document each in one `DeviceResponse`. */
+export function joinDocuments(presentations: string[]): Uint8Array {
   const documents = presentations.flatMap(
     (presentation) => DeviceResponse.fromEncodedForOid4Vp(presentation).documents ?? []
   )
-  const deviceResponse = DeviceResponse.createSimple({ documents }).encode()
+  return DeviceResponse.createSimple({ documents }).encode()
+}
+
+/** Encrypts a `DeviceResponse` to the website. */
+export async function encryptIsoMdocResponse(
+  deviceResponse: Uint8Array,
+  request: IsoMdocRequestData,
+  options: { origin: string; crypto: WalletCrypto }
+): Promise<string> {
   const { docRequests } = DeviceRequest.decode(base64url.decode(request.deviceRequest))
   const limit = Math.min(...docRequests.map(({ itemsRequest }) => itemsRequest.requestInfo?.maximumResponseSize ?? 1e9))
   if (deviceResponse.length > limit) {
@@ -220,7 +224,7 @@ export async function createIsoMdocResponse(
 
   const { enc, ciphertext } = await encrypt(deviceResponse, request, options)
   const encryptedResponseData = EncryptedResponseData.create({ enc, ciphertext })
-  return { response: EncryptedResponse.create({ encryptedResponseData }).toBase64Url() }
+  return EncryptedResponse.create({ encryptedResponseData }).toBase64Url()
 }
 
 async function encrypt(

@@ -1,3 +1,4 @@
+import { createListCache } from './list-cache.ts'
 import { type Database, user } from './schema.ts'
 
 const TIMEOUT_MS = 2000
@@ -34,3 +35,7 @@ export function createHealthCheck(name: string, check: () => Promise<unknown>): 
 /** Reads a table, as SQLite doesn't open the file for a query without one. */
 export const createDatabaseCheck = (db: Database) =>
   createHealthCheck('database', async () => db.select({ id: user.id }).from(user).limit(1))
+
+/** Always writes the same row, as reading also works when the disk is full. */
+export const createWriteCheck = (db: Database) =>
+  createHealthCheck('database', () => createListCache(db).put({ url: 'health', checkedAt: Date.now() }))

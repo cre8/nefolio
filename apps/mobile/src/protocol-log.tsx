@@ -6,6 +6,7 @@ import {
   type LogPart,
   type LogStepView,
   logIdOf,
+  mistakeOf,
   NO_LOG,
   unwrap,
 } from '@wallet/client'
@@ -18,6 +19,7 @@ import Trash2 from 'lucide-react-native/icons/trash-2'
 import { useState } from 'react'
 import { Platform, Pressable, Share, StyleSheet, View } from 'react-native'
 import { api } from './api.ts'
+import { MistakeOutcome } from './mistake.tsx'
 import { useColors } from './theme.ts'
 import { Button, ErrorMessage, Panel, Row, Sheet, SheetContext, Text } from './ui.tsx'
 
@@ -73,7 +75,7 @@ export function LogSheet(props: {
           </Text>
         )}
         {data &&
-          describeLog(data).map(({ title, time, steps }, index) => (
+          describeLog(data).map(({ title, time, setup, mistake, steps }, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: steps are only added at the end
             <Panel key={index}>
               <View style={styles.header}>
@@ -82,6 +84,12 @@ export function LogSheet(props: {
                   {time}
                 </Text>
               </View>
+              {setup && (
+                <Text size="sm" color="muted">
+                  {setup}
+                </Text>
+              )}
+              <MistakeOutcome mistake={mistake} />
               {steps.map((step, index) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: they don't change
                 <Step key={index} step={step} />
@@ -170,6 +178,7 @@ export function RequestError({ error }: { error: Error | null }) {
   return (
     error && (
       <View style={styles.error}>
+        <MistakeOutcome mistake={mistakeOf(error)} />
         <ErrorMessage error={error} />
         {id && <LogButton key={id} id={id} />}
       </View>
