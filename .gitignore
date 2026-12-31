@@ -25,3 +25,6 @@ nefolio-extension.zip
 
 packages/browser-tests/test-results
 packages/browser-tests/playwright-report
+
+.docusaurus
+apps/docs/build

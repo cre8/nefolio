@@ -7,6 +7,13 @@
       "runtimeArgs": ["dev"],
       "port": 5173,
       "autoPort": true
+    },
+    {
+      "name": "docs",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": ["-c", "pnpm --dir apps/docs dev --no-open --port $PORT"],
+      "port": 3200,
+      "autoPort": true
     }
   ]
 }

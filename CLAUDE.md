@@ -2,8 +2,9 @@
 
 A cloud wallet to test EUDI issuers and verifiers with. @docs/architecture.md has the structure and the rules for the code.
 
-Before you finish a change, run what CI runs: `pnpm style:check`, `pnpm types:check` and `pnpm test`. After a change
-to the web app or to what it gets from the server, also run `pnpm test:browser`, see docs/testing.md.
+Before you finish a change, run what CI runs: `pnpm style:check`, `pnpm types:check` and `pnpm test`. After a change to
+`docs/`, also build its website, see "Documentation" in docs/architecture.md. After a change to the web app or to what
+it gets from the server, also run `pnpm test:browser`, see docs/testing.md.
 
 A merge to `main` deploys the server: CI publishes the images, and <https://nefolio.eudi-wallet.dev> takes them within about an
 hour, see docs/docker.md. So say in the pull request when it changes the database, as that needs a backup before the merge. A

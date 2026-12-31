@@ -60,6 +60,8 @@ prepares a new one.
 
 ## Documentation
 
+Read it at <https://docs.nefolio.eudi-wallet.dev>, or here:
+
 - [What the wallet supports](docs/features.md): what works and what is missing
 - [Deploy it to Cloudflare](docs/deploy.md): database, settings, encrypting the keys
 - [Run it with Docker](docs/docker.md): the wallet and its signer, on your own server
