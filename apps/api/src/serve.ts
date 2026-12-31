@@ -8,6 +8,15 @@ export interface NodeEnv {
 }
 
 /**
+ * Lets the rest of a body be read that nobody wants, as when a request is refused. The stream of the `Request` would pause it.
+ * Then `@hono/node-server` closes the connection after half a second, which fails the next request that a client or a proxy
+ * sends on it.
+ */
+function skipBody(incoming: IncomingMessage) {
+  if (!incoming.readableEnded) incoming.removeAllListeners('data')
+}
+
+/**
  * Serves `fetch` until the process is told to stop. Then it accepts nothing new and finishes what it started, as an
  * issuance has already used up its one-time code, and a presentation may already be sent. That can take up to `stopWithinMs`.
  */
@@ -15,11 +24,13 @@ export function serve(options: {
   fetch: (request: Request, env: NodeEnv) => Response | Promise<Response>
   port: number
   stopWithinMs: number
+  /** Called when it has to stop, for what else has to be finished before that. */
+  finish?: () => Promise<unknown>
   /** Called at the end, for example to close the database. */
   onStop: () => unknown
   onListen: () => void
 }): void {
-  const { fetch, port, stopWithinMs, onStop, onListen } = options
+  const { fetch, port, stopWithinMs, finish, onStop, onListen } = options
   /** The requests that are handled, also those whose client is gone, and the responses that are sent. */
   const active = new Set<unknown>()
   /** The connections without a request. Browsers keep them for later, or open them in advance. */
@@ -36,6 +47,7 @@ export function serve(options: {
         try {
           return await fetch(request, env as NodeEnv)
         } finally {
+          skipBody((env as NodeEnv).incoming)
           done(handling)
         }
       },
@@ -82,12 +94,18 @@ export function serve(options: {
     }
     stoppingSince = Date.now()
     console.log(`${signal}: stopping, with ${active.size > 0 ? 'requests' : 'no request'} in progress`)
+    if (finish) {
+      active.add(finish)
+      finish()
+        .catch(console.error)
+        .finally(() => done(finish))
+    }
     // Not `server.close()`, which also cuts off a response that is complete but not sent yet, as with a slow client
     Server.prototype.close.call(server)
     for (const socket of idle) socket.destroy()
     if (active.size === 0) return void exit(0)
     setTimeout(() => {
-      console.error(`Stopped with requests that were not finished after ${stopWithinMs / 1000} seconds`)
+      console.error(`Stopped with something that was not finished after ${stopWithinMs / 1000} seconds`)
       exit(1)
     }, stopWithinMs)
   }

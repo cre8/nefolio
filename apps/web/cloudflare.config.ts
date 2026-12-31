@@ -31,6 +31,7 @@ export default defineConfig({
       CLIENT_ID: bindings.text(process.env.CLIENT_ID ?? ''),
       // Whether users can use other settings than the four above for their own wallet
       ALLOW_OWN_SETTINGS: bindings.text(process.env.ALLOW_OWN_SETTINGS ?? 'true'),
+      ALLOW_MISTAKES: bindings.text(process.env.ALLOW_MISTAKES ?? 'true'),
       // Of the certificate that the Android app is signed with. When empty, passkeys don't work in the app
       ANDROID_CERT_SHA256: bindings.text(process.env.ANDROID_CERT_SHA256 ?? ''),
       // Set it for a deployment, see docs/deploy.md

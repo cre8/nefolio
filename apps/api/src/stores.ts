@@ -1,6 +1,7 @@
 import type { DeferredCredential, KeyStore, StoredCredential, WalletStorage } from '@wallet/core'
-import { and, asc, desc, eq, lt, lte, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, lt, lte, sql } from 'drizzle-orm'
 import { createKeyStore, type KeyVault } from './key-vault.ts'
+import { announce } from './push-subscriptions.ts'
 import { credential, type Database, deferredCredential, historyEntry, lease, pendingRequest } from './schema.ts'
 import { createStoredSecrets } from './stored-secrets.ts'
 
@@ -8,13 +9,32 @@ const DAY_MS = 24 * 60 * 60 * 1000
 /** Each time another client changed the credential first, so even a few in a row are unlikely. */
 const UPDATE_ATTEMPTS = 10
 
+/** Requests that were never answered, of all users. */
+export async function deleteExpiredRequests(
+  db: Database,
+  deleteKey: (owner: string, keyId: string) => Promise<void>
+): Promise<void> {
+  const expired = await db
+    .select()
+    .from(pendingRequest)
+    .where(lt(pendingRequest.createdAt, Date.now() - DAY_MS))
+  // Without decrypting them, as they are of others
+  for (const { id, userId: owner, data } of expired) {
+    // First, as nothing would know of the key any more when that fails
+    if (data.type === 'authorization') await deleteKey(owner, data.key.keyId)
+    await db.delete(pendingRequest).where(and(eq(pendingRequest.userId, owner), eq(pendingRequest.id, id)))
+  }
+}
+
 /** The stores of one user. Every query has the user id in it, so one user can't reach the data of another. */
 export function createStores(
   db: Database,
   userId: string,
   vault: KeyVault,
   /** Also for keys of others, as what expired is cleaned up for all users at once. */
-  deleteKey = (owner: string, keyId: string) => vault.deleteHolderKey(owner, keyId)
+  deleteKey = (owner: string, keyId: string) => vault.deleteHolderKey(owner, keyId),
+  /** Whether saving a request deletes those of all users that expired. */
+  { cleanUp = true } = {}
 ): { storage: WalletStorage; keys: KeyStore } {
   const ownCredential = (id: string) => and(eq(credential.userId, userId), eq(credential.id, id))
 
@@ -152,15 +172,7 @@ export function createStores(
       },
       async saveRequest(plain) {
         const data = await secrets.request.seal(plain.id, plain)
-        // Requests that were never answered, of all users
-        const expired = await db
-          .delete(pendingRequest)
-          .where(lt(pendingRequest.createdAt, Date.now() - DAY_MS))
-          .returning()
-        // Without decrypting them, as they are of others
-        for (const { userId: owner, data } of expired) {
-          if (data.type === 'authorization') await deleteKey(owner, data.key.keyId)
-        }
+        if (cleanUp) await deleteExpiredRequests(db, deleteKey)
         await db.insert(pendingRequest).values({ id: data.id, userId, data, createdAt: data.createdAt })
       },
       async takeRequest(id) {
@@ -193,9 +205,16 @@ export function createStores(
           .insert(historyEntry)
           .values({ id, userId, data, createdAt })
           .onConflictDoUpdate({ target: [historyEntry.userId, historyEntry.id], set: { data, createdAt } })
+        if (data.unseen) await announce(db, userId, data.status === 'failed' ? 'failed' : 'arrived')
       },
       async deleteHistoryEntry(id) {
         await db.delete(historyEntry).where(and(eq(historyEntry.userId, userId), eq(historyEntry.id, id)))
+      },
+      async markHistorySeen(ids) {
+        await db
+          .update(historyEntry)
+          .set({ data: sql`json_remove(${historyEntry.data}, '$.unseen')` })
+          .where(and(eq(historyEntry.userId, userId), inArray(historyEntry.id, ids)))
       },
     },
   }

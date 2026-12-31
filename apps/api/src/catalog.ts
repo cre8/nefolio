@@ -103,6 +103,11 @@ function keepOwn(cache: CatalogCache, key: string, entry: { value?: unknown; err
   }
 }
 
+/** For a wallet that was deleted. The scope of a user starts with their id, see `setup.ts`. */
+export function forgetOwnCatalogs(cache: CatalogCache, userId: string): void {
+  for (const key of cache.keys()) if (key.startsWith(`${OWN_PREFIX}${userId} `)) cache.delete(key)
+}
+
 export function createCatalogs(options: {
   sources: (string | Catalog)[]
   /**

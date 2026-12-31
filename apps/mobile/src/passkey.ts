@@ -26,5 +26,14 @@ async function run<T>(prompt: () => Promise<unknown>): Promise<T> {
 export const getPasskey = (options: PublicKeyCredentialRequestOptionsJSON) =>
   run<AuthenticationResponseJSON>(() => Passkey.get(options as Parameters<typeof Passkey.get>[0]))
 
+/** Tells the password managers that a passkey no longer opens anything. Not all of them remove it, so this never fails. */
+export async function forgetPasskey(rpId: string, credentialId: string): Promise<void> {
+  try {
+    await Passkey.signalUnknownCredential({ rpId, credentialId })
+  } catch (error) {
+    console.warn('The passkey could not be removed from the password manager', error)
+  }
+}
+
 export const createPasskey = (options: PublicKeyCredentialCreationOptionsJSON) =>
   run<RegistrationResponseJSON>(() => Passkey.create(options as Parameters<typeof Passkey.create>[0]))

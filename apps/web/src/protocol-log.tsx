@@ -6,12 +6,14 @@ import {
   type LogPart,
   type LogStepView,
   logIdOf,
+  mistakeOf,
   NO_LOG,
   unwrap,
 } from '@wallet/client'
 import { ChevronDown, CircleAlert, Download, ListTree, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { api } from './api.ts'
+import { MistakeOutcome } from './mistake.tsx'
 import { Button, ErrorMessage, LinkButton, Panel, Sheet } from './ui.tsx'
 
 /** Requests that failed before they got an entry in the history. */
@@ -47,7 +49,7 @@ export function LogSheet(props: {
       <ErrorMessage error={error ?? remove.error} />
       {data && <p className="text-muted text-sm">{data.length > 0 ? LOG_HINT : NO_LOG}</p>}
       {data &&
-        describeLog(data).map(({ title, time, setup, steps }, index) => (
+        describeLog(data).map(({ title, time, setup, mistake, steps }, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: steps are only added at the end
           <Panel key={index}>
             <div className="flex items-baseline justify-between gap-3">
@@ -55,6 +57,11 @@ export function LogSheet(props: {
               <span className="shrink-0 text-muted text-sm">{time}</span>
             </div>
             {setup && <p className="mt-1 break-words text-muted text-sm">{setup}</p>}
+            {mistake && (
+              <div className="mt-2">
+                <MistakeOutcome mistake={mistake} />
+              </div>
+            )}
             <ol className="mt-1 divide-y divide-line">
               {steps.map((step, index) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: they don't change
@@ -135,6 +142,7 @@ export function RequestError({ error }: { error: Error | null }) {
   return (
     error && (
       <div className="space-y-3">
+        <MistakeOutcome mistake={mistakeOf(error)} />
         <ErrorMessage error={error} />
         {id && <LogButton key={id} id={id} />}
       </div>

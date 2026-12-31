@@ -55,7 +55,8 @@ Deployments keep it. For a Node.js server, set it in `apps/api/.env`.
   Time Travel of D1, they are still in the clear.
 - Once tokens are encrypted, don't go back to a version of the server that can't read them.
 - It protects them when someone gets a copy of the database. The server itself can still use them, and so can whoever runs
-  it. The rest of the database is not encrypted, such as the claims in the credentials and the sessions of the users.
+  it. The rest of the database is not encrypted, such as the claims in the credentials, the sessions of the users, and
+  the addresses of their own trust lists and catalogs. So these should have no secrets in them.
 
 ## Good to know
 
@@ -66,14 +67,18 @@ Deployments keep it. For a Node.js server, set it in `apps/api/.env`.
   one can't be opened on the other.
 - The issuer and verifier must be reachable over public https. The ones in `packages/test-parties` keep their state in
   memory and only run locally.
-- To use other trust lists or another client ID, set `TRUST_LISTS`, `REQUIRE_TRUSTED_VERIFIERS` or `CLIENT_ID` in the environment each time
+- To use other trust lists or another client ID, set `TRUST_LISTS`, `REQUIRE_TRUSTED_VERIFIERS`, `CLIENT_ID` or `CATALOGS` in the environment each time
   you run `pnpm cf:deploy`. The same goes for `ALLOW_OWN_SETTINGS=false`, which stops users from
-  [changing these for their wallet](protocols.md#settings-of-a-wallet).
+  [changing these for their wallet](protocols.md#settings-of-a-wallet), and for `ALLOW_MISTAKES=false`, which turns off the
+  [deliberate mistakes](testing.md#deliberate-mistakes).
 - `/api/health` returns the commit that is deployed, and the settings show it next to that of the web app. For that,
   set `COMMIT=$(git rev-parse HEAD)` when you run `pnpm cf:deploy`.
 - The [limits](docker.md#limits) for each user and address are counted by each isolate for itself, so they are higher than there
   and only slow down a single client. For a strict limit, add a
   [rate limiting rule](https://developers.cloudflare.com/waf/rate-limiting-rules/).
+- Nothing happens by itself there: [deferred credentials and renewals](protocols.md#without-a-client) wait until a client is open,
+  [abandoned wallets](docker.md#abandoned-wallets) are kept, and there are no notifications of the browser. The Worker only knows
+  its own address during a request, and has no scheduled handler.
 - The free plan allows 10 ms of CPU time per request. If requests fail with error 1102, that is too little.
 
 ## Run the Worker locally

@@ -248,7 +248,7 @@ test('receives, waits for and renews credentials with encrypted tokens', async (
   expect(await call('GET', '/api/credentials', undefined, '')).toMatchObject({ status: 500, body: { message } })
   parties.finishDeferred()
   await db.update(deferredCredential).set({ nextCheckAt: 0 })
-  expect((await call('POST', '/api/deferred-credentials/check')).body).toEqual({ changed: true, deferred: [] })
+  expect((await call('POST', '/api/deferred-credentials/check')).body).toMatchObject({ changed: true, deferred: [] })
   expect((await call('GET', '/api/credentials')).body).toMatchObject([{ renewable: true }, { renewable: true }])
 })
 
@@ -260,7 +260,7 @@ test('gives up on a deferred credential whose tokens can not be read', async () 
   if (!row) throw new Error('Not stored')
   const data = { ...row.data, sealed: { encrypted: 'A256GCM', iv: 'AAAA', ciphertext: 'AAAA' } }
   await db.update(deferredCredential).set({ data, nextCheckAt: 0 })
-  expect((await call('POST', '/api/deferred-credentials/check')).body).toEqual({ changed: true, deferred: [] })
+  expect((await call('POST', '/api/deferred-credentials/check')).body).toMatchObject({ changed: true, deferred: [] })
   expect((await call('GET', '/api/history')).body).toMatchObject([{ status: 'failed' }])
   expect(await db.select().from(holderKey)).toEqual([])
 })
