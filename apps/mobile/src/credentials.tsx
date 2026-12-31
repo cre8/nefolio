@@ -154,6 +154,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
       footer={
         confirming && (
           <>
+            <RequestError error={remove.error} />
             <Text weight="500" center>
               Delete this credential? You can't undo this.
             </Text>
@@ -173,7 +174,6 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
       {description && <Text color="muted">{description}</Text>}
       <ProblemMessage problem={problem} />
       <UnboundMessage unbound={credential.unbound} />
-      <RequestError error={remove.error ?? renew.error ?? checkStatus.error} />
       <Panel>
         <Claims format={credential.format} claims={credential.claims} labels={credential.claimLabels} />
       </Panel>
@@ -220,7 +220,10 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
             </Button>
           </Row>
         )}
+        {/* Next to the button, as the top of the sheet is out of sight here */}
+        {details && <RequestError error={checkStatus.error} />}
       </Panel>
+      <RequestError error={renew.error} />
       {!confirming && credential.renewable && (
         <Row>
           <Button variant="secondary" icon={RefreshCw} onPress={() => renew.mutate()} disabled={renew.isPending}>

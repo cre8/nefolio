@@ -152,6 +152,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
       footer={
         confirming && (
           <div className="space-y-3">
+            <RequestError error={remove.error} />
             <p className="text-center font-medium">Delete this credential? You can't undo this.</p>
             <div className="flex gap-3">
               <Button variant="secondary" onClick={() => setConfirming(false)} disabled={remove.isPending}>
@@ -169,7 +170,6 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
       {description && <p className="text-muted">{description}</p>}
       <ProblemMessage problem={problem} />
       <UnboundMessage unbound={credential.unbound} />
-      <RequestError error={remove.error ?? renew.error ?? checkStatus.error} />
       <Panel>
         <Claims format={credential.format} claims={credential.claims} labels={credential.claimLabels} />
       </Panel>
@@ -203,7 +203,9 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
             ))}
           </dl>
           {status && (
-            <div className="mt-4">
+            <div className="mt-4 space-y-3">
+              {/* Next to the button, as the top of the sheet can be out of sight here */}
+              <RequestError error={checkStatus.error} />
               <Button variant="secondary" onClick={() => checkStatus.mutate()} disabled={checkStatus.isPending}>
                 {checkStatus.isPending ? 'Checking…' : 'Check the status now'}
               </Button>
@@ -214,6 +216,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
           </pre>
         </details>
       </Panel>
+      <RequestError error={renew.error} />
       {!confirming && credential.renewable && (
         <Button variant="secondary" onClick={() => renew.mutate()} disabled={renew.isPending}>
           <RefreshCw size={18} className={renew.isPending ? 'animate-spin' : ''} />

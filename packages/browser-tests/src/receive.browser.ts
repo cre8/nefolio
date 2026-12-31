@@ -86,3 +86,16 @@ test('deletes a credential, which can then not be shared', async ({ page }) => {
   await expect(asked.getByRole('button', { name: 'Decline' })).toBeVisible()
   await expect(asked.getByRole('button', { name: 'Share' })).toHaveCount(0)
 })
+
+test('says next to the button why the status could not be checked', async ({ page }) => {
+  await receive(page)
+  await page.route('**/api/credentials/*/status/check', (route) =>
+    route.fulfill({ status: 429, json: { error: 'too_many_requests', message: 'Too many requests. Try again in 9 s' } })
+  )
+  await credentials(page, 'Test PID, SD-JWT VC').click()
+  const details = sheet(page, 'Test PID')
+  await details.getByText('Technical details').click()
+  await details.getByRole('button', { name: 'Check the status now' }).click()
+  await expect(details.getByRole('alert')).toHaveText('Too many requests. Try again in 9 s')
+  await expect(details.getByRole('alert')).toBeInViewport()
+})
