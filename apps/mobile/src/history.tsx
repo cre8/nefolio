@@ -6,7 +6,7 @@ import {
   failureTitle,
   type HistoryEntry,
   hasLog,
-  isProblem,
+  markOf,
   mergeActivity,
   mistakeNote,
   partyName,
@@ -34,6 +34,8 @@ import { Button, ClaimNames, ErrorMessage, Panel, Party, Row, Sheet, Text } from
 
 const ICONS = { issuance: ArrowDownLeft, presentation: ArrowUpRight, deletion: Trash2 }
 
+const MARKS = { bad: ['bad', 'onBad'], unclear: ['warn', 'onWarn'], none: ['ground', 'ink'] } as const
+
 /** How many uses of a credential are shown before the user asks for all. */
 const RECENT_USES = 3
 
@@ -42,7 +44,7 @@ export const useHistory = () =>
 
 export function Activity() {
   const credentialName = useCredentialNames()
-  const { data, error } = useHistory()
+  const { data, error, isFetching } = useHistory()
   const { data: failed } = useFailedRequests()
   const items = data && mergeActivity(data, failed)
   const news = useNews(data)
@@ -50,7 +52,7 @@ export function Activity() {
   return (
     <View style={styles.list}>
       <ErrorMessage error={error} />
-      {items?.length === 0 && (
+      {items?.length === 0 && !isFetching && !error && (
         <Text color="muted" center>
           Nothing yet. What you receive and share will be listed here.
         </Text>
@@ -88,7 +90,7 @@ function useNews(entries?: HistoryEntry[]) {
 /** Where a credential was used, for the sheet of that credential. */
 export function CredentialUses({ credentialId }: { credentialId: string }) {
   const [all, setAll] = useState(false)
-  const { data, error } = useHistory()
+  const { data, error, isFetching } = useHistory()
   const uses = data && mergeActivity(usesOf(data, credentialId))
 
   return (
@@ -97,7 +99,7 @@ export function CredentialUses({ credentialId }: { credentialId: string }) {
         Where you used it
       </Text>
       <ErrorMessage error={error} />
-      {uses?.length === 0 && (
+      {uses?.length === 0 && !isFetching && !error && (
         <Text size="sm" color="muted">
           No uses in your activity yet.
         </Text>
@@ -129,7 +131,8 @@ function Entries(props: {
   return (
     <>
       {items.map((item) => {
-        const { Icon, failed, party, text, createdAt } = describe(item, namesOf)
+        const { Icon, mark = 'none', party, text, note, createdAt } = describe(item, namesOf)
+        const [background, ink] = MARKS[mark]
         const id = idOf(item)
         return (
           <Pressable
@@ -138,13 +141,18 @@ function Entries(props: {
             onPress={() => setOpenId(id)}
             style={[styles.entry, { backgroundColor: colors.surface }]}
           >
-            <View style={[styles.icon, { backgroundColor: failed ? colors.bad : colors.ground }]}>
-              <Icon size={20} color={failed ? colors.onBad : colors.ink} />
+            <View style={[styles.icon, { backgroundColor: colors[background] }]}>
+              <Icon size={20} color={colors[ink]} />
             </View>
             <View style={styles.text}>
               <Text weight="600" numberOfLines={1}>
                 {party}
               </Text>
+              {note && (
+                <Text size="sm" numberOfLines={1}>
+                  {note}
+                </Text>
+              )}
               <Text size="sm" numberOfLines={1}>
                 {text}
               </Text>
@@ -175,14 +183,21 @@ function describe(item: ActivityItem, namesOf: (entry: HistoryEntry) => string[]
   if (item.type === 'failure') {
     const { failure } = item
     const text = `${failureTitle(failure)} · ${failure.message}`
-    return { Icon: CircleAlert, failed: true, party: failureParty(failure), text, createdAt: failure.createdAt }
+    return {
+      Icon: CircleAlert,
+      mark: 'bad' as const,
+      party: failureParty(failure),
+      text,
+      createdAt: failure.createdAt,
+    }
   }
   const { entry } = item
   return {
     Icon: ICONS[entry.type],
-    failed: isProblem(entry),
+    mark: markOf(entry),
     party: partyName(entry.party),
-    text: [titleOf(entry), mistakeNote(entry), subjectOf(entry, namesOf(entry))].filter(Boolean).join(' · '),
+    text: [titleOf(entry), subjectOf(entry, namesOf(entry))].filter(Boolean).join(' · '),
+    note: mistakeNote(entry),
     createdAt: entry.createdAt,
   }
 }

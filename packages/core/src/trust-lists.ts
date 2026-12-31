@@ -45,6 +45,13 @@ const RETRY_MS = 5 * MINUTE_MS
 const MAX_LIST_BYTES = 10 * 1024 * 1024
 /** Anyone with a wallet can choose these, and the server keeps them. */
 const MAX_OWN_LIST_BYTES = 512 * 1024
+/** Each of them is read for every party that is checked, and the signature of the party can have to be tried with each. */
+const MAX_OWN_ANCHORS = 100
+/** A CRL is parsed for every check, see `revocation.ts`. */
+const MAX_OWN_CRL_BYTES = 32 * 1024
+/** Of the lists that a verifier names in one request. The user waits for them. */
+const MAX_NAMED_LISTS = 5
+const NAMED_LISTS_TIMEOUT_MS = 10_000
 /** A name is kept with each certificate of an entity. */
 const MAX_NAME_LENGTH = 300
 
@@ -141,13 +148,15 @@ export class TrustLists implements TrustPolicy {
     let found = await this.find(role, x5c, states)
     if (!found) {
       // It may have been added since the lists were fetched
+      const before = states
       states = await this.states(MINUTE_MS)
-      found = await this.find(role, x5c, states)
+      const isNew = states.some(({ checkedAt }, index) => checkedAt !== before[index]?.checkedAt)
+      if (isNew) found = await this.find(role, x5c, states)
     }
     if (!found) return { trusted: false, reason: whyNotFound(role, states) }
 
     const { url, list, anchor, path } = found
-    const { revoked, unchecked } = await this.checkRevocation(path)
+    const { revoked, unchecked } = await this.checkRevocation(path, this.isOwn(url) ? MAX_OWN_CRL_BYTES : undefined)
     if (revoked) return { trusted: false, reason: revoked }
     const whose = this.isOwn(url) ? 'your own' : 'the'
     const reason = `On ${whose} trust list of ${ROLE_NAMES[role]} by ${list.operator}, through ${anchor.name}`
@@ -159,15 +168,31 @@ export class TrustLists implements TrustPolicy {
     }
   }
 
-  async isListed({ url, x5c }: { url: string; x5c: string[] }): Promise<boolean> {
-    try {
-      const { anchors } = await this.load(this.findPinned(url) ?? url)
-      return (await findTrustPath({ x5c, anchors, crypto: this.options.crypto })) !== undefined
-    } catch (error) {
-      console.warn(
-        `Could not load the trust list ${url} of a verifier: ${error instanceof Error ? error.message : error}`
-      )
-      return false
+  createListCheck(): ReturnType<NonNullable<TrustPolicy['createListCheck']>> {
+    const { crypto } = this.options
+    const signal = AbortSignal.timeout(NAMED_LISTS_TIMEOUT_MS)
+    /** Each with what is known about the issuers, as a request can ask for the same many times. */
+    const lists = new Map<string, { list: Promise<TrustList | undefined>; issuers: Map<string, Promise<boolean>> }>()
+    const load = (url: string) =>
+      this.load(this.findPinned(url) ?? url, signal).catch((error) => {
+        const message = error instanceof Error ? error.message : error
+        console.warn(`Could not load the trust list ${url} of a verifier: ${message}`)
+        return undefined
+      })
+
+    const find = async (list: Promise<TrustList | undefined>, x5c: string[]) => {
+      const { anchors = [] } = (await list) ?? {}
+      return (await findTrustPath({ x5c, anchors, crypto }).catch(() => undefined)) !== undefined
+    }
+
+    return async ({ url, x5c }) => {
+      if (!lists.has(url) && lists.size >= MAX_NAMED_LISTS) return false
+      const { list, issuers } = lists.get(url) ?? { list: load(url), issuers: new Map() }
+      lists.set(url, { list, issuers })
+      const issuer = x5c.join()
+      const found = issuers.get(issuer) ?? find(list, x5c)
+      issuers.set(issuer, found)
+      return found
     }
   }
 
@@ -233,11 +258,13 @@ export class TrustLists implements TrustPolicy {
     return state
   }
 
-  private async load(source: string): Promise<TrustList> {
+  private async load(source: string, signal?: AbortSignal): Promise<TrustList> {
     const { role, url, signers } = parseTrustSource(source)
     const headers = { Accept: 'application/jwt, */*;q=0.5' }
-    const maxBytes = this.isOwn(source) ? MAX_OWN_LIST_BYTES : MAX_LIST_BYTES
-    const response = await limitedFetch(this.options.fetch, url, { headers }, maxBytes)
+    // Those of the operator can be larger than what a user or a verifier chose
+    const isLimited = this.isOwn(source) || !this.options.urls.includes(source)
+    const maxBytes = isLimited ? MAX_OWN_LIST_BYTES : MAX_LIST_BYTES
+    const response = await limitedFetch(this.options.fetch, url, { headers, signal }, maxBytes)
     if (!response.ok) throw new Error(`The server returned status ${response.status}`)
     const text = (await response.text()).trim()
     const { crypto } = this.options
@@ -246,6 +273,9 @@ export class TrustLists implements TrustPolicy {
       : await readTrustList(text, crypto, signers)
     // It can be larger than what was loaded, as each certificate has the name of its entity
     if (JSON.stringify(list).length > maxBytes) throw new Error(`The trust list has more than ${maxBytes / 1024} KB`)
+    if (isLimited && list.anchors.length > MAX_OWN_ANCHORS) {
+      throw new Error(`The trust list has more than ${MAX_OWN_ANCHORS} certificates`)
+    }
     return list
   }
 }

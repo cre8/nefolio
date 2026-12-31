@@ -33,6 +33,7 @@ in the activity and in the [protocol log](protocol-log.md):
   failed (5xx), was too busy (429), didn't find the address (404) or didn't answer said nothing about the mistake. A verifier can
   refuse a second answer to a request whatever is in it, so use a new request for each mistake. It is also unclear when an
   authorization server took a wrong DPoP proof or attestation, and only the credential endpoint then refused.
+  With a mistake in the wallet attestation it also says this when you cancel at an issuer to which nothing was sent yet.
 
 Only the mistakes that are possible for the request are there. What they do, and why they have to be refused:
 

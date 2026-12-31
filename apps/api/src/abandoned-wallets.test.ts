@@ -126,6 +126,36 @@ test('nobody can use a wallet while it is deleted, and an interrupted deletion g
   expect(await users()).toEqual([])
 })
 
+test('marks no wallet while the signer is down, and stops when that happens', async () => {
+  for (const id of ['a', 'b', 'c']) await addUser(id, daysAgo(100))
+  let healthy = false
+  const options = { afterDays: 90, checkSigner: async () => healthy }
+  expect(await run(options)).toEqual({ deleted: 0, refused: 0 })
+  expect(await createUses(db)('a')).toBe(true)
+  await db.update(user).set({ lastUsedAt: daysAgo(100) })
+
+  healthy = true
+  onDelete = async () => {
+    healthy = false
+  }
+  expect(await run(options)).toEqual({ deleted: 1, refused: 0 })
+  expect(await db.select({ id: user.id, abandonedAt: user.abandonedAt }).from(user)).toEqual([
+    { id: 'b', abandonedAt: null },
+    { id: 'c', abandonedAt: null },
+  ])
+})
+
+test('keeps an expired request for the next run when its key could not be deleted', async () => {
+  await addUser('alice', new Date())
+  const data = { type: 'authorization', key: { keyId: 'key' } } as never
+  await db.insert(pendingRequest).values({ id: 'old', userId: 'alice', data, createdAt: daysAgo(2).getTime() })
+  const down = () => Promise.reject(new Error('The signer is down'))
+  await expect(deleteExpiredRows(db, down)).rejects.toThrow('The signer is down')
+  expect(await db.select().from(pendingRequest)).toHaveLength(1)
+  await deleteExpiredRows(db, async () => {})
+  expect(await db.select().from(pendingRequest)).toEqual([])
+})
+
 test.each([{}, { afterDays: 365 }, { emptyAfterDays: 365 }])(
   'keeps what was not deleted yet when the operator changes it to %j',
   async (options) => {

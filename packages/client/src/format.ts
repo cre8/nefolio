@@ -118,5 +118,9 @@ export const STATUS_NAMES: Record<CredentialStatus, string> = {
   suspended: 'Suspended',
   unknown: "The issuer's list could not be read",
 }
+/** The answer to a user who checked it, as nothing else changes when it is the same as before. */
+export const checkedStatus = (checked?: { status: CredentialStatus | null; at: number }) =>
+  checked?.status && `${STATUS_NAMES[checked.status]}, checked at ${new Date(checked.at).toLocaleTimeString('en-GB')}`
+
 export const problemLabel = (problem: Problem) => VALIDITY[problem].label
 export const problemText = (problem: Problem) => VALIDITY[problem].text

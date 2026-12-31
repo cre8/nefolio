@@ -64,8 +64,9 @@ export async function moveToSigner(options: MoveOptions): Promise<MoveResult> {
   let signer: FileDatabase | undefined
   try {
     if (move) {
-      wallet = await openDatabase(walletUrl)
-      signer = await openDatabase(signerUrl)
+      // Whoever else uses them has to be stopped, so there is no point in waiting
+      wallet = await openDatabase(walletUrl, { timeout: 0 })
+      signer = await openDatabase(signerUrl, { timeout: 0 })
       const result = await moveKeys(wallet, signer, walletSecret, signerSecret)
       await removeTraces(wallet)
       return result
@@ -130,7 +131,7 @@ async function compare(
 ) {
   const keys = await readKeys({ db: wallet, vault: createKeyVault(wallet, walletSecret) }, 'wallet')
   const signerKeys = signer ? await readKeys(signer, 'signer') : []
-  const users = await wallet.select().from(user)
+  const users = await wallet.select({ id: user.id, createdAt: user.createdAt }).from(user)
   const passkeys = await wallet.select().from(passkey)
 
   const known = {
@@ -217,7 +218,10 @@ function isBusy(error: unknown): boolean {
   return String((error as { code?: unknown }).code).startsWith('SQLITE_BUSY') || isBusy(error.cause)
 }
 
-/** Without the migrations, as those would change it. The tables that are read didn't change since they were added. */
+/**
+ * Without the migrations, as those would change it. So only read columns that were always there: `user` got new ones since, and
+ * the tables of the keys and passkeys didn't.
+ */
 async function openReadOnly(url: string): Promise<FileDatabase> {
   const db = drizzle({ connection: { url }, schema })
   await db.$client.execute('PRAGMA query_only = ON')

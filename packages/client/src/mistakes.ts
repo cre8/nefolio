@@ -97,11 +97,16 @@ export function describeMistake({ type, outcome }: MistakeResult, party = 'The o
 export const mistakeOf = (error: Error | null): MistakeResult | undefined =>
   (error as { mistake?: MistakeResult } | null)?.mistake
 
-const OUTCOMES = { accepted: 'accepted', refused: 'refused as expected', unknown: 'unclear' }
-/** For the list of the activity. */
-export const mistakeNote = ({ mistake }: HistoryEntry): string | undefined =>
-  mistake && `Test: ${mistakeName(mistake.type)}, ${OUTCOMES[mistake.outcome] ?? mistake.outcome}`
+const OUTCOMES = { accepted: 'accepted', refused: 'refused', unknown: 'unclear' }
+/** For the title of a sheet, or in front of the name of the mistake. */
+export const mistakeTitle = ({ outcome }: MistakeResult): string => `Mistake ${OUTCOMES[outcome] ?? outcome}`
 
-/** Whether an entry is about something that went wrong. A mistake that was refused didn't. */
-export const isProblem = ({ status, mistake }: HistoryEntry): boolean =>
-  mistake && mistake.outcome !== 'unknown' ? mistake.outcome === 'accepted' : status === 'failed'
+/** For the list of the activity. The outcome comes first, as a phone cuts off the end. */
+export const mistakeNote = ({ mistake }: HistoryEntry): string | undefined =>
+  mistake && `${mistakeTitle(mistake)}: ${mistakeName(mistake.type)}`
+
+/** How an entry is marked: `bad` when something went wrong. That a mistake was refused is not, and `unclear` when nobody knows. */
+export function markOf({ status, mistake }: HistoryEntry): 'bad' | 'unclear' | undefined {
+  if (mistake?.outcome === 'unknown') return 'unclear'
+  return (mistake ? mistake.outcome === 'accepted' : status === 'failed') ? 'bad' : undefined
+}

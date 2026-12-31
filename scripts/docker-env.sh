@@ -15,7 +15,7 @@ WEB_URL=${1:-http://localhost:8480}
 AUTH_SECRET=$(secret)
 SIGNER_TOKEN=$(secret)
 
-# These encrypt the private keys. Keep a copy: all keys are lost without them, and they can't be replaced
+# These encrypt the private keys, and that of the wallet also the tokens for issuers. Keep a copy: all keys are lost without them, and they can't be replaced
 WALLET_KEY_ENCRYPTION_SECRET=$(secret)
 SIGNER_KEY_ENCRYPTION_SECRET=$(secret)
 

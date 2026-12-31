@@ -7,6 +7,9 @@ import { signOut } from './notifications.tsx'
 import { confirm } from './passkeys.tsx'
 import { Button, ErrorMessage, Panel, Sheet } from './ui.tsx'
 
+/** Whether a wallet was just deleted here, for the start page. */
+export const lastDeletion = { done: false }
+
 export function DeleteWallet() {
   const [open, setOpen] = useState(false)
   return (
@@ -33,6 +36,7 @@ function DeleteSheet({ onClose }: { onClose: () => void }) {
       const options = await unwrap(api.wallet.deletion.$post())
       const confirmation = await confirm(options)
       await unwrap<unknown>(api.wallet.delete.$post({ json: { confirmation } }))
+      lastDeletion.done = true
       await forgetPasskeys(options)
       await leave()
     },

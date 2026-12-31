@@ -14,7 +14,7 @@ import { validator } from 'hono/validator'
 import { z } from 'zod'
 import type { Auth } from './auth.ts'
 import { CLIENT_ADDRESS_HEADER, networkOf } from './client-address.ts'
-import { createDatabaseCheck } from './health.ts'
+import { createDatabaseCheck, createWriteCheck } from './health.ts'
 import { KeyVaultError } from './key-vault.ts'
 import { zSettingsChange } from './own-settings.ts'
 import { listPasskeys } from './passkeys.ts'
@@ -169,6 +169,14 @@ export function createApp(options: AppOptions) {
   const { db, auth, webUrl, android, allowMistakes } = options
   const { signers, vault, provider, open } = options.wallets ?? createUserWallets(options)
   const checkDatabase = createDatabaseCheck(db)
+  const checkWriting = createWriteCheck(db)
+  /** By user. What asks at the same time gets the same answer, as reading the lists can take a lot of memory. */
+  const statuses = new Map<string, ReturnType<UserWallet['wallet']['credentialStatuses']>>()
+  const statusesOf = ({ user, wallet }: Variables) => {
+    const running = statuses.get(user.id) ?? wallet.credentialStatuses().finally(() => void statuses.delete(user.id))
+    statuses.set(user.id, running)
+    return running
+  }
   const limits = options.limits ?? createRateLimits()
   const noteUse = createUses(db)
   const headers = Object.entries(securityHeaders(options.sentryDsn))
@@ -241,12 +249,12 @@ export function createApp(options: AppOptions) {
       await c.var.wallet.cancelDeferred(c.req.param('id'))
       return c.body(null, 204)
     })
-    .get('/credentials/statuses', limited('background'), async (c) => c.json(await c.var.wallet.credentialStatuses()))
+    .get('/credentials/statuses', limited('background'), async (c) => c.json(await statusesOf(c.var)))
     .post('/credentials/:id/status/check', limited('requests'), async (c) =>
       c.json({ status: (await c.var.wallet.checkCredentialStatus(c.req.param('id'))) ?? null })
     )
     // Not loaded from the issuer by the browser, as the issuer would then see when a user opens the wallet
-    .get('/credentials/:id/image', async (c) => {
+    .get('/credentials/:id/image', limited('images'), async (c) => {
       return imageResponse(await c.var.wallet.fetchImage(c.req.param('id'), c.req.query('url') ?? ''))
     })
     .get('/history', async (c) => c.json(await c.var.wallet.listHistory()))
@@ -344,7 +352,7 @@ export function createApp(options: AppOptions) {
     .post('/requests/dc-api', limited('requests'), json(zReceiveDcApi), async (c) =>
       c.json(await c.var.wallet.receiveDcApiRequest(c.req.valid('json')), 201)
     )
-    .get('/requests/:id/image', async (c) =>
+    .get('/requests/:id/image', limited('images'), async (c) =>
       imageResponse(await c.var.wallet.fetchOfferImage(c.req.param('id'), c.req.query('url') ?? ''))
     )
     // The user confirms with a passkey what they are about to share
@@ -405,11 +413,13 @@ export function createApp(options: AppOptions) {
         })
       )
       .get('/api/health', async (c) => {
-        const healthy = (await Promise.all([checkDatabase(), options.checkSigner?.() ?? true])).every(Boolean)
+        const healthy = (await Promise.all([checkDatabase(), checkWriting(), options.checkSigner?.() ?? true])).every(
+          Boolean
+        )
         const commit = options.commit?.slice(0, 7) || null
         return c.json({ status: healthy ? 'ok' : 'unavailable', commit }, healthy ? 200 : 503)
       })
-      // For what restarts the server when it is unhealthy. That doesn't help when only the signer is down
+      // For what restarts the server when it is unhealthy. That doesn't help when only the signer is down, or the disk is full
       .get('/api/health/live', async (c) => {
         const healthy = await checkDatabase()
         return c.json({ status: healthy ? 'ok' : 'unavailable' }, healthy ? 200 : 503)

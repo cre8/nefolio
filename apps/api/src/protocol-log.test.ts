@@ -191,7 +191,8 @@ test('stores no secret and no value of a claim, whatever the wallet does', async
   const strings = rows.flatMap(({ data }) => stringsIn(data))
   // Where a party is registered is not about the user
   expect(strings.filter(([path, text]) => text === 'DE' && !path.endsWith('_info..data.payload.country'))).toEqual([])
-  expect(stored).not.toMatch(/eyJ/)
+  // How a token starts. A public key or a nonce can have it in the middle
+  expect(stored).not.toMatch(/(?<![\w-])eyJ/)
   // Whatever still looks like a token is a public key or a nonce
   const unknown = strings.filter(
     ([path, text]) =>

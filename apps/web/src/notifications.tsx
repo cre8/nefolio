@@ -76,12 +76,20 @@ export async function signOut() {
 
 export function Notifications() {
   const queryClient = useQueryClient()
-  const { data } = useQuery(QUERY)
+  const { data, error } = useQuery(QUERY)
   const publicKey = data?.publicKey
   const change = useMutation({
     mutationFn: (on: boolean) => (on ? turnOn(publicKey ?? '') : turnOff()),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['push'] }),
   })
+  if (!data && error) {
+    return (
+      <Panel>
+        <h3 className="mb-3 font-semibold">Notifications</h3>
+        <ErrorMessage error={error} />
+      </Panel>
+    )
+  }
   // The server doesn't send any
   if (!data || !publicKey) return null
 
