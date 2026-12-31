@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { issuerOffer, unwrap } from '@wallet/client'
+import { issuerOffer, unseenIn, unwrap } from '@wallet/client'
 import type { DcApiRequest, RequestView } from '@wallet/core'
 import { History, Plus, ScanLine, Settings as SettingsIcon, WalletCards } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -9,13 +9,15 @@ import { Credentials } from './credentials.tsx'
 import { DeferredCredentials } from './deferred.tsx'
 import { finishExtensionRequest, onExtensionRequest } from './extension.ts'
 import { GetPage } from './get.tsx'
-import { Activity } from './history.tsx'
+import { Activity, useHistory } from './history.tsx'
 import { IssuerSheet } from './issuer-sheet.tsx'
+import { useSyncedNotifications } from './notifications.tsx'
+import { RequestError } from './protocol-log.tsx'
 import { PasteLink, Scanner } from './receive-request.tsx'
 import { AuthorizationResponse, RequestSheet } from './request-sheet.tsx'
 import { Settings } from './settings.tsx'
 import { SignIn } from './sign-in.tsx'
-import { ErrorMessage, IconButton } from './ui.tsx'
+import { IconButton } from './ui.tsx'
 
 /** Set when an issuer returns the user after they signed in there. */
 let authorizationResponse = window.location.pathname === '/callback' ? window.location.href : undefined
@@ -47,6 +49,8 @@ function Home({ name }: { name: string }) {
     authorizationResponse = undefined
     if (window.location.pathname === '/callback') window.history.replaceState(null, '', '/')
   }, [])
+  useSyncedNotifications()
+  const news = unseenIn(useHistory().data).length
   const receive = useMutation({
     mutationFn: (input: string | DcApiRequest) =>
       typeof input === 'string'
@@ -109,7 +113,7 @@ function Home({ name }: { name: string }) {
         {/* What was scanned, as the scanner is closed by then */}
         {!sheet && !request && receive.error && (
           <div className="px-5 pb-3">
-            <ErrorMessage error={receive.error} />
+            <RequestError error={receive.error} />
           </div>
         )}
         <nav className="flex rounded-t-3xl bg-surface px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgb(0_0_0/0.08)]">
@@ -118,6 +122,7 @@ function Home({ name }: { name: string }) {
               key={id}
               type="button"
               aria-current={tab === id ? 'page' : undefined}
+              aria-label={id === 'activity' && news > 0 ? `${label}, ${news} new` : undefined}
               onClick={() => {
                 receive.reset()
                 setTab(id)
@@ -125,8 +130,16 @@ function Home({ name }: { name: string }) {
               }}
               className={`flex flex-1 flex-col items-center gap-0.5 rounded-2xl py-1 text-sm ${tab === id ? 'font-semibold' : 'text-muted hover:text-ink'}`}
             >
-              <span className={`rounded-full px-5 py-1 ${tab === id ? 'bg-ground' : ''}`}>
+              <span className={`relative rounded-full px-5 py-1 ${tab === id ? 'bg-ground' : ''}`}>
                 <Icon size={22} />
+                {id === 'activity' && news > 0 && (
+                  <span
+                    aria-hidden
+                    className="absolute top-0 right-2 grid h-5 min-w-5 place-items-center rounded-full bg-action px-1 font-semibold text-on-action text-xs"
+                  >
+                    {news}
+                  </span>
+                )}
               </span>
               {label}
             </button>

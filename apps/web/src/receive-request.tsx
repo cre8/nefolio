@@ -1,6 +1,7 @@
 import { Link } from 'lucide-react'
 import QrScanner from 'qr-scanner'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { RequestError } from './protocol-log.tsx'
 import { Button, ErrorMessage, Field, INPUT, Sheet } from './ui.tsx'
 
 export function PasteLink(props: {
@@ -30,7 +31,7 @@ export function PasteLink(props: {
             required
           />
         </Field>
-        <ErrorMessage error={error} />
+        <RequestError error={error} />
         <Button type="submit" disabled={pending}>
           {pending ? 'Opening…' : 'Open link'}
         </Button>

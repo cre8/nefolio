@@ -14,6 +14,7 @@ const env = z
     // The origin that passkeys are used at. It must not come from the API
     WEB_URL: z.url(),
     ANDROID_CERT_SHA256: z.string().optional(),
+    ALLOW_MISTAKES: z.stringbool().default(true),
   })
   .parse(process.env)
 
@@ -24,6 +25,7 @@ const app = createSignerApp({
   keyEncryptionSecret: env.KEY_ENCRYPTION_SECRET,
   webUrl: env.WEB_URL,
   android: createAndroidApp(env.ANDROID_CERT_SHA256),
+  allowMistakes: env.ALLOW_MISTAKES,
 })
 
 serve({

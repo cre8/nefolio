@@ -60,8 +60,15 @@ export const usesOf = (entries: HistoryEntry[], credentialId: string) =>
       credentials.some((credential) => credential.credentialId === credentialId)
   )
 
-export const timeOf = ({ createdAt }: HistoryEntry) =>
+export const timeOf = ({ createdAt }: Pick<HistoryEntry, 'createdAt'>) =>
   new Date(createdAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
+
+/** What happened without the user since they last looked, not more than the server takes at once. */
+export const unseenIn = (entries: HistoryEntry[] = []) =>
+  entries
+    .filter(({ unseen }) => unseen)
+    .slice(0, 50)
+    .map(({ id }) => id)
 
 /** What the claims of an entry are. */
 export function claimsTitle({ type, status }: HistoryEntry): string {

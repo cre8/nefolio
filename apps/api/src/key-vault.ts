@@ -7,7 +7,7 @@ import { type Database, holderKey, walletProvider } from './schema.ts'
 
 const PROVIDER_ID = 'default'
 
-/** What is in the database in place of a key, when it is encrypted. */
+/** What is in the database in place of a key or another secret, when it is encrypted. */
 export interface EncryptedValue {
   encrypted: 'A256GCM'
   iv: string
@@ -23,7 +23,7 @@ const isEncrypted = (value: object): value is EncryptedValue => 'encrypted' in v
 
 /**
  * Keeps the private keys in the database, encrypted when there is a `secret`. That protects a copy of the database, but
- * not against the server, which has the secret and uses the keys.
+ * not against the server, which has the secret and uses the keys. `stored-secrets.ts` encrypts tokens with it.
  *
  * Keys from before there was a secret are encrypted when they are next used. The identity of the wallet provider always
  * comes first, and so shows whether the secret is the one that all other keys are encrypted with.
@@ -47,12 +47,13 @@ export function createKeyVault(db: Database, secret: string | undefined) {
   }
 
   async function decrypt<T>({ iv, ciphertext }: EncryptedValue, place: string[]): Promise<T> {
-    if (!secret) throw new KeyVaultError('The keys are encrypted, but KEY_ENCRYPTION_SECRET is not set on the server')
+    if (!secret)
+      throw new KeyVaultError('The database has encrypted keys, but KEY_ENCRYPTION_SECRET is not set on the server')
     const key = await encryptionKey(secret)
     const data = await crypto.subtle
       .decrypt(parameters(fromBase64(iv), place), key, fromBase64(ciphertext))
       .catch((cause) => {
-        const message = 'A key could not be decrypted. KEY_ENCRYPTION_SECRET is not the one it was encrypted with'
+        const message = 'A value could not be decrypted. KEY_ENCRYPTION_SECRET is not the one it was encrypted with'
         throw new KeyVaultError(message, { cause })
       })
     return JSON.parse(new TextDecoder().decode(data))
@@ -91,6 +92,10 @@ export function createKeyVault(db: Database, secret: string | undefined) {
       secretFits = true
       return
     }
+    await compareSecret()
+  }
+
+  async function compareSecret(): Promise<void> {
     const stored = await findProvider()
     if (stored && isEncrypted(stored)) await decrypt(stored, providerPlace)
   }
@@ -99,6 +104,33 @@ export function createKeyVault(db: Database, secret: string | undefined) {
 
   return {
     providerIdentity,
+
+    encrypts: Boolean(secret),
+
+    /** Throws when the secret is missing or another one than before. Changes nothing, for `move-to-signer.ts`. */
+    compareSecret,
+
+    /** A private key as it is in the database, also in the clear. Changes nothing either. */
+    readHolderKey: ({ userId, id, privateJwk }: typeof holderKey.$inferSelect): Promise<PrivateJwk> | PrivateJwk =>
+      isEncrypted(privateJwk) ? decrypt(privateJwk, holderPlace(userId, id)) : privateJwk,
+
+    /** Encrypts another value for its place in the database. Returns nothing when there is no secret to do so. */
+    async seal(value: object, place: string[]): Promise<EncryptedValue | undefined> {
+      await checkSecret()
+      return secret ? encrypt(secret, value, place) : undefined
+    },
+
+    /** Returns nothing when only this value can't be decrypted, and throws when the secret is missing or wrong. */
+    async open<T>(value: EncryptedValue, place: string[]): Promise<T | undefined> {
+      try {
+        return await decrypt<T>(value, place)
+      } catch (error) {
+        if (!secret) throw error
+        await checkSecret()
+        console.error(`The secrets of a row in '${place[0]}' could not be decrypted, although others can`, error)
+        return undefined
+      }
+    },
 
     async addHolderKey(userId: string, id: string, privateJwk: PrivateJwk): Promise<void> {
       await checkSecret()

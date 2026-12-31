@@ -1,5 +1,5 @@
 import type { PresentationRequest } from '@wallet/core'
-import { createTestParties } from '@wallet/test-parties'
+import { createTestParties, MDOC_DCQL_QUERY } from '@wallet/test-parties'
 import { eq } from 'drizzle-orm'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createApp } from './app.ts'
@@ -19,6 +19,8 @@ let db: Database
 let signerDb: Database
 let signer: ReturnType<typeof createSignerApp>
 let online: boolean
+/** Of the signer. */
+let answers: string[]
 let remote: ReturnType<typeof createRemoteSigners>
 let app: ReturnType<typeof createApp>
 let parties: Awaited<ReturnType<typeof createTestParties>>
@@ -28,13 +30,17 @@ beforeEach(async () => {
   signerDb = await openDatabase(':memory:')
   signer = createSignerApp({ db: signerDb, token, keyEncryptionSecret, webUrl: origin })
   online = true
+  answers = []
   remote = createRemoteSigners({
     db,
     url: 'http://signer',
+    webUrl: origin,
     token,
-    fetch: (request) => {
+    fetch: async (request) => {
       if (!online) throw new TypeError('fetch failed')
-      return signer.fetch(request)
+      const response = await signer.fetch(request)
+      answers.push(await response.clone().text())
+      return response
     },
   })
   parties = await createTestParties({
@@ -80,13 +86,13 @@ async function signUp(name: string) {
 }
 type User = Awaited<ReturnType<typeof signUp>>
 
-async function receive({ call }: User) {
-  const offer = await call('POST', '/api/requests', { input: parties.createOffer() })
+async function receive({ call }: User, options?: Parameters<typeof parties.createOffer>[0]) {
+  const offer = await call('POST', '/api/requests', { input: parties.createOffer(options) })
   expect(await call('POST', `/api/requests/${offer.body.id}/approve`, {})).toMatchObject({ status: 200 })
 }
 
-async function ask({ call }: User) {
-  const { id, url } = parties.createPresentationRequest()
+async function ask({ call }: User, options?: Parameters<typeof parties.createPresentationRequest>[0]) {
+  const { id, url } = parties.createPresentationRequest(options)
   return { id, path: `/api/requests/${(await call('POST', '/api/requests', { input: url })).body.id}` }
 }
 
@@ -116,6 +122,33 @@ test('keeps the keys and confirmations out of the database of the API', async ()
   await alice.call('DELETE', `/api/credentials/${stored.id}`)
   expect(await signerDb.select().from(holderKey)).toEqual([])
 })
+
+test.each([
+  ['direct_post.jwt', 'respond'],
+  ['direct_post', 'present'],
+] as const)(
+  'gets the signature of an mdoc only for a response that is not encrypted (%s)',
+  async (responseMode, method) => {
+    const alice = await signUp('alice')
+    await receive(alice, { configurationId: 'pid-mdoc' })
+    const { id, path } = await ask(alice, { dcqlQuery: MDOC_DCQL_QUERY, responseMode })
+    const confirmation = await alice.key.confirm((await alice.call('POST', `${path}/confirmation`, {})).body)
+    answers = []
+    expect(await alice.call('POST', `${path}/approve`, { confirmation })).toMatchObject({ status: 200 })
+    expect(parties.outcome(id)).toMatchObject({ status: 'verified', encrypted: method === 'respond' })
+
+    // First the id of the approval, and then what was signed
+    const [, answer = ''] = answers
+    expect(answers).toHaveLength(2)
+    const { result } = JSON.parse(answer)
+    const presentation = method === 'present' ? result : JSON.parse(result.content).vp_token['pid-mdoc'][0]
+    // An empty signature in CBOR
+    const isEmpty = Buffer.from(presentation, 'base64url').includes(
+      Buffer.concat([Buffer.from([0x58, 64]), Buffer.alloc(64)])
+    )
+    expect(isEmpty).toBe(method === 'respond')
+  }
+)
 
 test('adds and removes passkeys in both databases', async () => {
   const alice = await signUp('alice')
@@ -177,7 +210,7 @@ test('someone who controls the API and its database can not share without the us
   await expect(remote.signers(mallory.userId).signer.signForIssuance(keyId, jwt)).rejects.toThrow('status 500')
   await expect(signer.signForIssuance(keyId, new TextEncoder().encode('kb'))).rejects.toThrow('status 500')
   // A key for a wallet that has no passkey
-  await expect(remote.signers('nobody').signer.createKey()).rejects.toThrow('status 500')
+  await expect(remote.signers('nobody').signer.createKey()).rejects.toThrow('was deleted')
 })
 
 test('an approval is only for its user, and expires', async () => {
@@ -197,6 +230,8 @@ test('an approval is only for its user, and expires', async () => {
   const present = { method: 'present', approvalId: approval.body.result, copy }
   expect(await send(bob.userId, present)).toMatchObject({ status: 422, body: { error: 'not_confirmed' } })
   expect(await send(alice.userId, { ...present, approvalId: 'guess' })).toMatchObject({ status: 422 })
+  const respond = { method: 'respond', approvalId: approval.body.result, copies: [copy] }
+  expect(await send(bob.userId, respond)).toMatchObject({ status: 422, body: { error: 'not_confirmed' } })
   // The right one gets further, but did not select this credential
   expect(await send(alice.userId, present)).toMatchObject({ status: 500 })
   vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000)
@@ -226,7 +261,7 @@ test('does not start with the keys of a wallet from before', async () => {
   await checkHasNoKeys(db)
   const { userId } = await signUp('alice')
   await db.insert(holderKey).values({ id: 'old', userId, privateJwk: {} })
-  await expect(checkHasNoKeys(db)).rejects.toThrow('use a new database')
+  await expect(checkHasNoKeys(db)).rejects.toThrow('Move them to the signer first')
 })
 
 test('says that it has a problem while the signer is down, but not that a restart would help', async () => {

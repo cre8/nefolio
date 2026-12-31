@@ -5,11 +5,15 @@ import { webCrypto } from '@wallet/core/webcrypto'
 
 export const REDIRECT_URI = 'https://wallet.example/callback'
 
+/** So that a service that doesn't answer fails one test, and doesn't hold up all of them. */
+export const TIMEOUT_MS = 30_000
+
 const identity = await createWalletProviderIdentity()
 
 /** A wallet that keeps everything in memory. */
 export function createWallet(trustSources: string[], options: Partial<WalletOptions> = {}): Wallet {
-  const fetchParty = ((url: string, init?: RequestInit) => fetch(url, init)) as never
+  const fetchParty = ((url: string, init?: RequestInit) =>
+    fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS), ...init })) as never
   return new Wallet({
     ...createMemoryStores(),
     crypto: webCrypto,

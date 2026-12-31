@@ -1,5 +1,5 @@
 import { createTestParties, type OfferOptions } from '@wallet/test-parties'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { createMemoryStores } from './memory.ts'
 import { createWalletProviderIdentity, TestWalletProvider } from './provider.ts'
 import { Wallet } from './wallet.ts'
@@ -174,5 +174,86 @@ test('needs a redirect URI', async () => {
   wallet = createWallet({ redirectUri: undefined })
   await expect(wallet.receiveRequest(parties.createOffer({ grant: 'authorization_code' }))).rejects.toMatchObject({
     code: 'unsupported',
+  })
+})
+
+describe('the client ID', () => {
+  /** What the wallet called itself in each request for a token. */
+  let clientIds: (string | null)[]
+  const change = (clientId: string, formerClientId?: string) => {
+    wallet = createWallet({
+      provider: undefined,
+      clientId,
+      formerClientId,
+      fetch: async (url, init) => {
+        const { body } = (init ?? {}) as RequestInit
+        if (String(url).endsWith('/issuer/token')) clientIds.push(new URLSearchParams(String(body)).get('client_id'))
+        return parties.app.fetch(new Request(String(url), init as RequestInit))
+      },
+    })
+  }
+  const grantedTo = async () => (await stores.storage.listCredentials())[0]?.refresh?.clientId
+
+  beforeEach(() => {
+    parties.settings.refreshTokens = true
+    clientIds = []
+    change('first')
+  })
+
+  test('of an issuance stays the same until its last renewal', async () => {
+    const url = await authorize()
+    change('second')
+    const { credentials } = await wallet.completeAuthorization(await parties.signIn(url))
+    change('third')
+    await wallet.renewCredential(credentials[0]?.id ?? '')
+    await wallet.renewCredential(credentials[0]?.id ?? '')
+    expect(clientIds).toEqual(['first', 'first', 'first'])
+    expect(await grantedTo()).toBe('first')
+
+    // A new one has the new one
+    await wallet.approve((await wallet.receiveRequest(parties.createOffer())).id)
+    expect(clientIds.at(-1)).toBe('third')
+  })
+
+  test('of a credential that takes longer stays the same', async () => {
+    parties.settings.deferSeconds = 0
+    vi.useFakeTimers({ toFake: ['Date'] })
+    await wallet.approve((await wallet.receiveRequest(parties.createOffer())).id)
+    const [deferred] = await stores.storage.listDeferred()
+    // The access token is expired, so it needs a new one
+    await stores.storage.saveDeferred({ ...(deferred as NonNullable<typeof deferred>), expiresAt: Date.now() - 1 })
+    change('second')
+    vi.setSystemTime(Date.now() + 60_000)
+    expect(await wallet.checkDeferred()).toEqual({ deferred: [], changed: true })
+    expect(clientIds).toEqual(['first', 'first'])
+    expect(await grantedTo()).toBe('first')
+  })
+
+  test('is that of the server for what is from before the wallet kept it', async () => {
+    const response = await parties.signIn(await authorize())
+    const id = new URL(response).searchParams.get('state') ?? ''
+    const { clientId: _, ...before } = (await stores.storage.takeRequest(id)) as { clientId?: string } & NonNullable<
+      Awaited<ReturnType<typeof stores.storage.takeRequest>>
+    >
+    await stores.storage.saveRequest(before as typeof before & { type: 'authorization' })
+    change('own', 'first')
+    const { credentials } = await wallet.completeAuthorization(response)
+    await stores.storage.updateCredential(credentials[0]?.id ?? '', (credential) => {
+      const { clientId: _, ...refresh } = credential.refresh ?? ({} as NonNullable<typeof credential.refresh>)
+      return { ...credential, refresh }
+    })
+    expect(await grantedTo()).toBeUndefined()
+    await wallet.renewCredential(credentials[0]?.id ?? '')
+    expect(clientIds).toEqual(['first', 'first'])
+    expect(await grantedTo()).toBe('first')
+  })
+
+  test('is also in the wallet attestation of a renewal', async () => {
+    parties.settings.requireWalletAttestation = true
+    wallet = createWallet({ clientId: 'first' })
+    await wallet.approve((await wallet.receiveRequest(parties.createOffer())).id)
+    wallet = createWallet({ clientId: 'second' })
+    await wallet.renewCredential((await wallet.listCredentials())[0]?.id ?? '')
+    expect(parties.attestations.wallet.map(({ sub }) => sub)).toEqual(['first', 'first'])
   })
 })

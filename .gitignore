@@ -14,6 +14,7 @@ dev-dist
 .expo
 apps/mobile/android
 apps/mobile/ios
+apps/mobile/modules/*/android/build
 apps/mobile/sentry.options.json
 expo-env.d.ts
 *.keystore
@@ -21,3 +22,6 @@ nefolio-extension.zip
 
 .claude/worktrees
 .claude/settings.local.json
+
+packages/browser-tests/test-results
+packages/browser-tests/playwright-report

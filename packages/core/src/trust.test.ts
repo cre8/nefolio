@@ -3,6 +3,7 @@ import { createTestParties, MDOC_DCQL_QUERY, OVERASKING_DCQL_QUERY } from '@wall
 import { decodeJwt, decodeProtectedHeader, generateKeyPair, SignJWT } from 'jose'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { type Authority, createAuthority } from '../../test-parties/src/certificate.ts'
+import { findTrustPath } from './certificate-chain.ts'
 import { createMemoryStores, createMemoryTrustListCache } from './memory.ts'
 import { parseTrustSource, TrustLists } from './trust-lists.ts'
 import type { TrustRole } from './types.ts'
@@ -223,6 +224,105 @@ describe('trust lists', () => {
   })
 })
 
+describe('trust lists of the user', () => {
+  const listsWith = (urls: string[], own: string[], respond?: (url: string) => string) =>
+    new TrustLists({
+      ...{ urls, own, cache: createMemoryTrustListCache(), crypto: webCrypto },
+      fetch: async (url) =>
+        respond ? new Response(respond(String(url))) : parties.app.fetch(new Request(String(url))),
+    })
+
+  test('are named as such when someone is trusted through them', async () => {
+    const [pid = '', access = ''] = parties.trustListUrls
+    const lists = listsWith([pid, access], [access])
+    const x5c = async (authority: Authority) => [
+      await authority.issue((await generateKeyPair('ES256')).publicKey, 'C=DE, O=Test, CN=Test'),
+    ]
+    expect(await lists.evaluate({ role: 'access', x5c: await x5c(parties.authorities.access) })).toMatchObject({
+      reason: expect.stringMatching(/^On your own trust list of access certificate authorities/),
+    })
+    expect(await lists.evaluate({ role: 'pid', x5c: await x5c(parties.authorities.pid) })).toMatchObject({
+      reason: expect.stringMatching(/^On the trust list of PID providers/),
+    })
+  })
+
+  test('are refused when they are too large, unlike those of the server', async () => {
+    const pem = `-----BEGIN CERTIFICATE-----\n${parties.authorities.access.certificate}\n-----END CERTIFICATE-----\n`
+    const own = 'access=https://own.example/root.pem'
+    const server = 'access=https://server.example/root.pem'
+    const states = await listsWith([own, server], [own], () => pem.repeat(1000)).states()
+    expect(states).toMatchObject([
+      { list: undefined, error: 'The response is larger than 512 KB' },
+      { list: { role: 'access' } },
+    ])
+  })
+
+  test('are refused when they have too many certificates, as each request is checked with all of them', async () => {
+    const pem = `-----BEGIN CERTIFICATE-----\n${parties.authorities.access.certificate}\n-----END CERTIFICATE-----\n`
+    const own = 'access=https://own.example/root.pem'
+    expect(await listsWith([own], [own], () => pem.repeat(100)).states()).toMatchObject([{ list: { role: 'access' } }])
+    expect(await listsWith([own], [own], () => pem.repeat(101)).states()).toMatchObject([
+      { list: undefined, error: 'The trust list has more than 100 certificates' },
+    ])
+  })
+})
+
+describe('trust lists that a verifier names', () => {
+  test('are loaded once for a request, and only the first few', async () => {
+    const x5c = [await issueFrom(parties.authorities.pid)]
+    const url = parties.trustListUrls.find((url) => url.includes('/pid')) ?? ''
+    const isListed = trust.createListCheck()
+    const others = [1, 2, 3, 4].map((index) => `https://parties.example/missing/${index}`)
+    for (const other of others) expect(await isListed({ url: other, x5c })).toBe(false)
+    const results = await Promise.all([1, 2, 3].map(() => isListed({ url, x5c })))
+    expect(results).toEqual([true, true, true])
+    expect(await isListed({ url: `${url}?another`, x5c })).toBe(false)
+    expect(requested).toEqual([...others, url])
+    expect(await trust.createListCheck()({ url: `${url}?another`, x5c })).toBe(true)
+  })
+})
+
+test('trust lists that a verifier names have a time limit together', async () => {
+  const timeout = new AbortController()
+  const limit = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal)
+  const lists = new TrustLists({
+    urls: [],
+    cache: createMemoryTrustListCache(),
+    crypto: webCrypto,
+    // Never answers
+    fetch: (_url, init) =>
+      new Promise((_resolve, reject) => {
+        const signal = (init as RequestInit).signal as AbortSignal
+        if (signal.aborted) reject(signal.reason)
+        signal.addEventListener('abort', () => reject(signal.reason))
+      }),
+  })
+  const isListed = lists.createListCheck()
+  const first = isListed({ url: 'https://slow.example/1', x5c: ['x'] })
+  timeout.abort()
+  expect(await first).toBe(false)
+  expect(await isListed({ url: 'https://slow.example/2', x5c: ['x'] })).toBe(false)
+  expect(limit.mock.calls).toEqual([[10_000]])
+})
+
+test('a chain that is longer than any real one is not trusted', async () => {
+  const { access } = parties.authorities
+  const x5c = [await issueFrom(access), access.certificate]
+  expect((await trust.evaluate({ role: 'access', x5c })).trusted).toBe(true)
+  const padded = [...x5c, ...Array(9).fill(access.certificate)]
+  expect((await trust.evaluate({ role: 'access', x5c: padded })).trusted).toBe(false)
+})
+
+test('others get their turn while a long list is read', async () => {
+  const { access, pid } = parties.authorities
+  let others = 0
+  const timer = setInterval(() => others++, 0)
+  const anchors = Array(400).fill({ certificate: pid.certificate })
+  expect(await findTrustPath({ x5c: [await issueFrom(access)], anchors, crypto: webCrypto })).toBeUndefined()
+  clearInterval(timer)
+  expect(others).toBeGreaterThan(2)
+})
+
 describe('the signer of a trust list', () => {
   const url = 'https://parties.example/trust/pid.jwt'
   const fetchList = async () => (await parties.app.request('/trust/pid.jwt')).text()
@@ -294,11 +394,11 @@ describe('the signer of a trust list', () => {
   test('counts for the same list when a verifier names it', async () => {
     const x5c = [await issueFrom(parties.authorities.pid)]
     const wrong = listsWith([`${url}#sha256=${'0'.repeat(64)}`])
-    expect(await wrong.isListed({ url, x5c })).toBe(false)
-    expect(await wrong.isListed({ url: `${url}?other`, x5c })).toBe(true)
+    expect(await wrong.createListCheck()({ url, x5c })).toBe(false)
+    expect(await wrong.createListCheck()({ url: `${url}?other`, x5c })).toBe(true)
     const right = listsWith([`${url}#sha256=${fingerprint(chainOf(await fetchList())[0])}`])
-    expect(await right.isListed({ url, x5c })).toBe(true)
-    expect(await listsWith([]).isListed({ url, x5c })).toBe(true)
+    expect(await right.createListCheck()({ url, x5c })).toBe(true)
+    expect(await listsWith([]).createListCheck()({ url, x5c })).toBe(true)
   })
 
   test('can be the certificate itself for the certificate of an authority', async () => {
@@ -345,8 +445,12 @@ describe('revoked certificates', () => {
       [CRL]: () => authority.revocationList(),
     }
     requested = []
-    lists = new TrustLists({
+    lists = createLists()
+  }
+  const createLists = (own?: string[]) =>
+    new TrustLists({
       urls: ['access=https://ca.example/root.pem'],
+      own,
       cache: createMemoryTrustListCache(),
       crypto: webCrypto,
       fetch: async (input) => {
@@ -355,7 +459,6 @@ describe('revoked certificates', () => {
         return respond ? new Response((await respond()) as BodyInit) : new Response('', { status: 404 })
       },
     })
-  }
   const evaluate = (x5c = [leaf, authority.certificate]) => lists.evaluate({ role: 'access', x5c })
 
   beforeEach(() => useParties())
@@ -428,6 +531,18 @@ describe('revoked certificates', () => {
       trusted: true,
       reason: expect.stringContaining(`${UNCHECKED}: the CRL could not be loaded from ${CRL}`),
     })
+  })
+
+  test('are looked for in a smaller CRL when the user chose the list, as it is parsed each time', async () => {
+    const url = 'access=https://ca.example/root.pem'
+    served[CRL] = async () => new Uint8Array(32 * 1024 + 1)
+    lists = createLists([url])
+    expect(await evaluate()).toMatchObject({ trusted: true, reason: expect.stringContaining(UNCHECKED) })
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('larger than the maximum of 32768 bytes'))
+
+    served[CRL] = () => authority.revocationList({ revoked: [leaf] })
+    lists = createLists([url])
+    expect((await evaluate()).trusted).toBe(false)
   })
 
   test('are not ruled out when the list has the certificate of the party itself', async () => {

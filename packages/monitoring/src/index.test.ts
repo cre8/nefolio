@@ -59,6 +59,9 @@ test('keeps requests as breadcrumbs, but not where the user clicked or what was 
     status_code: 500,
     url: 'https://wallet.example/api/requests',
   })
+  // The address of a browser is all that is needed to send to it
+  const url = 'https://push.example/send/dQw4w9WgXcQ:APA91bHun4MxP5egoKMwt2KZFBaFUH-1RYqx'
+  expect(scrubBreadcrumb({ category: 'http', data: { url } })?.data?.url).not.toContain('APA91b')
   expect(scrubBreadcrumb({ category: 'ui.click', message: 'button[aria-label="Erika"]' })).toBeNull()
 })
 
