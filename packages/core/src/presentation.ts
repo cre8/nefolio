@@ -1,5 +1,4 @@
 import {
-  extractEncryptionJwkFromJwks,
   isOpenid4vpAuthorizationRequestDcApi,
   isOpenid4vpAuthorizationRequestIae,
   type Openid4vpClient,
@@ -11,17 +10,21 @@ import { parseCertificate } from '@owf/x509'
 import { DcqlQuery } from 'dcql'
 import type { WalletFetch } from './callbacks.ts'
 import type { ClaimQuery } from './disclosure.ts'
+import { createVpToken, encryptionJwk, isEncrypted, isIsoMdoc } from './encrypted-response.ts'
 import { WalletError, withErrorCode } from './error.ts'
 import type { CredentialFormats, CredentialInfo, PresentationBinding } from './format.ts'
-import { createIsoMdocResponse, type DocumentQueries, readDeviceRequest, verifyIsoMdocRequest } from './iso-mdoc.ts'
+import { type DocumentQueries, readDeviceRequest, verifyIsoMdocRequest } from './iso-mdoc.ts'
+import { isRefusal, type PresentationMistake } from './mistakes.ts'
 import { checkRegistration, registeredName } from './registration.ts'
+import { postForRequestObject } from './request-uri.ts'
 import { choicesFor, readTransactions, transactionClaims } from './transaction.ts'
 import type {
   ApprovedPresentation,
+  CopyToPresent,
   CredentialCopy,
+  CredentialFormatId,
   DcApiRequest,
   DcApiResponse,
-  IsoMdocRequest,
   OpenId4VpDcApiProtocol,
   OpenId4VpRequest,
   PartyView,
@@ -34,11 +37,14 @@ import type {
   WalletCrypto,
   WalletStorage,
 } from './types.ts'
+import { changeClaim } from './wrong-presentation.ts'
 
 export interface PresentationSelection {
   /** The credential for each query, or a list of them where the view says `multiple`. */
   selection?: Record<string, string | string[]>
   choices?: number[]
+  /** What to do wrong, for someone who tests the verifier. The user confirms it with the rest. */
+  mistake?: PresentationMistake
 }
 
 const OPENID4VP_PROTOCOLS: OpenId4VpDcApiProtocol[] = ['openid4vp-v1-signed', 'openid4vp-v1-unsigned']
@@ -51,20 +57,29 @@ interface Submission {
 
 type Base = Pick<PendingRequest, 'id' | 'createdAt'>
 
-/** Requests that were saved before there was a second protocol are all for OpenID4VP. */
-const isIsoMdoc = (pending: PresentationRequest): pending is Base & IsoMdocRequest =>
-  pending.dcApi?.protocol === 'org-iso-mdoc'
-
-const ENCRYPTION_ALGORITHMS = ['ECDH-ES']
-
 /** Claims about the credential itself. They are always disclosed, and mean nothing to the user. */
-const TECHNICAL_CLAIMS = new Set(['iss', 'iat', 'nbf', 'exp', 'cnf', 'vct', 'vct#integrity', 'status', '_sd_alg'])
+const TECHNICAL_CLAIMS = new Set([
+  'iss',
+  'iat',
+  'nbf',
+  'exp',
+  'cnf',
+  'vct',
+  'vct#integrity',
+  'transaction_data_types',
+  'status',
+  '_sd_alg',
+])
 
 export const userClaims = ({ format, claims }: Pick<StoredCredential, 'format' | 'claims'>) =>
   // An mdoc has the data about the credential itself outside of the claims
   format === 'mso_mdoc'
     ? claims
     : Object.fromEntries(Object.entries(claims).filter(([name]) => !TECHNICAL_CLAIMS.has(name)))
+
+/** The types of the transactions that a credential for this query can confirm. */
+const transactionTypesFor = (transactions: ReturnType<typeof transactionsOf>, queryId: string): string[] =>
+  transactions.flatMap(({ transaction, queryIds }) => (queryIds.includes(queryId) ? transaction.type : []))
 
 /** Whether anyone with a copy of the credential could use it, as it is not bound to a key of the wallet. */
 export const isUnbound = ({ copies }: Pick<StoredCredential, 'copies'>) =>
@@ -282,6 +297,8 @@ export class PresentationFlow {
     fetch: WalletFetch
     /** Refuse verifiers without a trusted certificate, instead of showing that they have none. */
     requireTrustedVerifiers?: boolean
+    /** Gets what is in an encrypted response, without the signatures, as only the signer knows it. */
+    onEncrypted?: (response: string, content: string) => void
   }
 
   constructor(options: PresentationFlow['options']) {
@@ -290,12 +307,11 @@ export class PresentationFlow {
 
   async receive(input: string, base: Base): Promise<Base & OpenId4VpRequest> {
     const { client } = this.options
-    const resolved = await withErrorCode('invalid_request', 'The presentation request is not valid', async () =>
-      client.resolveOpenid4vpAuthorizationRequest({
-        authorizationRequestPayload: client.parseOpenid4vpAuthorizationRequest({ authorizationRequest: input }).params,
-        responseMode: { type: 'direct_post' },
-      })
-    )
+    const resolved = await withErrorCode('invalid_request', 'The presentation request is not valid', async () => {
+      const { params } = client.parseOpenid4vpAuthorizationRequest({ authorizationRequest: input })
+      const request = await postForRequestObject(params, this.options)
+      return client.resolveOpenid4vpAuthorizationRequest({ ...request, responseMode: { type: 'direct_post' } })
+    })
 
     if (isOpenid4vpAuthorizationRequestDcApi(resolved.authorizationRequestPayload)) {
       throw new WalletError('unsupported', 'This request is only for the Digital Credentials API')
@@ -367,7 +383,7 @@ export class PresentationFlow {
     }
     if (!resolved.dcql) throw new WalletError('unsupported', 'Only presentation requests with DCQL are supported')
 
-    return {
+    const pending: Base & OpenId4VpRequest = {
       ...base,
       type: 'presentation',
       // Metadata can come from `client_metadata_uri`, and the response is encrypted with it
@@ -375,9 +391,15 @@ export class PresentationFlow {
       clientId: resolved.client.effective,
       view: await this.createOpenId4VpView(base.id, resolved),
     }
+    // Also not one that would have to be loaded, as the user confirms the key together with the request
+    if (isEncrypted(pending) && !encryptionJwk(pending.request)) {
+      throw new WalletError('unsupported', 'The request has no key to encrypt the response with')
+    }
+    return pending
   }
 
   private matchDcql(dcqlQuery: unknown): Promise<Matches | undefined> {
+    const isListed = this.options.trust.createListCheck?.()
     return this.match((credentials, chainOf) =>
       matchCredentials(dcqlQuery, credentials, async (credential, authority) => {
         const x5c = chainOf(credential)
@@ -387,7 +409,7 @@ export class PresentationFlow {
           return authority.values.some((value) => identifiers.includes(hex.encode(base64url.decode(value))))
         }
         if (authority.type !== 'etsi_tl') return false
-        for (const url of authority.values) if (await this.options.trust.isListed?.({ url, x5c })) return true
+        for (const url of authority.values) if (await isListed?.({ url, x5c })) return true
         return false
       })
     )
@@ -497,16 +519,22 @@ export class PresentationFlow {
           queryId,
           // Only one credential may confirm a transaction (Section 5.1), and the user has to know which one it is
           multiple: multiple && !transactions.some(({ queryIds }) => queryIds.includes(queryId)),
-          options: await Promise.all(options.map((option) => this.createOption(option))),
+          options: await Promise.all(
+            options.map((option) => this.createOption(option, transactionTypesFor(transactions, queryId)))
+          ),
         }))
       ),
       choices: matches ? choicesFor(transactions, matches.choices) : [],
       transactions: transactions.length > 0 ? transactions.map(({ transaction }) => transaction) : undefined,
+      transactionQueries: transactions.length > 0 ? transactions.map(({ queryIds }) => queryIds) : undefined,
     }
   }
 
   /** Reads the claims back from the presentation, so the user sees what is sent and not what was asked for. */
-  private async createOption({ credential, claims }: Match['options'][number]): Promise<PresentationOption> {
+  private async createOption(
+    { credential, claims }: Match['options'][number],
+    transactionTypes: string[]
+  ): Promise<PresentationOption> {
     const { format } = credential
     const handler = this.options.formats[format]
     const presentation = await handler.present(leastUsed(credential.copies).encoded, claims)
@@ -515,6 +543,11 @@ export class PresentationFlow {
       name: credential.name,
       format,
       claimLabels: credential.claimLabels,
+      // Kept with the credential. Loading it now would tell the issuer that the credential is used
+      transactionTypes:
+        transactionTypes.length > 0
+          ? credential.transactionTypes?.filter(({ type }) => transactionTypes.includes(type))
+          : undefined,
       unbound: isUnbound(credential) || undefined,
       disclosedClaims: userClaims({ format, claims: await handler.claims(presentation) }),
     }
@@ -531,33 +564,36 @@ export class PresentationFlow {
     approved: ApprovedPresentation
   ): Promise<Submission> {
     const selected = selectedOptions(pending.view, selection)
-    if (isIsoMdoc(pending)) {
-      const { request, dcApi } = pending
-      const matches = await this.matchDocuments(request.deviceRequest)
-      const presentations = await this.present(matches, selected, approved)
-      const data = await createIsoMdocResponse(
-        presentations.map(({ presentation }) => presentation),
-        request,
-        { origin: dcApi.origin, crypto: this.options.crypto }
-      )
-      return { response: { protocol: dcApi.protocol, data } }
+    const matches = isIsoMdoc(pending)
+      ? await this.matchDocuments(pending.request.deviceRequest)
+      : await this.matchDcql(pending.request.dcql_query)
+    const copies = await this.takeCopies(matches, selected)
+    if (isEncrypted(pending)) {
+      const { response, content } = await approved.respond(copies.map(({ copy }) => copy))
+      this.options.onEncrypted?.(response, content)
+      if (isIsoMdoc(pending)) return { response: { protocol: pending.dcApi.protocol, data: { response } } }
+      return this.submit(pending, { response })
     }
 
-    const { request } = pending
-    const matches = await this.matchDcql(request.dcql_query)
-    const presentations = await this.present(matches, selected, approved)
-    const vpToken = new Map<string, string[]>()
-    for (const { queryId, presentation } of presentations) {
-      vpToken.set(queryId, [...(vpToken.get(queryId) ?? []), presentation])
+    const presentations: { queryId: string; presentation: string }[] = []
+    for (const { format, copy } of copies) {
+      const { queryId, encoded, keyId, claims } = copy
+      // Signed also for a verifier that doesn't require it, which OpenID4VP allows (Appendix B.3): it protects the user
+      const presentation =
+        keyId === undefined
+          ? await this.options.formats[format].present(encoded, claims)
+          : await approved.present({ ...copy, keyId })
+      // The signer has no part in it without a key. With one it already made the mistake
+      const isWrong = keyId === undefined && selection.mistake === 'changed_claim'
+      presentations.push({ queryId, presentation: isWrong ? changeClaim(format, presentation) : presentation })
     }
-    return this.submit(pending, { vp_token: Object.fromEntries(vpToken) })
+    return this.submit(pending as OpenId4VpRequest, { vp_token: createVpToken(presentations) })
   }
 
-  private async present(
+  private async takeCopies(
     matches: Matches | undefined,
-    selected: ReturnType<typeof selectedOptions>,
-    approved: ApprovedPresentation
-  ): Promise<{ queryId: string; presentation: string }[]> {
+    selected: ReturnType<typeof selectedOptions>
+  ): Promise<{ format: CredentialFormatId; copy: CopyToPresent }[]> {
     if (!matches) throw new WalletError('no_matching_credential', 'No credential matches the request')
     // All of them are looked up before the first copy is taken, so that none is used up when one is gone
     const toPresent = selected.map(({ queryId, option: shown }) => {
@@ -566,17 +602,12 @@ export class PresentationFlow {
       if (!option) throw cannotUse(queryId)
       return { queryId, ...option }
     })
-    const presentations: { queryId: string; presentation: string }[] = []
+    const copies: { format: CredentialFormatId; copy: CopyToPresent }[] = []
     for (const { queryId, credential, claims } of toPresent) {
       const { encoded, keyId } = await this.takeCopy(credential)
-      // Signed also for a verifier that doesn't require it, which OpenID4VP allows (Appendix B.3): it protects the user
-      const presentation =
-        keyId === undefined
-          ? await this.options.formats[credential.format].present(encoded, claims)
-          : await approved.present({ queryId, credentialId: credential.id, encoded, keyId, claims })
-      presentations.push({ queryId, presentation })
+      copies.push({ format: credential.format, copy: { queryId, credentialId: credential.id, encoded, keyId, claims } })
     }
-    return presentations
+    return copies
   }
 
   /**
@@ -608,53 +639,49 @@ export class PresentationFlow {
 
   private async submit(
     { request, dcApi }: OpenId4VpRequest,
-    payload: { vp_token: Record<string, string[]> } | { error: string; error_description: string }
+    answer:
+      | { vp_token: Record<string, string[]> }
+      /** Encrypted. */
+      | { response: string }
+      | { error: string; error_description: string }
   ): Promise<Submission> {
-    const { client, crypto } = this.options
+    const { client } = this.options
     return withErrorCode('verifier_error', 'The response could not be sent to the verifier', async () => {
-      const encrypt = isEncrypted(request) && 'vp_token' in payload
-      const { authorizationResponsePayload, jarm } = await client.createOpenid4vpAuthorizationResponse({
-        authorizationRequestPayload: request,
-        origin: dcApi?.origin,
-        authorizationResponsePayload: payload as { vp_token: Record<string, [string]> },
-        jarm: encrypt
-          ? {
-              encryption: {
-                nonce: base64url.encode(await crypto.generateRandom(16)),
-                // An mdoc presentation has signed the thumbprint of this key
-                jwk: encryptionJwk(request),
-              },
-              serverMetadata: {
-                authorization_signing_alg_values_supported: [],
-                authorization_encryption_alg_values_supported: ENCRYPTION_ALGORITHMS,
-                authorization_encryption_enc_values_supported: ['A256GCM', 'A128GCM', 'A128CBC-HS256'],
-              },
-            }
-          : undefined,
-      })
+      const data =
+        'response' in answer
+          ? answer
+          : (
+              await client.createOpenid4vpAuthorizationResponse({
+                authorizationRequestPayload: request,
+                origin: dcApi?.origin,
+                authorizationResponsePayload: answer as { vp_token: Record<string, [string]> },
+              })
+            ).authorizationResponsePayload
       if (dcApi || isOpenid4vpAuthorizationRequestDcApi(request)) {
         if (!dcApi) throw new Error('The request did not come over the Digital Credentials API')
-        const data = jarm ? { response: jarm.responseJwt } : { ...authorizationResponsePayload }
-        return { response: { protocol: dcApi.protocol, data } }
+        return { response: { protocol: dcApi.protocol, data: { ...data } } }
       }
       const { response } = await client.submitOpenid4vpAuthorizationResponse({
         authorizationRequestPayload: request,
-        authorizationResponsePayload,
-        jarm,
+        authorizationResponsePayload: data as { vp_token: Record<string, [string]> },
+        jarm: 'response' in answer ? { responseJwt: answer.response } : undefined,
       })
       const body = (await response.json().catch(() => undefined)) as Record<string, unknown> | undefined
       const redirectUri = webUrl(body?.redirect_uri)
       // Some verifiers only tell the page the user returns to that they did not accept the presentation
-      const problem = 'vp_token' in payload && redirectUri ? new URL(redirectUri).searchParams : undefined
+      const problem = !('error' in answer) && redirectUri ? new URL(redirectUri).searchParams : undefined
       const reason = [body?.error_description, body?.message, problem?.get('error_description')].find(
         (text) => typeof text === 'string'
       )
-      if (!response.ok || problem?.has('error')) {
+      const hasError = !('error' in answer) && typeof body?.error === 'string'
+      if (!response.ok || hasError || problem?.has('error')) {
         const status = response.ok ? '' : ` with status ${response.status}`
-        throw new WalletError(
+        const error = new WalletError(
           'verifier_error',
           `The verifier rejected the response${status}${reason ? `: ${reason}` : ''}`
         )
+        error.refused = response.ok || isRefusal(response.status)
+        throw error
       }
       return { redirectUri }
     })
@@ -666,16 +693,6 @@ const authoritiesOf = (x5c: string[]) => x5c.map((certificate) => parseCertifica
 
 const transactionsOf = ({ transaction_data, dcql_query }: { transaction_data?: string[]; dcql_query?: unknown }) =>
   readTransactions(transaction_data, (dcql_query as DcqlQuery.Input | undefined)?.credentials ?? [])
-
-const isEncrypted = ({ response_mode: mode }: OpenId4VpRequest['request']) =>
-  mode === 'direct_post.jwt' || mode === 'dc_api.jwt'
-
-/** The key of the verifier the response is encrypted to, or `undefined` when the response is not encrypted. */
-function encryptionJwk(request: OpenId4VpRequest['request']) {
-  const jwks = request.client_metadata?.jwks
-  if (!isEncrypted(request) || !jwks) return undefined
-  return extractEncryptionJwkFromJwks(jwks, { supportedAlgValues: ENCRYPTION_ALGORITHMS })
-}
 
 /** The API only exists on https websites, and on this computer. */
 export function isWebOrigin(origin: string): boolean {

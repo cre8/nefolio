@@ -3,8 +3,11 @@ import { unwrap } from '@wallet/client'
 import type { InferResponseType } from 'hono/client'
 import { Download, LogOut, MonitorSmartphone, RefreshCw } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
-import { api, auth } from './api.ts'
+import { api } from './api.ts'
+import { DeleteWallet } from './delete-wallet.tsx'
 import { Devices } from './devices.tsx'
+import { Notifications, signOut } from './notifications.tsx'
+import { OwnSettings } from './own-settings.tsx'
 import { Passkeys } from './passkeys.tsx'
 import { Button, ErrorMessage, INPUT, OpenRow, Panel, Sheet } from './ui.tsx'
 
@@ -37,11 +40,11 @@ function TrustLists() {
       {data?.length === 0 && <p className="mt-3 text-sm">None, so nobody is trusted.</p>}
       <ul className="mt-2 divide-y divide-line">
         {data?.map((trustList) => {
-          const { url, list, error } = trustList
+          const { url, own, list, error } = trustList
           return (
             <li key={url}>
               <OpenRow
-                title={trustListTitle(trustList)}
+                title={`${trustListTitle(trustList)}${own ? ' · yours' : ''}`}
                 detail={list ? `${list.entities.length} trusted · ${list.operator}` : url}
                 problem={Boolean(error)}
                 onClick={() => setOpenUrl(url)}
@@ -155,6 +158,8 @@ export function Settings() {
     <div className="space-y-4">
       <Passkeys />
       <Devices />
+      <Notifications />
+      <OwnSettings />
       <TrustLists />
       <Panel>
         <h3 className="font-semibold">Wallet provider certificate</h3>
@@ -192,10 +197,11 @@ export function Settings() {
         </p>
       </Panel>
       <Version />
-      <Button variant="secondary" onClick={() => auth.signOut()}>
+      <Button variant="secondary" onClick={() => signOut()}>
         <LogOut size={18} />
         Sign out
       </Button>
+      <DeleteWallet />
     </div>
   )
 }

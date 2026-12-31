@@ -40,10 +40,10 @@ const notUsed = (what: string) => () => {
 
 /** ISO/IEC 18013-5 mdocs, presented as described in OpenID4VP 1.0 Appendix B.2, or for the protocol `org-iso-mdoc`. */
 export class MdocFormat implements CredentialFormat {
-  private readonly options: { keys?: KeyStore; crypto: WalletCrypto }
+  private readonly options: { keys?: Pick<KeyStore, 'sign'>; crypto: WalletCrypto }
 
   /** Without `keys` it can't sign, which is for the signer. */
-  constructor(options: { keys?: KeyStore; crypto: WalletCrypto }) {
+  constructor(options: { keys?: Pick<KeyStore, 'sign'>; crypto: WalletCrypto }) {
     this.options = options
   }
 
@@ -161,7 +161,7 @@ const hash = (crypto: WalletCrypto, data: Uint8Array | string, algorithm = 'sha-
 
 /** What the library needs for mdocs. Signs with the key `keyId`. Without one the signature is left empty. */
 export function createMdocContext(
-  { crypto, keys }: { crypto: WalletCrypto; keys?: KeyStore },
+  { crypto, keys }: { crypto: WalletCrypto; keys?: Pick<KeyStore, 'sign'> },
   keyId?: string
 ): MdocContext {
   return {
@@ -211,7 +211,7 @@ export function createMdocContext(
   }
 }
 
-function readClaims(issuerSigned: IssuerSigned): Record<string, unknown> {
+export function readClaims(issuerSigned: IssuerSigned): Record<string, unknown> {
   const namespaces = issuerSigned.issuerNamespaces?.issuerNamespaces ?? new Map()
   return Object.fromEntries(
     [...namespaces.keys()].map((namespace) => [namespace, toJson(issuerSigned.getPrettyClaims(namespace))])

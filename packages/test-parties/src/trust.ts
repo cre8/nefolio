@@ -117,6 +117,11 @@ export async function createTrustInfrastructure(baseUrl: string) {
     const attestations = [
       { format: 'dc+sd-jwt', meta: { vct_values: [VCT] }, claim: [['given_name'], ['birthdate']] },
       {
+        format: 'dc+sd-jwt',
+        meta: { vct_values: [`${baseUrl}/issuer/types/card`] },
+        claim: [['holder'], ['account_ending']],
+      },
+      {
         format: 'mso_mdoc',
         meta: { doctype_value: DOCTYPE },
         claim: [

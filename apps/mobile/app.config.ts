@@ -2,7 +2,7 @@ import type { ExpoConfig } from 'expo/config'
 import { withSentryStart } from './sentry-plugin.ts'
 
 const walletUrl = process.env.EXPO_PUBLIC_WALLET_URL ?? 'https://nefolio.eudi-wallet.dev'
-const { host } = new URL(walletUrl)
+const { protocol, hostname, port } = new URL(walletUrl)
 const font = (name: string, weight: number) => ({
   path: `node_modules/@expo-google-fonts/instrument-sans/${name}/InstrumentSans_${name}.ttf`,
   weight,
@@ -87,7 +87,7 @@ const config: ExpoConfig = {
         action: 'VIEW',
         autoVerify: true,
         category: ['BROWSABLE', 'DEFAULT'],
-        data: [{ scheme: 'https', host, path: '/callback' }],
+        data: [{ scheme: protocol.slice(0, -1), host: hostname, port: port || undefined, path: '/callback' }],
       },
     ],
   },

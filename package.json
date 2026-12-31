@@ -12,6 +12,7 @@
     "setup:worktree": "scripts/setup-worktree.sh",
     "build": "pnpm --filter @wallet/web build",
     "test": "vitest run",
+    "test:browser": "pnpm build && pnpm --filter @wallet/browser-tests test",
     "types:check": "pnpm -r types:check",
     "style:check": "biome check",
     "style:fix": "biome check --write"

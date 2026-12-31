@@ -1,0 +1,12 @@
+{
+  "name": "@wallet/browser-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "types:check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

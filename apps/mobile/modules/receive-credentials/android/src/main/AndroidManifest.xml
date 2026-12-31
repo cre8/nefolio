@@ -1,0 +1,19 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- In a process of its own, as for presentations: Expo keeps state for only one React host in a process. It is not the
+         one of the presentations, as that ends with each of them, also while the user is away to sign in at an issuer -->
+    <activity
+      android:name=".ReceiveActivity"
+      android:process=":receive"
+      android:theme="@style/Theme.Transparent"
+      android:windowSoftInputMode="adjustResize"
+      android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|uiMode"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="androidx.credentials.registry.provider.action.CREATE_CREDENTIAL" />
+        <category android:name="android.intent.category.DEFAULT" />
+      </intent-filter>
+    </activity>
+    <receiver android:name=".AuthorizationReceiver" android:process=":receive" android:exported="false" />
+  </application>
+</manifest>

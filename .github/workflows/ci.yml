@@ -26,10 +26,35 @@ jobs:
       - run: pnpm build
       - run: pnpm --filter @wallet/web cf:deploy --dry-run
 
+  # Opens the web app as it is served in production, see docs/testing.md
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The browser itself, and not also the smaller one that Playwright has for tests without a window
+      - run: pnpm --filter @wallet/browser-tests exec playwright install --with-deps --no-shell chromium
+      - run: pnpm test:browser
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: browser-tests
+          path: |
+            packages/browser-tests/playwright-report
+            packages/browser-tests/test-results
+          retention-days: 7
+          if-no-files-found: ignore
+
   # The two images for docs/docker.md, once the tests passed. A pull request only builds them.
   # Publishing deploys nefolio.eudi-wallet.dev, which looks for new images every hour
   images:
-    needs: check
+    needs: [check, browser]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:

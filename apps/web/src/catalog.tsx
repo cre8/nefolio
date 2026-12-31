@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { displayOf, FORMAT_NAMES, issuerOffer, partyName, unwrap } from '@wallet/client'
 import { api } from './api.ts'
 import { CredentialCard } from './credential-card.tsx'
+import { RequestError } from './protocol-log.tsx'
 import { ErrorMessage, Panel, Sheet } from './ui.tsx'
 
 /** The credentials that the user can pick, without a link of the issuer. */
@@ -15,7 +16,7 @@ export function CatalogSheet(props: {
   const catalogs = useQuery({ queryKey: ['catalogs'], queryFn: () => unwrap(api.catalogs.$get()) })
 
   return (
-    <Sheet title="Add a credential" onClose={onClose} busy={pending} footer={error && <ErrorMessage error={error} />}>
+    <Sheet title="Add a credential" onClose={onClose} busy={pending} footer={error && <RequestError error={error} />}>
       {catalogs.isPending && <div className="aspect-[1.586] animate-pulse rounded-2xl bg-line" />}
       <ErrorMessage error={catalogs.error} />
       {catalogs.data?.length === 0 && (

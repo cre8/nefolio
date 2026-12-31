@@ -1,33 +1,57 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { claimsTitle, partyName, subjectOf, timeOf, titleOf, unwrap, usesOf } from '@wallet/client'
+import {
+  type ActivityItem,
+  claimsTitle,
+  failureParty,
+  failureTitle,
+  hasLog,
+  markOf,
+  mergeActivity,
+  mistakeNote,
+  partyName,
+  subjectOf,
+  timeOf,
+  titleOf,
+  unseenIn,
+  unwrap,
+  usesOf,
+} from '@wallet/client'
 import type { HistoryEntry } from '@wallet/core'
-import { ArrowDownLeft, ArrowUpRight, ChevronRight, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { ArrowDownLeft, ArrowUpRight, ChevronRight, CircleAlert, Trash2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { api } from './api.ts'
 import { useCredentialNames } from './credential-list.ts'
+import { MistakeOutcome } from './mistake.tsx'
+import { LogButton, LogSheet, useFailedRequests } from './protocol-log.tsx'
 import { Transactions } from './transactions.tsx'
 import { Button, ClaimNames, ErrorMessage, Panel, Party, Sheet } from './ui.tsx'
 
 const ICONS = { issuance: ArrowDownLeft, presentation: ArrowUpRight, deletion: Trash2 }
 
+const MARKS = { bad: 'bg-bad text-on-bad', unclear: 'bg-warn text-on-warn', none: 'bg-ground' }
+
 /** How many uses of a credential are shown before the user asks for all. */
 const RECENT_USES = 3
 
-const useHistory = () =>
+export const useHistory = () =>
   useQuery({ queryKey: ['history'], queryFn: () => unwrap(api.history.$get()) as Promise<HistoryEntry[]> })
 
 export function Activity() {
   const credentialName = useCredentialNames()
-  const { data, error } = useHistory()
+  const { data, error, isFetching } = useHistory()
+  const { data: failed } = useFailedRequests()
+  const items = data && mergeActivity(data, failed)
+  const news = useNews(data)
 
   return (
     <>
       <ErrorMessage error={error} />
-      {data?.length === 0 && (
+      {items?.length === 0 && !isFetching && !error && (
         <p className="py-6 text-center text-muted">Nothing yet. What you receive and share will be listed here.</p>
       )}
       <Entries
-        entries={data}
+        items={items}
+        news={news}
         namesOf={({ credentials }) =>
           credentials.map(({ credentialId, name }) => (credentialId && credentialName(credentialId)) ?? name)
         }
@@ -36,18 +60,39 @@ export function Activity() {
   )
 }
 
+/** The entries to mark as new. The server is told that the user saw them, but here they stay marked until the user leaves. */
+function useNews(entries?: HistoryEntry[]) {
+  const queryClient = useQueryClient()
+  const [news, setNews] = useState<string[]>([])
+  const { mutate } = useMutation({
+    mutationFn: (ids: string[]) => unwrap(api.history.seen.$post({ json: { ids } })),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['history'] }),
+  })
+  const unseen = unseenIn(entries)
+  const added = unseen.filter((id) => !news.includes(id)).join(' ')
+  useEffect(() => {
+    if (!added) return
+    const ids = added.split(' ')
+    setNews((news) => [...news, ...ids])
+    mutate(ids)
+  }, [added, mutate])
+  return news
+}
+
 /** Where a credential was used, for the sheet of that credential. */
 export function CredentialUses({ credentialId }: { credentialId: string }) {
   const [all, setAll] = useState(false)
-  const { data, error } = useHistory()
-  const uses = data && usesOf(data, credentialId)
+  const { data, error, isFetching } = useHistory()
+  const uses = data && mergeActivity(usesOf(data, credentialId))
 
   return (
     <section className="space-y-2">
       <h3 className="font-semibold">Where you used it</h3>
       <ErrorMessage error={error} />
-      {uses?.length === 0 && <p className="text-muted text-sm">No uses in your activity yet.</p>}
-      <Entries entries={all ? uses : uses?.slice(0, RECENT_USES)} />
+      {uses?.length === 0 && !isFetching && !error && (
+        <p className="text-muted text-sm">No uses in your activity yet.</p>
+      )}
+      <Entries items={all ? uses : uses?.slice(0, RECENT_USES)} />
       {uses && !all && uses.length > RECENT_USES && (
         <Button variant="secondary" onClick={() => setAll(true)}>
           Show all {uses.length}
@@ -58,47 +103,78 @@ export function CredentialUses({ credentialId }: { credentialId: string }) {
 }
 
 function Entries(props: {
-  entries?: HistoryEntry[]
+  items?: ActivityItem[]
+  /** The ids of those that the user didn't see before. */
+  news?: string[]
   /** The names of the credentials, where it isn't clear which ones it is about. */
   namesOf?: (entry: HistoryEntry) => string[]
 }) {
-  const { entries = [], namesOf = () => [] } = props
+  const { items = [], news = [], namesOf = () => [] } = props
   const [openId, setOpenId] = useState<string>()
-  const open = entries.find(({ id }) => id === openId)
+  const open = items.find((item) => idOf(item) === openId)
 
   return (
     <>
       <ul className="space-y-2">
-        {entries.map((entry) => {
-          const Icon = ICONS[entry.type]
+        {items.map((item) => {
+          const { Icon, mark = 'none', party, text, note, createdAt } = describe(item, namesOf)
+          const id = idOf(item)
           return (
-            <li key={entry.id}>
+            <li key={id}>
               <button
                 type="button"
-                onClick={() => setOpenId(entry.id)}
+                onClick={() => setOpenId(id)}
                 className="flex w-full items-center gap-3 rounded-2xl bg-surface p-4 text-left hover:opacity-80"
               >
-                <span
-                  className={`grid size-10 shrink-0 place-items-center rounded-full ${entry.status === 'failed' ? 'bg-bad text-on-bad' : 'bg-ground'}`}
-                >
+                <span className={`grid size-10 shrink-0 place-items-center rounded-full ${MARKS[mark]}`}>
                   <Icon size={20} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-semibold">{partyName(entry.party)}</span>
-                  <span className="block truncate text-sm">
-                    {[titleOf(entry), subjectOf(entry, namesOf(entry))].filter(Boolean).join(' · ')}
-                  </span>
-                  <span className="block text-muted text-sm">{timeOf(entry)}</span>
+                  <span className="block truncate font-semibold">{party}</span>
+                  {note && <span className="block truncate text-sm">{note}</span>}
+                  <span className="block truncate text-sm">{text}</span>
+                  <span className="block text-muted text-sm">{timeOf({ createdAt })}</span>
                 </span>
+                {news.includes(id) && <NewLabel />}
                 <ChevronRight size={20} className="shrink-0 text-muted" />
               </button>
             </li>
           )
         })}
       </ul>
-      {open && <Entry entry={open} onClose={() => setOpenId(undefined)} />}
+      {open?.type === 'entry' && <Entry entry={open.entry} onClose={() => setOpenId(undefined)} />}
+      {open?.type === 'failure' && <LogSheet id={open.failure.id} removable onClose={() => setOpenId(undefined)} />}
     </>
   )
+}
+
+const NewLabel = () => (
+  <span className="shrink-0 rounded-full bg-action px-2.5 py-0.5 font-semibold text-on-action text-sm">New</span>
+)
+
+const idOf = (item: ActivityItem) => (item.type === 'entry' ? item.entry : item.failure).id
+
+function describe(item: ActivityItem, namesOf: (entry: HistoryEntry) => string[]) {
+  if (item.type === 'failure') {
+    const { failure } = item
+    const text = `${failureTitle(failure)} · ${failure.message}`
+    return {
+      Icon: CircleAlert,
+      mark: 'bad' as const,
+      party: failureParty(failure),
+      text,
+      createdAt: failure.createdAt,
+    }
+  }
+  const { entry } = item
+  return {
+    Icon: ICONS[entry.type],
+    mark: markOf(entry),
+    party: partyName(entry.party),
+    text: [titleOf(entry), subjectOf(entry, namesOf(entry))].filter(Boolean).join(' · '),
+    note: mistakeNote(entry),
+    createdAt: entry.createdAt,
+  }
 }
 
 function Entry({ entry, onClose }: { entry: HistoryEntry; onClose: () => void }) {
@@ -137,6 +213,7 @@ function Entry({ entry, onClose }: { entry: HistoryEntry; onClose: () => void })
       }
     >
       <p className="text-muted">{timeOf(entry)}</p>
+      <MistakeOutcome mistake={entry.mistake} party={partyName(entry.party)} />
       {entry.reason && <ErrorMessage error={new Error(entry.reason)} />}
       <ErrorMessage error={remove.error} />
       {entry.type === 'deletion' ? (
@@ -151,7 +228,7 @@ function Entry({ entry, onClose }: { entry: HistoryEntry; onClose: () => void })
       {entry.credentials.map(({ credentialId, name, format, claims }, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: an entry doesn't change
         <Panel key={index}>
-          <h3 className="font-semibold">{(credentialId && credentialName(credentialId)) ?? name}</h3>
+          <h3 className="break-words font-semibold">{(credentialId && credentialName(credentialId)) ?? name}</h3>
           {entry.type !== 'deletion' && (
             <>
               <p className="mt-1 mb-3 text-muted text-sm">{claimsTitle(entry)}</p>
@@ -163,6 +240,7 @@ function Entry({ entry, onClose }: { entry: HistoryEntry; onClose: () => void })
       {entry.type === 'presentation' && (
         <p className="text-center text-muted text-sm">Your activity has which data it was, but not the values.</p>
       )}
+      {hasLog(entry) && <LogButton id={entry.id} />}
       {!confirming && (
         <Button variant="secondary" onClick={() => setConfirming(true)}>
           <Trash2 size={18} />
