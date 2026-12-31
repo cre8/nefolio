@@ -4,7 +4,7 @@ import { beforeEach, expect, test } from 'vitest'
 import { createApp } from './app.ts'
 import { createAuth } from './auth.ts'
 import { openDatabase } from './db.ts'
-import { type Database, passkey, verification } from './schema.ts'
+import { type Database, passkey, user, verification } from './schema.ts'
 import { createSoftwarePasskey } from './software-passkey.ts'
 
 type SoftwarePasskey = Awaited<ReturnType<typeof createSoftwarePasskey>>
@@ -297,4 +297,31 @@ test('does not let the login add a passkey to a wallet that exists', async () =>
   const cookie = [alice.cookie, ...challenge].join('; ')
   expect((await call(cookie, 'verify-registration', { response, name: 'thief' })).status).toBe(403)
   expect(await db.select().from(passkey)).toHaveLength(1)
+})
+
+test('creates no wallets once that is turned off, but the ones that exist still work', async () => {
+  expect((await request('', 'GET', '/api/sign-up')).body).toEqual({ allowed: true })
+  const path = '/api/auth/passkey/generate-register-options?name=mallory&context=mallory'
+  const before = await request('', 'GET', path)
+
+  app = createApp({
+    db,
+    webUrl: origin,
+    trustLists: [],
+    forbidSignUp: true,
+    auth: createAuth({ db, secret: 'x'.repeat(32), webUrl: origin, forbidSignUp: true }),
+    fetch: async () => new Response(),
+  })
+  expect((await request('', 'GET', '/api/sign-up')).body).toEqual({ allowed: false })
+  const closed = { status: 403, body: { message: 'New wallets can not be created on this server' } }
+  expect(await request('', 'GET', path)).toMatchObject(closed)
+  // Also with the options from before
+  const mallory = await createSoftwarePasskey('mallory')
+  const response = await mallory.register(before.body, { origin })
+  const body = { response, name: 'mallory', createSession: true }
+  expect(await request(before.cookie, 'POST', '/api/auth/passkey/verify-registration', body)).toMatchObject(closed)
+  expect(await db.select().from(user)).toHaveLength(1)
+
+  const backup = await add('backup')
+  expect(await signIn(backup.key)).toMatchObject({ status: 200, body: { user: { id: alice.userId } } })
 })

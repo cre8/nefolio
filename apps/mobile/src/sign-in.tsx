@@ -1,16 +1,18 @@
 import { useMutation } from '@tanstack/react-query'
-import { passkeyHint, WALLET_DELETED } from '@wallet/client'
+import { passkeyHint, SIGN_UP_CLOSED, WALLET_DELETED } from '@wallet/client'
 import Fingerprint from 'lucide-react-native/icons/fingerprint-pattern'
 import { useState } from 'react'
 import { Image, KeyboardAvoidingView, ScrollView, StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { signIn, signUp, WALLET_URL } from './api.ts'
 import { lastDeletion } from './delete-wallet.tsx'
+import { useSignUpAllowed } from './sign-up.ts'
 import { Button, ErrorMessage, Field, Panel, Row, Text } from './ui.tsx'
 
 export function SignIn() {
   const insets = useSafeAreaInsets()
   const [name, setName] = useState('')
+  const signUpAllowed = useSignUpAllowed()
   const enter = useMutation({
     mutationFn: async (create: boolean) => {
       await (create ? signUp(name.trim()) : signIn())
@@ -47,18 +49,27 @@ export function SignIn() {
               Open my wallet
             </Button>
           </Row>
-          <Field
-            label="Or create one: name of the wallet"
-            value={name}
-            onChangeText={setName}
-            maxLength={64}
-            placeholder="My test wallet"
-          />
-          <Row>
-            <Button variant="secondary" disabled={enter.isPending || !name.trim()} onPress={() => enter.mutate(true)}>
-              Create with a passkey
-            </Button>
-          </Row>
+          {signUpAllowed && (
+            <>
+              <Field
+                label="Or create one: name of the wallet"
+                value={name}
+                onChangeText={setName}
+                maxLength={64}
+                placeholder="My test wallet"
+              />
+              <Row>
+                <Button
+                  variant="secondary"
+                  disabled={enter.isPending || !name.trim()}
+                  onPress={() => enter.mutate(true)}
+                >
+                  Create with a passkey
+                </Button>
+              </Row>
+            </>
+          )}
+          {signUpAllowed === false && <Text center>{SIGN_UP_CLOSED}</Text>}
           <ErrorMessage error={enter.error} />
           <Text size="sm" color="muted" center>
             For testing issuers and verifiers only. The server keeps the keys and can use them without you, so don't add
