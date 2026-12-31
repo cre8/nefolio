@@ -16,6 +16,7 @@ vi.mock('react-native', () => ({
   Platform: { OS: 'android' },
   AppState: { addEventListener: () => ({ remove() {} }) },
 }))
+vi.mock('expo', () => ({ reloadAppAsync: vi.fn() }))
 vi.mock('react-native-passkey', () => ({ Passkey: native.passkey }))
 vi.mock('expo-constants', () => ({ default: { expoConfig: { scheme: 'nefolio' } } }))
 vi.mock('expo-linking', () => ({ createURL: (path: string) => `nefolio://${path}` }))

@@ -1,6 +1,10 @@
 /** The application id of `apps/mobile`. */
 const PACKAGE_NAME = 'dev.eudiwallet.nefolio'
 
+/** Of the certificate that the published app is signed with, so that it can be used with any server. */
+const PUBLISHED_FINGERPRINT =
+  '42:BC:AE:C6:92:B6:E4:12:60:C8:82:FE:D1:C1:4B:5B:D0:5A:36:3B:7B:EA:BC:88:20:19:08:E7:1D:45:A7:84'
+
 /** The Android app, by the certificate it is signed with. Android only lets this app use the passkeys of the wallet. */
 export interface AndroidApp {
   /** What Android reports as the origin of a passkey that is used in the app. */
@@ -9,10 +13,13 @@ export interface AndroidApp {
   assetLinks: object[]
 }
 
-/** `fingerprint` is the SHA-256 fingerprint of the certificate as hex, with or without colons. */
+/**
+ * `fingerprint` is the SHA-256 fingerprint of the certificate as hex, with or without colons. Without one it is the published
+ * app, and with `none` there is no app.
+ */
 export function createAndroidApp(fingerprint: string | undefined): AndroidApp | undefined {
-  const hex = fingerprint?.replaceAll(/[:\s]/g, '').toUpperCase()
-  if (!hex) return undefined
+  if (fingerprint?.trim().toLowerCase() === 'none') return undefined
+  const hex = (fingerprint?.trim() || PUBLISHED_FINGERPRINT).replaceAll(/[:\s]/g, '').toUpperCase()
   if (!/^[\dA-F]{64}$/.test(hex)) throw new Error('ANDROID_CERT_SHA256 is not a SHA-256 fingerprint')
   const bytes = hex.match(/../g) as string[]
   const base64 = btoa(String.fromCharCode(...bytes.map((byte) => Number.parseInt(byte, 16))))

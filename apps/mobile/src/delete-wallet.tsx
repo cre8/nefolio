@@ -3,11 +3,12 @@ import { DELETION_EFFECTS, isSignedOut, passkeyHint, REVOKE_FIRST, SIGNED_OUT } 
 import Fingerprint from 'lucide-react-native/icons/fingerprint-pattern'
 import Trash2 from 'lucide-react-native/icons/trash-2'
 import { useState } from 'react'
-import { auth, deleteWallet, WALLET_URL } from './api.ts'
+import { auth, deleteWallet } from './api.ts'
 import { unregisterWallet } from './dc-api.ts'
 import { reportError } from './monitoring.ts'
 import { queryClient } from './query-client.ts'
 import { useRevokedAt } from './revoke-wallet.tsx'
+import { WALLET_URL } from './server.ts'
 import { Button, ErrorMessage, Notice, Panel, Row, Sheet, Text } from './ui.tsx'
 
 /** Whether a wallet was just deleted here, for the start page. */

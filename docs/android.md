@@ -40,8 +40,22 @@ it is.
 
 The overview and the settings say when a newer build is available. For this, the app asks the API of GitHub for the latest
 release when it starts, and then at most once per hour. So GitHub sees the IP address of the phone. When that fails, the app
-says nothing. An app without a build number or for another server doesn't check. The app and the extension share a build
+says nothing. An app without a build number, or that was built for another server, doesn't check. The app and the extension share a build
 number, so a newer build can also be one where only the extension changed.
+
+## Use it with your own server
+
+Whoever runs a server can read the credentials on it. To use your own, see [Run it with Docker](docker.md), choose **Use another
+server** on the start page of the app, and enter its address. To change it later on, sign out first.
+
+- The server needs HTTPS, and a version that accepts the published app. It does so by default. Google also has to be able to
+  load `https://<your wallet>/.well-known/assetlinks.json`, or Android refuses the passkey, so a server in a private network
+  doesn't work.
+- This means that you trust the app that is signed with the key of this repository. To allow only a build of your own, set
+  `ANDROID_CERT_SHA256` to its fingerprint, and to allow none, set it to `none`.
+- After you signed in at an issuer, the browser shows a page of your server first. Choose **Continue in the app** there. Android
+  only opens the app by itself for the server that it was built for.
+- The app then doesn't report errors, see [Monitoring](monitoring.md).
 
 ## Release it
 
@@ -60,7 +74,8 @@ For a pull request that changes `apps/mobile` or the lockfile, the workflow only
 
 ## Build your own
 
-You need this for a wallet on your own server, as the published app only uses `https://nefolio.eudi-wallet.dev`.
+You only need this to change the app, or to not depend on the published one. That one also works
+[with your own server](#use-it-with-your-own-server).
 
 Android only gives an app the passkeys of a website that lists the key the app is signed with. So you need a key of your
 own, once:
@@ -108,6 +123,8 @@ Not tried yet, so check it on a phone:
 - **Passkeys**: a passkey in software replaced those of Android. Without a Google account, Android only offers to use another
   device. Play services then refused `localhost`, with "The incoming request cannot be validated", as it needs the
   `assetlinks.json` of a wallet with HTTPS.
+- **Another server**: its passkeys, and **Continue in the app** after signing in at an issuer. Choosing one and going back
+  works in the emulator.
 - **The way back from the issuer**: for the same reason, Android didn't verify the link of `/callback`. The tests opened it in
   the app with `adb`.
 - Chrome 155 without the feature turned on, other browsers, and a phone with several wallets.

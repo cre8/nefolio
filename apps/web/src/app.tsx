@@ -4,6 +4,7 @@ import type { DcApiRequest, RequestView } from '@wallet/core'
 import { History, Plus, ScanLine, Settings as SettingsIcon, WalletCards } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, auth } from './api.ts'
+import { startedInApp } from './callback.ts'
 import { CatalogSheet } from './catalog.tsx'
 import { Credentials } from './credentials.tsx'
 import { DeferredCredentials } from './deferred.tsx'
@@ -15,6 +16,7 @@ import { useSyncedNotifications } from './notifications.tsx'
 import { RequestError } from './protocol-log.tsx'
 import { PasteLink, Scanner } from './receive-request.tsx'
 import { AuthorizationResponse, RequestSheet } from './request-sheet.tsx'
+import { ReturnToApp } from './return-to-app.tsx'
 import { RevokedNotice, useRevokedAt } from './revoke-wallet.tsx'
 import { Settings } from './settings.tsx'
 import { SignIn } from './sign-in.tsx'
@@ -34,12 +36,16 @@ export const App = () => (/^\/get\/?$/.test(window.location.pathname) ? <GetPage
 
 function Wallet() {
   const session = auth.useSession()
+  const [asks, setAsks] = useState(() => authorizationResponse !== undefined && startedInApp())
   const queryClient = useQueryClient()
   const userId = session.data?.user.id
   useEffect(() => {
     // Of another user, or of nobody
     if (!userId) queryClient.clear()
   }, [userId, queryClient])
+
+  // Before anything else, as the code of the issuer can only be used once
+  if (asks) return <ReturnToApp onStay={() => setAsks(false)} />
 
   if (session.isPending) return null
   if (!session.data) return <SignIn />

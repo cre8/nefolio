@@ -41,8 +41,8 @@ export const GetPage = () => (
 
     <Client Icon={Smartphone} title="Android app">
       <p>
-        Opens when you tap the link of an issuer or verifier, and answers the Digital Credentials API. It always uses
-        the wallet at nefolio.eudi-wallet.dev.
+        Opens when you tap the link of an issuer or verifier, and answers the Digital Credentials API. It uses the
+        wallet at nefolio.eudi-wallet.dev, or one on your own server.
       </p>
       <LinkButton href={download('nefolio.apk')}>
         <Download size={18} />
