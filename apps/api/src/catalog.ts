@@ -24,7 +24,10 @@ const zCatalog = z.object({
         /** The credential issuer identifier. */
         issuer: z.url({ protocol: /^https?$/ }).refine((url) => !/[?#]/.test(url), { error: 'Not an issuer' }),
         configurationId: z.string().min(1).max(500),
-        /** Where the user signs in, for an issuer with several servers for that. */
+        /**
+         * Where the user signs in, for an issuer with several servers for that. An issuer can accept only some of them for a
+         * credential, and its metadata doesn't say so.
+         */
         authorizationServer: z.url().optional(),
       })
     )
@@ -43,7 +46,8 @@ const DEFAULT_CATALOG: Catalog = {
     { issuer: PLAYGROUND, configurationId: 'mdl', authorizationServer: `${PLAYGROUND}/authorization-servers/name` },
     { issuer: PLAYGROUND, configurationId: 'honorary' },
     { issuer: PLAYGROUND, configurationId: 'first-aid' },
-    { issuer: PLAYGROUND, configurationId: 'university-diploma' },
+    // Signs in with Keycloak. The wallet has to be registered there too
+    { issuer: PLAYGROUND, configurationId: 'university-diploma', authorizationServer: `${PLAYGROUND}/chained-as` },
   ],
 }
 
@@ -195,6 +199,12 @@ export function createCatalogs(options: {
       }
       const credential = found.credentials.find((each) => each.configurationId === configurationId)
       if (credential) {
+        if (authorizationServer && !found.authorizationServers.includes(authorizationServer)) {
+          const reason =
+            'The issuer does not have the authorization server of the catalog, or you can not sign in there'
+          unavailable.push({ name: credential.name, reason })
+          continue
+        }
         credentials.push({ ...credential, issuer: found.issuer, authorizationServer })
         continue
       }

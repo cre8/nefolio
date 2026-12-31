@@ -50,8 +50,9 @@ export function CatalogSheet(props: {
             <Panel>
               <h4 className="font-semibold">Not available</h4>
               <ul className="mt-2 space-y-2">
-                {unavailable.map(({ name, reason }) => (
-                  <li key={name} className="break-words">
+                {unavailable.map(({ name, reason }, index) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: they are in the order of the catalog, and names can be the same
+                  <li key={`${index} ${name}`} className="break-words">
                     <p className="font-medium">{name}</p>
                     <p className="text-muted text-sm">{reason}</p>
                   </li>

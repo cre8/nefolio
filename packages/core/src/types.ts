@@ -479,6 +479,8 @@ export interface IssuerView {
   credentials: Pick<OfferView['credentials'][number], 'configurationId' | 'name' | 'format' | 'display' | 'unbound'>[]
   /** Those that this wallet would refuse, and why. */
   unsupported: { configurationId: string; name: string; reason: string }[]
+  /** The authorization servers where the user can sign in. The issuer doesn't say which credentials each is for. */
+  authorizationServers: string[]
 }
 
 export type RequestView = OfferView | PresentationView | IssuerView

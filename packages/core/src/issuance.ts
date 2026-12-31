@@ -255,7 +255,8 @@ export class IssuanceFlow {
         })
       )
     )
-    if (!issuerMetadata.authorizationServers.some(supportsSignIn)) {
+    const authorizationServers = issuerMetadata.authorizationServers.filter(supportsSignIn).map(({ issuer }) => issuer)
+    if (authorizationServers.length === 0) {
       throw new WalletError(
         'unsupported',
         'You can not sign in at this issuer to get a credential. It has to give you an offer, as a link or a QR code'
@@ -285,6 +286,7 @@ export class IssuanceFlow {
         return { ...credential, unbound: isWithoutKey(configuration) || undefined }
       }),
       unsupported,
+      authorizationServers,
     }
   }
 

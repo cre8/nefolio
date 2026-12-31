@@ -9,7 +9,8 @@ wallet continues as with an offer without grants, see [Signing in at an issuer](
 - Credentials that the wallet would refuse are listed with the reason, such as an unknown format. Those that are not
   tied to a key of the wallet are marked, see [Credentials without a key](#credentials-without-a-key).
 - The issuer has to support the authorization code grant. Otherwise it has to give you an offer.
-- When it has several authorization servers, the wallet uses the first one that supports signing in.
+- When it has several authorization servers, the wallet uses the first one that supports signing in. A credential that the
+  issuer only gives with another one needs an offer, or a [catalog](#catalogs) that names the server.
 - The address has to start with `https`, unless `ALLOW_LOCAL_PARTIES` is on.
 
 To try it, enter `http://localhost:3100/issuer`.
@@ -35,8 +36,14 @@ between them, or `none`. Without it, the wallet has some credentials of the EUDI
 
 - It only says where a credential is. The name and the look come from the metadata of the issuer, which the server keeps for
   ten minutes, as it does with the catalog.
-- `authorizationServer` is where the user signs in, for an issuer with several. Without it, the wallet uses the first one that
-  supports signing in.
+- `authorizationServer` is where the user signs in, for an issuer with several. It is the `issuer` of the authorization server,
+  as in `authorization_servers` of the issuer's metadata. Without it, the wallet uses the first one that supports signing in.
+- Set `authorizationServer` when the issuer accepts only some of its servers for a credential, unless the first one is among
+  them. The metadata doesn't say which servers those are, so the wallet can't find the right one. In EUDIPLO that is
+  `authorizationServers` of a credential configuration. It has the IDs of the servers, and the catalog needs their address.
+- When the user can't sign in at that server, or the issuer no longer has it, the credential is listed as not available.
+- Leave out a credential that is only issued with a pre-authorized code, as it needs an offer. The wallet only notices that
+  when nobody can sign in at the issuer at all.
 - Being in a catalog doesn't make an issuer trusted. It is checked against the trust lists like any other.
 - Users can have up to 3 catalogs of their own, see [Settings of a wallet](#settings-of-a-wallet). Each can have up to 256 KB,
   50 credentials and 10 issuers. When one can't be used, the wallet says why.
