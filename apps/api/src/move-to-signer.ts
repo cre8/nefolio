@@ -216,7 +216,7 @@ function isBusy(error: unknown): boolean {
   return String((error as { code?: unknown }).code).startsWith('SQLITE_BUSY') || isBusy(error.cause)
 }
 
-/** Without the migrations, as those would change it. The tables that are read are from the first one. */
+/** Without the migrations, as those would change it. The tables that are read didn't change since they were added. */
 async function openReadOnly(url: string): Promise<FileDatabase> {
   const db = drizzle({ connection: { url }, schema })
   await db.$client.execute('PRAGMA query_only = ON')

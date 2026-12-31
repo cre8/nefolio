@@ -287,6 +287,19 @@ test('can be interrupted and run again', async () => {
   expect(await present(alice)).toMatchObject({ status: 'verified' })
 })
 
+test('keeps the keys in the wallet when the signer does not have them as they were', async () => {
+  await startWithoutSigner(walletSecret)
+  await receive(await signUp('alice'))
+  stop()
+  const count = await countKeys(walletUrl)
+  // Each key ends up as something else than what was written
+  await (await open(signerUrl)).run(sql`CREATE TRIGGER damage AFTER INSERT ON holder_key BEGIN
+    UPDATE holder_key SET private_jwk = '{"d":"another"}' WHERE user_id = NEW.user_id AND id = NEW.id; END`)
+  stop()
+  await expect(move({ walletSecret })).rejects.toThrow('The wallet keeps all keys')
+  expect(await countKeys(walletUrl)).toBe(count)
+})
+
 test('adds what is new to a signer that has some of it, but no passkey to a user that it has', async () => {
   await startWithoutSigner()
   const alice = await signUp('alice')

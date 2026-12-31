@@ -125,12 +125,13 @@ the wallet container has all of it.
 When the verifier asks for an encrypted response (`direct_post.jwt`, `dc_api.jwt` and `org-iso-mdoc`), the signer therefore
 creates the whole response. It checks that it has all credentials that the user selected, with exactly the claims in the request
 that they confirmed, and encrypts it to the key in that request. The wallet container only gets the encrypted response, and for
-the [protocol log](protocol-log.md) what is in it without the signatures.
+the [protocol log](protocol-log.md) what is in it without the signatures of the user's keys.
 
 This doesn't change that:
 
 - With `direct_post` and `dc_api` the response is not encrypted. The wallet container then gets the signature, and could add to an
-  mdoc. An SD-JWT VC is safe from that, as its signature covers what is disclosed.
+  mdoc. An SD-JWT VC is safe from that, as the signature with its key covers what is disclosed. One without a key never has
+  such a signature.
 - The wallet container has the credentials with all claims, and can pass them on. They then come without a proof of the key, but
   the signature of the issuer still shows that they are genuine.
 - It can show a user another request than the one they confirm, as above. That can also be one with more claims, or with a key of
@@ -145,7 +146,8 @@ confirmations. Credentials, tokens and the key of the wallet provider stay in th
 Node.js server, but not with D1 on Cloudflare.
 
 1. **Stop the old server.** Nothing may use the database until the last step.
-2. **Keep a copy of its database**, by default `apps/api/wallet.db`, and of its settings. This is your backup.
+2. **Keep a copy of its database**, by default `apps/api/wallet.db`, and of its settings. This is your backup. If there is a
+   `wallet.db-journal` or `wallet.db-wal` next to it, the server didn't stop properly: start it and stop it once more first.
 3. Create the settings as [above](#start-it), but don't start it yet. Then change these in `.env`:
    - `WEB_URL` needs the same host name as before, as passkeys are bound to it.
    - `WALLET_KEY_ENCRYPTION_SECRET` has to be the old `KEY_ENCRYPTION_SECRET`. If there was none, keep the new one.
@@ -188,6 +190,8 @@ nothing.
   backups can still have the old data.
 - A passkey that was added to the old server after its user was moved is left out, and the command says so. Only a passkey that
   the signer knows can add another one to it.
+- The other way around, a passkey that was removed from the old server after its user was moved stays in the signer, and can
+  still confirm there. So don't go back to the old server once the signer has the users.
 
 **With Podman**, `podman compose` runs the same commands. Without Compose, stop both containers, use `podman` in step 4, and then
 run this with the names of your volumes, and with `--move` at the end when it looks right. It can't see there whether the others

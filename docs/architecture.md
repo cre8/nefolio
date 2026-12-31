@@ -50,7 +50,7 @@ The wallet never signs with a key itself. It asks a `Signer`, which decides on i
 - **Encrypted responses**: the signer creates and encrypts the whole response, with all credentials at once and for the key in the
   request that the user confirmed (`respond`, `encrypted-response.ts`). Never let `present` return a presentation for such a
   request: with the signature of an mdoc, the wallet could share more of it. Next to the response the signer returns what is in it
-  for the protocol log, without signatures.
+  for the protocol log, without the signatures of the user's keys.
 - **Receiving and renewing credentials**: happens without a confirmation, so it only signs the types of JWT that this needs. A
   new type has to be added in `packages/core/src/signer.ts`. Never add `kb+jwt`, as that is a presentation.
 
