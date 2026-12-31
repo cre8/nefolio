@@ -74,6 +74,7 @@ async function startWithSigner(keyEncryptionSecret?: string) {
   await checkHasNoKeys(db)
   const signer = createSignerApp({ db: signerDb, token, keyEncryptionSecret: signerSecret, webUrl: origin })
   const remote = createRemoteSigners({
+    webUrl: origin,
     ...{ db, url: 'http://signer', token },
     fetch: (request) => signer.fetch(request),
   })

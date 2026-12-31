@@ -103,6 +103,33 @@ With your own code, it is `git pull` and `COMMIT=$(git rev-parse HEAD) docker co
 Back up the volumes `nefolio_wallet-data` and `nefolio_signer-data` at the same time, while the containers are stopped, and
 keep `.env` somewhere else than the backups. `docker compose down -v` **deletes both volumes**, and with them all wallets.
 
+## Deleting a wallet
+
+Users delete their wallet in the settings, and confirm it with their passkey. That deletes everything that the server has of
+them: credentials, keys, requests, the activity and its logs, settings, trust lists of their own, sessions and passkeys.
+
+The signer checks the confirmation itself, and deletes its part first. When that works but the wallet then fails, the user can
+still sign in and delete it once more. While the signer is down, nothing is deleted. When it stops in the middle, the
+credentials can be gone already, and the user has to delete the wallet once more for the rest.
+
+This stays:
+
+- **Backups.** They are not changed, so a wallet is in them until you delete them. When you restore one, the wallet is back.
+  Restore the wallet and the signer from the same time.
+- **The database files.** SQLite marks the space as free and uses it again later. Until then a copy of the file can still have
+  what was deleted. To clean it, stop both containers and run `VACUUM` on each database. On Cloudflare, Time Travel of D1 has
+  the old state for a while.
+- **The log of the server**, which can have the texts of errors, and the log of your proxy, which can have addresses.
+- **Reports in [Sentry](monitoring.md)**, if you use it. They have no user in them, so they can't be found by one.
+- **What issuers and verifiers know.** They are [not told](protocols.md#notifications), except for an issuer that is just
+  renewing a credential.
+- **The passkey** in the password manager of the user. The wallet reports that it is unknown, and some remove it then.
+
+An operator has no command for it. The code has a function for wallets that nobody uses any more (`deleteUnusedWallet`), which
+nothing calls yet. The signer only allows that for a wallet that it was not asked to do anything for in 90 days. It decides
+that on its own, and counts from the update that brought this. Somebody who only looks at their credentials doesn't count as a
+use there.
+
 ## What the separation protects
 
 Someone who takes over the wallet container, or gets its database, has neither the keys nor a way to share a credential
@@ -112,7 +139,9 @@ without the user. They can still:
 - read the tokens for renewing them, but only in the container, as they are [encrypted](deploy.md#encrypt-the-keys) in the
   database
 - receive, renew and delete credentials, which the signer doesn't ask the user about
-- show a user one request and let them confirm another, as the passkey prompt doesn't say what it is for
+- show a user one request and let them confirm another, as the passkey prompt doesn't say what it is for. That can also be the
+  [deletion of their wallet](#deleting-a-wallet)
+- delete a wallet in the signer that it has not seen for 90 days
 - share more of an mdoc than was shown once the user confirmed, but only when the response is
   [not encrypted](#encrypted-responses)
 - attest anything as the wallet provider, as that key is in the wallet container

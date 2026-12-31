@@ -73,11 +73,12 @@ async function signUp(name: string) {
   })
   expect(response.status).toBe(200)
   const headers = { cookie: cookiesOf(response), 'Content-Type': 'application/json' }
-  return async (method: string, path: string, body?: object) => {
+  const call = async (method: string, path: string, body?: object) => {
     const response = await request(`/api${path}`, { method, headers, body: body && JSON.stringify(body) })
     // biome-ignore lint/suspicious/noExplicitAny: each path has another response
-    return { status: response.status, body: (await response.json()) as any }
+    return { status: response.status, body: (await response.json().catch(() => undefined)) as any }
   }
+  return Object.assign(call, { passkey })
 }
 
 test('uses the settings of each user on Cloudflare, where every request has an app of its own', async () => {
@@ -100,4 +101,18 @@ test('uses the settings of each user on Cloudflare, where every request has an a
     expect(await trusts(alice)).toBe(false)
   }
   expect(await alice('PATCH', '/settings', { clientId: 'mine' })).toMatchObject({ status: 422 })
+})
+
+test('deletes a wallet on Cloudflare', async () => {
+  const [alice, bob] = [await signUp('alice'), await signUp('bob')]
+  await alice('PATCH', '/settings', { clientId: 'mine' })
+  const { body } = await alice('POST', '/wallet/deletion')
+  expect(await alice('POST', '/wallet/delete', { confirmation: await bob.passkey.confirm(body) })).toMatchObject({
+    status: 403,
+  })
+  const again = await alice('POST', '/wallet/deletion')
+  const confirmation = await alice.passkey.confirm(again.body)
+  expect(await alice('POST', '/wallet/delete', { confirmation })).toMatchObject({ status: 204 })
+  expect(await alice('GET', '/settings')).toMatchObject({ status: 401 })
+  expect(await bob('GET', '/settings')).toMatchObject({ status: 200 })
 })

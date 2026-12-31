@@ -77,6 +77,9 @@ The user keeps the credential when the notification fails.
 Nothing is sent when the user declines an offer, as nothing was issued then. Deleting an accepted credential later sends
 nothing either, as OpenID4VCI has no event for that: `credential_deleted` is only for an issuance that did not succeed.
 
+The same goes for deleting the whole wallet. When a credential is being renewed at that moment, the deletion waits up to three
+seconds, so that its issuer is still told. An offer that is just being received can end without a notification.
+
 ## Renewing credentials
 
 When the issuer returns a refresh token, the wallet can get new copies of the credential without an offer or signing in.

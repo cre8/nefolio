@@ -67,7 +67,7 @@ let remote: ReturnType<typeof createRemoteSigners> | undefined
 if (env.SIGNER_URL) {
   if (!env.SIGNER_TOKEN) throw new Error('SIGNER_URL also needs SIGNER_TOKEN')
   await checkHasNoKeys(db)
-  remote = createRemoteSigners({ db, url: env.SIGNER_URL, token: env.SIGNER_TOKEN })
+  remote = createRemoteSigners({ db, url: env.SIGNER_URL, token: env.SIGNER_TOKEN, webUrl: env.WEB_URL, android })
 }
 
 const limits = createRateLimits()

@@ -97,9 +97,10 @@ async function moveKeys(
     const { keys, result } = await signer.transaction(async (signerTx) => {
       const vault = createKeyVault(signerTx, signerSecret)
       const { missing, keys, result } = await compare(walletTx, walletSecret, { db: signerTx, vault })
-      for (const { id, createdAt, updatedAt } of missing.users) {
+      for (const { id, createdAt } of missing.users) {
         // Without the name, as when the wallet enrolls one, see `signer-app.ts`
-        const values = { id, name: 'Wallet', email: `${id}@wallet.invalid`, createdAt, updatedAt }
+        // As used now, see `use` there
+        const values = { id, name: 'Wallet', email: `${id}@wallet.invalid`, createdAt, updatedAt: new Date() }
         await signerTx.insert(user).values(values)
       }
       for (const key of missing.passkeys) {

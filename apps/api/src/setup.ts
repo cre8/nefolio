@@ -1,5 +1,5 @@
 import { DEFAULT_CLIENT_ID, type TrustLists, WalletError, type WalletOptions } from '@wallet/core'
-import { type CatalogCache, createCatalogs, type parseCatalogs } from './catalog.ts'
+import { type CatalogCache, createCatalogs, forgetOwnCatalogs, type parseCatalogs } from './catalog.ts'
 import { createOwnListCache, createOwnTrust } from './own-lists.ts'
 import {
   checkSettings,
@@ -29,6 +29,8 @@ export interface Setup {
   view: () => SettingsView
   /** Returns the new settings. */
   change: (change: SettingsChange) => Promise<SettingsView>
+  /** Removes what is kept in memory for the user. */
+  forget: () => void
 }
 
 export interface SettingsView {
@@ -101,6 +103,7 @@ export function createSetups(options: {
         if (change.trustLists !== undefined) await createOwnListCache(db, userId).clear()
         return viewOf((await store.read()).own)
       },
+      forget: () => forgetOwnCatalogs(cache, userId),
     }
   }
 }

@@ -61,6 +61,20 @@ the wallet, but not against someone who controls the server. With `SIGNER_URL` i
 (`signer-app.ts`), with its own database for the keys, passkeys and confirmations, see [Docker](docker.md). `move-to-signer.ts`
 moves the keys of a server from before to it. `UserSigner` in `signers.ts` is what both have in common, so change them together.
 
+## Deleting a wallet
+
+`wallet-deletion.ts` deletes all that a user has, after a confirmation with the passkey (`deletion` of the `UserSigner`). It can be
+interrupted at any point and done again, so keep its order: the signer first, as nobody could ask it to delete the keys once the
+user is gone from the wallet, and then the user with all rows at once.
+
+- **A new table with data of a user needs `userId()`**, so that SQLite deletes its rows with the user and refuses new ones. What
+  can't have that goes to `deleteUserData`, and whoever adds it has to remove it again when the user is gone by then
+  (`isDeleted`). A test looks for the user in all tables.
+- **Other clients** can be in the middle of something. Whatever fails for them because of it is answered with 401.
+- **Without the user** it is `deleteUnusedWallet`, for wallets that were abandoned. The caller decides which ones are. A signer of
+  its own refuses it when it knows of a use in the last 90 days (`UNUSED_DAYS` in `signer-app.ts`), whatever the wallet says.
+  Each day that a wallet is used it notes that in `updatedAt` of its user.
+
 ## Development
 
 Node.js runs the TypeScript directly, so there is no build step for the server. Use only syntax that can be stripped, and

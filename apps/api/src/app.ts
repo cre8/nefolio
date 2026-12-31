@@ -31,6 +31,8 @@ import { createSetups, type Setup } from './setup.ts'
 import { createLocalSigners, type Signers, type UserSigner } from './signers.ts'
 import { createStatusListCache } from './status-lists.ts'
 import { createStores } from './stores.ts'
+import { isDeleted } from './users.ts'
+import { deleteWallet } from './wallet-deletion.ts'
 
 const ERROR_STATUS: Record<WalletErrorCode, 400 | 403 | 404 | 409 | 422 | 502> = {
   invalid_request: 400,
@@ -95,7 +97,8 @@ const zAddPasskey = zPasskeyName.extend({
   }),
   confirmation: zConfirmation,
 })
-const zRemovePasskey = z.object({ confirmation: zConfirmation })
+/** For what the user confirms without anything else to send. */
+const zConfirmed = z.object({ confirmation: zConfirmation })
 
 /** Validates the body, and reports what is wrong with it in the format of the other errors. */
 const json = <Schema extends z.ZodType>(schema: Schema) =>
@@ -322,8 +325,15 @@ export function createApp(options: AppOptions) {
       return c.body(null, 204)
     })
     .post('/passkeys/:id/removal', async (c) => c.json(await c.var.signer.passkeys.startRemoving(c.req.param('id'))))
-    .post('/passkeys/:id/remove', json(zRemovePasskey), async (c) => {
+    .post('/passkeys/:id/remove', json(zConfirmed), async (c) => {
       await c.var.signer.passkeys.remove(c.req.param('id'), c.req.valid('json').confirmation)
+      return c.body(null, 204)
+    })
+    // Also with the passkey, so that a stolen session is not enough
+    .post('/wallet/deletion', limited('requests'), async (c) => c.json(await c.var.signer.deletion.start()))
+    .post('/wallet/delete', limited('requests'), json(zConfirmed), async (c) => {
+      await deleteWallet({ db, signers }, c.var.user.id, c.req.valid('json').confirmation)
+      c.var.setup.forget()
       return c.body(null, 204)
     })
     .get('/settings', (c) => c.json(c.var.setup.view()))
@@ -374,7 +384,12 @@ export function createApp(options: AppOptions) {
 
   return (
     new Hono()
-      .onError((error, c) => {
+      .onError(async (error, c) => {
+        const { user } = c.var as Partial<Variables>
+        // Whatever failed, it is because another client just deleted the wallet
+        if (user && (await isDeleted(db, user.id).catch(() => false))) {
+          return c.json({ error: 'unauthorized', message: 'This wallet was deleted' }, 401)
+        }
         if (error instanceof WalletError) {
           return c.json({ error: error.code, message: error.message, log: error.logId }, ERROR_STATUS[error.code])
         }

@@ -2,6 +2,7 @@ import { type TrustListCache, TrustLists, type WalletOptions } from '@wallet/cor
 import { webCrypto } from '@wallet/core/webcrypto'
 import { createLimitedCache, createListCache, hasPrefix } from './list-cache.ts'
 import { type Database, trustList } from './schema.ts'
+import { isDeleted } from './users.ts'
 
 const PREFIX = 'own:'
 /** The lists of a user, and the certificate revocation lists that these lead to. */
@@ -21,7 +22,11 @@ export function createOwnListCache(db: Database, userId: string): TrustListCache
       const state = await get(prefix + url)
       return state && { ...state, url }
     },
-    put: (state) => put({ ...state, url: prefix + state.url }),
+    async put(state) {
+      await put({ ...state, url: prefix + state.url })
+      // Another client can have deleted the wallet while the list was loaded, and nobody would remove it then
+      if (await isDeleted(db, userId)) await this.clear()
+    },
     async clear() {
       await db.delete(trustList).where(hasPrefix(prefix))
     },
