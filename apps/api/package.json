@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "node --watch --env-file-if-exists=.env src/main.ts",
     "start": "node --env-file-if-exists=.env src/main.ts",
+    "stats": "node --env-file-if-exists=.env src/stats-main.ts",
     "move-to-signer": "node src/move-to-signer-main.ts",
     "db:generate": "drizzle-kit generate",
     "types:check": "tsc --noEmit"

@@ -69,7 +69,7 @@ Read it at <https://docs.nefolio.eudi-wallet.dev>, or here:
 - [Deploy it to Cloudflare](docs/deploy.md): database, settings, encrypting the keys
 - [Run it with Docker](docs/docker.md): the wallet and its signer, on your own server
 - [Settings](docs/settings.md): all settings of a server, with their defaults
-- [Monitoring](docs/monitoring.md): errors in Sentry, what is sent and what is not
+- [Monitoring](docs/monitoring.md): how much it is used, and errors in Sentry
 - [Android app](docs/android.md): signing key, installation
 - [Browser extension](docs/browser-extension.md): installation, what it opens, limits
 - [Protocols and trust](docs/protocols.md): signing in at an issuer, trust lists, attestations

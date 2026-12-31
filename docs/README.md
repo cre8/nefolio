@@ -24,7 +24,7 @@ https. To test something on your own computer, [run the wallet there](https://gi
 - [With Docker](docker.md): the wallet and its signer, on your own server
 - [On Cloudflare](deploy.md): database, settings, encrypting the keys
 - [Settings](settings.md): all of them, with their defaults
-- [Monitoring](monitoring.md): errors in Sentry, what is sent and what is not
+- [Monitoring](monitoring.md): how much it is used, and errors in Sentry
 
 ## Develop it
 
