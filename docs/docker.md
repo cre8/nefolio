@@ -69,6 +69,7 @@ They are in memory, so a restart resets them. A client that reaches one gets the
 | User                  | 1000    | 600             | All requests of a wallet                                                                                                                                            |
 | User                  | 60      | 60              | Receiving and approving requests, changing the settings, turning on notifications, and checking the trust lists again                                               |
 | User                  | 300     | 120             | Renewing credentials, asking whether they were revoked, showing the trust lists, and with own trust lists or catalogs each catalog, image and issuer that is loaded |
+| Address (IPv6: a /64) | 300     | 120             | The status list of the wallet provider, for issuers                                                                                                                 |
 | Address (IPv6: a /64) | 60      | 1               | Starting to create a wallet                                                                                                                                         |
 
 Signing in has the limits of Better Auth. A request can have up to 1 MB. What the wallet loads from others is limited too: 2 MB
@@ -77,6 +78,10 @@ users choose themselves it is 512 KB for a trust list and 256 KB for a catalog.
 
 Users can change the trust lists, the client ID and the catalogs for their own wallet. `ALLOW_OWN_SETTINGS=false` turns that off,
 see [Settings of a wallet](protocols.md#settings-of-a-wallet).
+
+They can also let the wallet do something wrong in a request, to [test an issuer or a verifier](testing.md#deliberate-mistakes).
+`ALLOW_MISTAKES=false` turns that off. The wallet and the signer both need it, as `compose.yaml` does it: the signer decides for
+itself what it signs.
 
 ## Notifications
 
@@ -104,7 +109,7 @@ these commands. <https://nefolio.eudi-wallet.dev> runs them with Podman and `Aut
 is live within about an hour, with only the nightly backup before it.
 
 The wallet and the signer have to be of the same version, as `docker compose pull` gets them. While only one of them is updated,
-sharing can fail.
+sharing can fail. A signer from before the deliberate mistakes makes none, and the wallet then says so.
 
 Now and then `compose.yaml` changes too, for example for a new setting, so download it again when something is missing. Without
 `TRUSTED_PROXIES` all users share the [limits](#limits) of the proxy, for example for new wallets. A server that doesn't use

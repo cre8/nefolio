@@ -61,6 +61,7 @@ a message, unless noted otherwise.
 | ✅  | History                                | What was received, shared, declined, deleted and what failed, without the values                                                                                 |
 | ✅  | Uses of a credential                   | Each credential shows where it was shared                                                                                                                        |
 | ✅  | Protocol log                           | What was exchanged and which check failed, without secrets and values, see [Protocol log](protocol-log.md)                                                       |
+| ✅  | Deliberate mistakes                    | For one request, to test that an issuer or a verifier refuses them, see [Deliberate mistakes](testing.md#deliberate-mistakes)                                    |
 | ✅  | Settings for each wallet               | Trust lists, untrusted verifiers, client ID and catalogs, see [Settings of a wallet](protocols.md#settings-of-a-wallet)                                          |
 | ✅  | Sign in with a passkey                 | With backup passkeys, each added or removed after a confirmation with another one. There is no other way to recover a wallet                                     |
 | ✅  | Delete the wallet                      | With everything that the server has of it, after a confirmation with the passkey, see [Deleting a wallet](docker.md#deleting-a-wallet)                           |

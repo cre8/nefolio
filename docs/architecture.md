@@ -53,6 +53,11 @@ The wallet never signs with a key itself. It asks a `Signer`, which decides on i
   for the protocol log, without the signatures of the user's keys.
 - **Receiving and renewing credentials**: happens without a confirmation, so it only signs the types of JWT that this needs. A
   new type has to be added in `packages/core/src/signer.ts`. Never add `kb+jwt`, as that is a presentation.
+- **Deliberate mistakes** ([Testing](testing.md#deliberate-mistakes)): a presentation can have one from the list in `mistakes.ts`.
+  It is part of what the user confirms, so the wallet can't add, change or remove it. The signer makes it by itself, after it compared
+  the claims, and only when its own `ALLOW_MISTAKES` is on. A new one must not be of use for anyone: use random values, a
+  `.invalid` address or a throwaway key, and never take a value from the wallet. Mistakes for an issuer are not made by the signer.
+  It signs what is right, and `wrong-issuance.ts` has a throwaway key for the rest.
 
 `createSigner` has these rules, and a `KeyStore` below it has the keys. To use a KMS or an HSM, replace only the `KeyStore`.
 

@@ -68,7 +68,8 @@ Deployments keep it. For a Node.js server, set it in `apps/api/.env`.
   memory and only run locally.
 - To use other trust lists or another client ID, set `TRUST_LISTS`, `REQUIRE_TRUSTED_VERIFIERS` or `CLIENT_ID` in the environment each time
   you run `pnpm cf:deploy`. The same goes for `ALLOW_OWN_SETTINGS=false`, which stops users from
-  [changing these for their wallet](protocols.md#settings-of-a-wallet).
+  [changing these for their wallet](protocols.md#settings-of-a-wallet), and for `ALLOW_MISTAKES=false`, which turns off the
+  [deliberate mistakes](testing.md#deliberate-mistakes).
 - `/api/health` returns the commit that is deployed, and the settings show it next to that of the web app. For that,
   set `COMMIT=$(git rev-parse HEAD)` when you run `pnpm cf:deploy`.
 - The [limits](docker.md#limits) for each user and address are counted by each isolate for itself, so they are higher than there

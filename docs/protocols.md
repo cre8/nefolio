@@ -390,6 +390,18 @@ right after that in the settings, as it can also change later.
 
 The [wallet attestation](#attestations) contains the client ID, so with your own the server attests a wallet with that name.
 
+## Doing something wrong on purpose
+
+The user can pick a mistake for one request, see [Deliberate mistakes](testing.md#deliberate-mistakes). A client gets those that are
+possible in `mistakes`, of an offer or of each credential that could be shared, and sends one back as `mistake`, for a presentation
+with `confirmation` as well as with `approve`. The result, the error and the entry in the history then have
+`mistake: { type, outcome }`, with `accepted`, `refused` or `unknown`.
+
+- **It never goes further than a right answer.** The verifier gets the claims that were shown and no others, and nothing that is valid
+  for anyone else. What is wrong is random, or signed by a key that is thrown away.
+- **A presentation with a mistake uses a copy** like any other, as the verifier has seen it.
+- **When an issuer accepts it, the credential is right.** Only the proof was wrong, and not the key in it.
+
 ## Attestations
 
 The server is also the wallet provider: it attests its own wallets, with the claims of the EUDI technical specification
@@ -405,5 +417,7 @@ An issuer that checks them has to trust the certificate of your server first. Do
 or from `/api/wallet-provider/certificate.pem`. It is created on first use and kept in the database.
 
 The attestations say what the issuer wants to hear: the first `key_storage` and `user_authentication` level it accepts,
-although the keys are software keys that the server can use by itself. The status list they refer to never revokes anything.
+although the keys are software keys that the server can use by itself. The status list they refer to never revokes
+a wallet. It has one revoked entry, which no wallet gets: only an attestation that is sent as a
+[deliberate mistake](testing.md#deliberate-mistakes) refers to it.
 The wallet doesn't check that an access token is bound to its DPoP key.
