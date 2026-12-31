@@ -47,13 +47,14 @@ export function LogSheet(props: {
       <ErrorMessage error={error ?? remove.error} />
       {data && <p className="text-muted text-sm">{data.length > 0 ? LOG_HINT : NO_LOG}</p>}
       {data &&
-        describeLog(data).map(({ title, time, steps }, index) => (
+        describeLog(data).map(({ title, time, setup, steps }, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: steps are only added at the end
           <Panel key={index}>
             <div className="flex items-baseline justify-between gap-3">
               <h3 className="font-semibold">{title}</h3>
               <span className="shrink-0 text-muted text-sm">{time}</span>
             </div>
+            {setup && <p className="mt-1 break-words text-muted text-sm">{setup}</p>}
             <ol className="mt-1 divide-y divide-line">
               {steps.map((step, index) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: they don't change

@@ -73,7 +73,7 @@ export function LogSheet(props: {
           </Text>
         )}
         {data &&
-          describeLog(data).map(({ title, time, steps }, index) => (
+          describeLog(data).map(({ title, time, setup, steps }, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: steps are only added at the end
             <Panel key={index}>
               <View style={styles.header}>
@@ -82,6 +82,11 @@ export function LogSheet(props: {
                   {time}
                 </Text>
               </View>
+              {setup && (
+                <Text size="sm" color="muted">
+                  {setup}
+                </Text>
+              )}
               {steps.map((step, index) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: they don't change
                 <Step key={index} step={step} />

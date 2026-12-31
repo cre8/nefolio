@@ -62,12 +62,15 @@ export interface LogStepView {
 }
 
 /** The steps of a log, in the groups in which the user started them. */
-export const describeLog = (parts: LogPart[]): { title: string; time: string; steps: LogStepView[] }[] =>
-  parts.map(({ action, createdAt, steps }) => {
+export const describeLog = (
+  parts: LogPart[]
+): { title: string; time: string; setup?: string; steps: LogStepView[] }[] =>
+  parts.map(({ action, createdAt, setup, steps }) => {
     const error = steps.findIndex(({ type }) => type === 'error')
     return {
       title: ACTIONS[action] ?? action,
       time: new Date(createdAt).toLocaleTimeString('en-GB'),
+      setup: setup && `Your settings: ${setup.join(' · ')}`,
       // Others can also have a bad status, such as when a server asks for another nonce first
       steps: steps.map((step, index) => ({
         ...describeStep(step),

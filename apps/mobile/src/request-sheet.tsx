@@ -29,6 +29,7 @@ import { api, confirmPresentation } from './api.ts'
 import { CredentialCard, StoredCredentialCard } from './credential-card.tsx'
 import { useCredentialNames } from './credential-list.ts'
 import { useProblems } from './credentials.tsx'
+import { OwnSetup } from './own-setup.tsx'
 import { RequestError } from './protocol-log.tsx'
 import { useColors } from './theme.ts'
 import { Transactions } from './transactions.tsx'
@@ -134,6 +135,7 @@ export function RequestSheet(props: {
           onChoose={setChoices}
         />
       )}
+      <OwnSetup />
     </Sheet>
   )
 }
@@ -192,7 +194,7 @@ function Offer(props: { request: OfferView; txCode: string; onTxCode: (code: str
   )
 }
 
-function Options<T>(props: {
+export function Options<T>(props: {
   label: string
   options: { value: T; label: string }[]
   /** What is chosen. With `multiple` that can be several. */

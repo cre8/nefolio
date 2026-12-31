@@ -5,6 +5,7 @@ import { Download, LogOut, MonitorSmartphone, RefreshCw } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { api, auth } from './api.ts'
 import { Devices } from './devices.tsx'
+import { OwnSettings } from './own-settings.tsx'
 import { Passkeys } from './passkeys.tsx'
 import { Button, ErrorMessage, INPUT, OpenRow, Panel, Sheet } from './ui.tsx'
 
@@ -37,11 +38,11 @@ function TrustLists() {
       {data?.length === 0 && <p className="mt-3 text-sm">None, so nobody is trusted.</p>}
       <ul className="mt-2 divide-y divide-line">
         {data?.map((trustList) => {
-          const { url, list, error } = trustList
+          const { url, own, list, error } = trustList
           return (
             <li key={url}>
               <OpenRow
-                title={trustListTitle(trustList)}
+                title={`${trustListTitle(trustList)}${own ? ' · yours' : ''}`}
                 detail={list ? `${list.entities.length} trusted · ${list.operator}` : url}
                 problem={Boolean(error)}
                 onClick={() => setOpenUrl(url)}
@@ -155,6 +156,7 @@ export function Settings() {
     <div className="space-y-4">
       <Passkeys />
       <Devices />
+      <OwnSettings />
       <TrustLists />
       <Panel>
         <h3 className="font-semibold">Wallet provider certificate</h3>

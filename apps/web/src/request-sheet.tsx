@@ -28,6 +28,7 @@ import { CredentialCard, StoredCredentialCard } from './credential-card.tsx'
 import { useCredentialNames } from './credential-list.ts'
 import { useProblems } from './credentials.tsx'
 import { answerExtensionRequest, finishExtensionRequest } from './extension.ts'
+import { OwnSetup } from './own-settings.tsx'
 import { RequestError } from './protocol-log.tsx'
 import { Transactions } from './transactions.tsx'
 import {
@@ -144,6 +145,7 @@ export function RequestSheet(props: {
             />
           </>
         )}
+        <OwnSetup />
       </form>
     </Sheet>
   )
