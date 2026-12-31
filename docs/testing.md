@@ -84,6 +84,22 @@ test for each.
 
 An operator can turn this off with `ALLOW_MISTAKES=false`, see [Docker](docker.md#limits).
 
+## Revoking a wallet
+
+To check that your issuer revokes a credential when the wallet it is in was revoked:
+
+1. Receive the credential. In the [protocol log](protocol-log.md) of the offer, look whether the wallet sent an attestation. Without one
+   your issuer can't learn it.
+2. Revoke the wallet. That is for good, so use one that is only for this test.
+3. Let your issuer look at the [status lists](protocols.md#status-of-attestations) again. It has to read `client_status` of the wallet
+   attestation and `key_storage_status` of the key attestation. It can keep a list for 5 minutes.
+4. Use **Check the status now** in the technical details of the credential. It should be revoked. For a PID, TS3 allows a day.
+5. Share the credential, to see whether your verifier refuses it.
+
+The test issuer does it: with `pnpm dev`, it looks at the wallets each time that someone asks for its own status list. Use
+`curl "http://localhost:3100/offer?attested"` for a credential with both attestations. In a test, call `recheckWallets()` of the test
+parties.
+
 ## Against others
 
 `packages/conformance` runs the wallet, without its server and UI, against:

@@ -1,11 +1,12 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { DELETION_EFFECTS, isSignedOut, passkeyHint, SIGNED_OUT, unwrap } from '@wallet/client'
+import { DELETION_EFFECTS, isSignedOut, passkeyHint, REVOKE_FIRST, SIGNED_OUT, unwrap } from '@wallet/client'
 import { Fingerprint, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { api, auth } from './api.ts'
 import { signOut } from './notifications.tsx'
 import { confirm } from './passkeys.tsx'
-import { Button, ErrorMessage, Panel, Sheet } from './ui.tsx'
+import { useRevokedAt } from './revoke-wallet.tsx'
+import { Button, ErrorMessage, Panel, Sheet, Warning } from './ui.tsx'
 
 /** Whether a wallet was just deleted here, for the start page. */
 export const lastDeletion = { done: false }
@@ -25,6 +26,7 @@ export function DeleteWallet() {
 
 function DeleteSheet({ onClose }: { onClose: () => void }) {
   const queryClient = useQueryClient()
+  const revokedAt = useRevokedAt()
   /** The session is gone already. This removes its cookie, and shows the start page. */
   const leave = async () => {
     await signOut().catch(() => {})
@@ -62,6 +64,7 @@ function DeleteSheet({ onClose }: { onClose: () => void }) {
           ))}
         </ul>
       </Panel>
+      {!revokedAt && <Warning>{REVOKE_FIRST}</Warning>}
       <p className="text-muted text-sm">{passkeyHint(window.location.hostname)}</p>
       <ErrorMessage error={remove.error} />
       <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>

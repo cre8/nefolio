@@ -119,6 +119,25 @@ test('deletes a wallet on Cloudflare', async () => {
   expect(await bob('GET', '/settings')).toMatchObject({ status: 200 })
 })
 
+test('revokes a wallet on Cloudflare, and says so for all requests to an isolate', async () => {
+  known = await createTestParties({
+    baseUrl: 'https://known.example',
+    trustedWalletProviders: async () => [await (await request('/api/wallet-provider/certificate.pem')).text()],
+  })
+  const alice = await signUp('alice')
+  const { id } = (await alice('POST', '/requests', { input: known.createOffer() })).body
+  expect(await alice('POST', `/requests/${id}/approve`, {})).toMatchObject({ status: 200 })
+  const list = async () => (await request('/api/wallet-provider/status-lists/1')).text()
+  const before = await list()
+  expect(await list()).toBe(before)
+  const confirmation = await alice.passkey.confirm((await alice('POST', '/wallet/revocation')).body)
+  const revoked = await alice('POST', '/wallet/revoke', { confirmation })
+  expect(revoked).toMatchObject({ status: 200, body: { revokedAt: expect.any(Number) } })
+  expect(await list()).not.toBe(before)
+  expect((await alice('GET', '/settings')).body.revokedAt).toBe(revoked.body.revokedAt)
+  expect(await alice('POST', '/requests', { input: known.createOffer() })).toMatchObject({ status: 403 })
+})
+
 test('offers deliberate mistakes on Cloudflare only when the setting says so', async () => {
   const alice = await signUp('alice')
   const mistakes = async () => (await alice('POST', '/requests', { input: known.createOffer() })).body.mistakes

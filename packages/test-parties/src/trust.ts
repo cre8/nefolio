@@ -169,18 +169,28 @@ export async function createTrustInfrastructure(baseUrl: string) {
     return { format: 'registration_cert', data: base64url.encode(jwt) }
   }
 
-  const signStatusList = (path: string, value: number, bits: 1 | 2, { privateKey, x5c }: typeof registrarSigner) =>
-    new SignJWT({ status_list: { bits, lst: base64url.encode(deflateSync(new Uint8Array([value]))) } })
+  const signStatusList = (path: string, bytes: Uint8Array, bits: 1 | 2, { privateKey, x5c }: typeof registrarSigner) =>
+    new SignJWT({ status_list: { bits, lst: base64url.encode(deflateSync(bytes)) } })
       .setProtectedHeader({ alg: 'ES256', typ: 'statuslist+jwt', x5c })
       .setSubject(baseUrl + path)
       .setIssuedAt()
       .setExpirationTime('1d')
       .sign(privateKey)
   const statusList = () =>
-    signStatusList('/registrar/status-list', faults.revokedRegistration ? 1 : 0, 1, registrarSigner)
-  /** Two bits per credential, so that they can also be suspended. All credentials have the first status. */
-  const credentialStatusList = () =>
-    signStatusList('/issuer/status-list', faults.credentialStatus, 2, credentialStatusSigner)
+    signStatusList('/registrar/status-list', new Uint8Array([faults.revokedRegistration ? 1 : 0]), 1, registrarSigner)
+  /**
+   * Two bits per credential, so that they can also be suspended. All have the status in `faults`, except for those that are
+   * revoked. It has space for later ones from the start, as a wallet keeps a list for some time and would not find them.
+   */
+  function credentialStatusList(count: number, revoked: Set<number>) {
+    const bytes = new Uint8Array(Math.max(4096, Math.ceil(count / 4)))
+    for (let idx = 0; idx < bytes.length * 4; idx++) {
+      const status = revoked.has(idx) ? 1 : faults.credentialStatus
+      // The first status is in the lowest bits
+      bytes[idx >> 2] = (bytes[idx >> 2] ?? 0) | (status << ((idx % 4) * 2))
+    }
+    return signStatusList('/issuer/status-list', bytes, 2, credentialStatusSigner)
+  }
 
   return {
     authorities,

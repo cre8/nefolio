@@ -1,4 +1,4 @@
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { issuerOffer, unseenIn, unwrap } from '@wallet/client'
 import type { DcApiRequest, RequestView } from '@wallet/core'
 import { History, Plus, ScanLine, Settings as SettingsIcon, WalletCards } from 'lucide-react'
@@ -17,6 +17,7 @@ import { RequestError } from './protocol-log.tsx'
 import { PasteLink, Scanner } from './receive-request.tsx'
 import { AuthorizationResponse, RequestSheet } from './request-sheet.tsx'
 import { ReturnToApp } from './return-to-app.tsx'
+import { RevokedNotice, useRevokedAt } from './revoke-wallet.tsx'
 import { Settings } from './settings.tsx'
 import { SignIn } from './sign-in.tsx'
 import { IconButton } from './ui.tsx'
@@ -36,6 +37,12 @@ export const App = () => (/^\/get\/?$/.test(window.location.pathname) ? <GetPage
 function Wallet() {
   const session = auth.useSession()
   const [asks, setAsks] = useState(() => authorizationResponse !== undefined && startedInApp())
+  const queryClient = useQueryClient()
+  const userId = session.data?.user.id
+  useEffect(() => {
+    // Of another user, or of nobody
+    if (!userId) queryClient.clear()
+  }, [userId, queryClient])
 
   // Before anything else, as the code of the issuer can only be used once
   if (asks) return <ReturnToApp onStay={() => setAsks(false)} />
@@ -55,6 +62,7 @@ function Home({ name }: { name: string }) {
     authorizationResponse = undefined
     if (window.location.pathname === '/callback') window.history.replaceState(null, '', '/')
   }, [])
+  const revokedAt = useRevokedAt()
   useSyncedNotifications()
   const news = unseenIn(useHistory().data).length
   const receive = useMutation({
@@ -85,7 +93,7 @@ function Home({ name }: { name: string }) {
           <h1 className="truncate font-semibold text-2xl leading-tight">
             {tab === 'overview' ? name : TABS.find(({ id }) => id === tab)?.label}
           </h1>
-          {tab === 'overview' && (
+          {tab === 'overview' && !revokedAt && (
             <IconButton label="Add a credential" onClick={() => open('catalog')} disabled={receive.isPending}>
               <Plus size={20} />
             </IconButton>
@@ -96,6 +104,7 @@ function Home({ name }: { name: string }) {
       <main className={`flex-1 px-5 ${tab === 'overview' ? 'pb-24' : 'pb-6'}`}>
         {tab === 'overview' && (
           <>
+            <RevokedNotice />
             <Credentials />
             <DeferredCredentials />
           </>
@@ -155,6 +164,7 @@ function Home({ name }: { name: string }) {
 
       {sheet === 'scan' && (
         <Scanner
+          revoked={Boolean(revokedAt)}
           onClose={close}
           onPaste={() => open('paste')}
           onResult={(result) => {
@@ -165,6 +175,7 @@ function Home({ name }: { name: string }) {
       )}
       {sheet === 'paste' && (
         <PasteLink
+          revoked={Boolean(revokedAt)}
           onClose={close}
           onInput={(input) => receive.mutate(input)}
           pending={receive.isPending}

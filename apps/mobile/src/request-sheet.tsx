@@ -5,7 +5,9 @@ import {
   type DcApiIssuanceResponse,
   type DcApiResponse,
   deferredMessage,
+  EMPTY_REVOKED,
   type IssuerView,
+  isWalletRevoked,
   logIdOf,
   type Mistake,
   mistakeOf,
@@ -40,6 +42,7 @@ import { MistakeOutcome, MistakePicker, MistakeWarning } from './mistake.tsx'
 import { Options } from './options.tsx'
 import { OwnSetup } from './own-setup.tsx'
 import { LogButton, RequestError } from './protocol-log.tsx'
+import { useRevokedAt } from './revoke-wallet.tsx'
 import { useColors } from './theme.ts'
 import { Transactions } from './transactions.tsx'
 import {
@@ -247,6 +250,7 @@ function Presentation(props: {
   const { request, selection, onSelect, choices, onChoose } = props
   const problem = useProblems()
   const credentialName = useCredentialNames()
+  const revokedAt = useRevokedAt()
   const chosen = new Set(request.choices.flatMap((alternatives, index) => alternatives[choices[index] ?? 0] ?? []))
   const nameOf = ({ credentialId, name }: PresentationOption) => credentialName(credentialId) ?? name
   const queryName = (queryId: string) => {
@@ -268,7 +272,7 @@ function Presentation(props: {
         <Panel>
           <Text weight="600">You don't have a matching credential</Text>
           <Text size="sm" color="muted">
-            Add the credential this verifier asks for, then open the request again.
+            {revokedAt ? EMPTY_REVOKED : 'Add the credential this verifier asks for, then open the request again.'}
           </Text>
         </Panel>
       )}
@@ -359,7 +363,9 @@ export function AuthorizationResponse(props: {
       {error ? (
         <>
           <RequestError error={error} />
-          <Text color="muted">Start again with the offer or the address of the issuer.</Text>
+          {!isWalletRevoked(error) && (
+            <Text color="muted">Start again with the offer or the address of the issuer.</Text>
+          )}
         </>
       ) : (
         <Text size="lg" center>

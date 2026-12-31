@@ -29,7 +29,7 @@ import {
 import { createMdocIssuer, MDOC_NAMESPACE, MDOC_PID, verifyDeviceResponse } from './mdoc.ts'
 import { Refusal, refuseWith } from './refusal.ts'
 import { createTrustInfrastructure, organization, type TrustListId } from './trust.ts'
-import { checkWalletStatus } from './wallet-status.ts'
+import { checkWalletStatus, readStatus, readStatusList, type StatusReference } from './wallet-status.ts'
 
 export { LOGIN, withCard } from './card.ts'
 export { createAuthority, dnsName } from './certificate.ts'
@@ -205,7 +205,7 @@ export interface TestPartiesOptions {
   batchSize?: number
   /** The root certificates (PEM) of the wallet providers whose attestations are accepted. */
   trustedWalletProviders?: () => Promise<string[]>
-  /** Loads the status list of a wallet provider. Without it, it is not checked whether a wallet was revoked. */
+  /** Loads a status list of a wallet provider. Without it, it is not checked whether a wallet was revoked. */
   loadStatusList?: (uri: string) => Promise<string>
 }
 
@@ -260,6 +260,11 @@ export async function createTestParties(options: TestPartiesOptions) {
   const notificationIds = new Map<string, string>()
   const notifications: { event: string; event_description?: string }[] = []
   const challenges = new Set<string>()
+  /** What the wallet attestations for each DPoP key refer to. That key is only used for one issuance and its renewals. */
+  const walletStatuses = new Map<string, StatusReference[]>()
+  /** The credentials by their index on the status list, with the attestations that each was issued with. */
+  const issued: { attestations: StatusReference[] }[] = []
+  const revoked = new Set<number>()
   const sessions = new Map<string, Session>()
 
   /** What a test can change to see how the wallet handles a wrong issuer. */
@@ -316,6 +321,8 @@ export async function createTestParties(options: TestPartiesOptions) {
     otherAuthorizationServer: false,
     /** Also describe a credential in a format that the wallet doesn't know. */
     unknownFormat: false,
+    /** Look whether wallets were revoked each time that someone asks for the status list of the issuer. */
+    recheckWallets: false,
     /** Accept any proof, nonce, code verifier and wallet attestation, as an issuer does that forgot to check them. */
     careless: false,
   }
@@ -338,8 +345,9 @@ export async function createTestParties(options: TestPartiesOptions) {
       await trustedWalletProviders()
     )
     const { jwk } = payload.cnf as { jwk: JWK }
+    const status = readStatus(payload, 'client_status')
     if (loadStatusList) {
-      await checkWalletStatus(payload, { load: loadStatusList, trustedRoots: await trustedWalletProviders() })
+      await checkWalletStatus(status, { load: loadStatusList, trustedRoots: await trustedWalletProviders() })
     }
     if (!payload.sub || (payload.exp ?? 0) > Date.now() / 1000 + 24 * 60 * 60) throw new Error('Wrong attestation')
     if ((await calculateJwkThumbprint(jwk)) !== dpop.jkt) throw new Error('The DPoP key is not the attested key')
@@ -358,6 +366,7 @@ export async function createTestParties(options: TestPartiesOptions) {
       if (!challenges.delete(String(pop.payload.challenge))) return 'use_attestation_challenge'
     }
     attestations.wallet.push(payload)
+    walletStatuses.set(dpop.jkt, [...(walletStatuses.get(dpop.jkt) ?? []), status])
   }
 
   /** The thumbprint of the DPoP key, or the error to respond with. */
@@ -423,13 +432,17 @@ export async function createTestParties(options: TestPartiesOptions) {
   }
 
   /** The keys to issue credentials to. */
-  async function verifyKeyAttestation(jwt: string): Promise<{ keys: JWK[]; nonce: unknown }> {
+  async function verifyKeyAttestation(jwt: string): Promise<{ keys: JWK[]; nonce: unknown; status: StatusReference }> {
     const payload = await decodeAttestation(jwt, 'key-attestation+jwt', await trustedWalletProviders())
     if (!(payload.key_storage as string[]).includes('iso_18045_high')) throw new Error('The key storage is too weak')
     const keys = payload.attested_keys as JWK[]
     if (keys.length > batchSize) throw new Error('Too many keys')
+    const status = readStatus(payload, 'key_storage_status')
+    if (loadStatusList) {
+      await checkWalletStatus(status, { load: loadStatusList, trustedRoots: await trustedWalletProviders() })
+    }
     attestations.key.push(payload)
-    return { keys, nonce: payload.nonce }
+    return { keys, nonce: payload.nonce, status }
   }
 
   async function readProof(jwt: string, typ: string, options?: { audience?: string }) {
@@ -449,20 +462,59 @@ export async function createTestParties(options: TestPartiesOptions) {
   }
 
   /** The keys that a proof is for (OpenID4VCI 1.0 Appendix F.4). Whether the nonce is right is still to be checked. */
-  async function verifyKeyProof(proof: string, configurationId: ConfigurationId) {
+  async function verifyKeyProof(
+    proof: string,
+    configurationId: ConfigurationId
+  ): Promise<{ keys: JWK[]; nonce: unknown; status?: StatusReference }> {
     if (configurationId === 'pid-attestation-proof') return verifyKeyAttestation(proof)
     const { payload, key, header } = await readProof(proof, 'openid4vci-proof+jwt', { audience: issuerUrl })
     if (configurationId !== 'pid-attested') return { keys: [key], nonce: payload.nonce }
-    const { keys } = await verifyKeyAttestation(String(header.key_attestation))
+    const { keys, status } = await verifyKeyAttestation(String(header.key_attestation))
     // TS3: the proof is signed with the first key
     if (keys[0]?.x !== key.x) throw new Error('The proof is not signed with the first attested key')
-    return { keys, nonce: payload.nonce }
+    return { keys, nonce: payload.nonce, status }
   }
 
   /** Whether the metadata says that a credential is not bound to a key. The wallet then sends no proof of one. */
   const isUnbound = (id: ConfigurationId) => id === 'pid-unbound' || (id === 'pid' && !settings.keyBinding)
 
-  async function issue(holderJwk?: JWK, configurationId?: ConfigurationId) {
+  /** Notes with which attestations a credential is issued, and returns its status. */
+  function createStatus(attestations: StatusReference[]) {
+    const idx = issued.push({ attestations }) - 1
+    return { idx, uri: `${issuerUrl}/status-list` }
+  }
+
+  /**
+   * Looks at the attestations of all credentials again, and revokes the credentials where one was revoked, as a PID provider
+   * has to every day (TS3). Returns how many it revoked.
+   */
+  async function recheckWallets(): Promise<number> {
+    if (!loadStatusList) throw new Error('The issuer can not load the status lists of wallet providers')
+    const options = { load: loadStatusList, trustedRoots: await trustedWalletProviders() }
+    const lists = new Map<string, ReturnType<typeof readStatusList>>()
+    const isRevoked = async ({ uri, idx }: StatusReference) => {
+      const list = lists.get(uri) ?? readStatusList(uri, options)
+      lists.set(uri, list)
+      try {
+        return (await list)(idx)
+      } catch (error) {
+        // It is not known then, which is no reason to revoke anything
+        console.warn(`The status of a wallet could not be checked: ${(error as Error).message}`)
+        return false
+      }
+    }
+    let count = 0
+    for (const [idx, { attestations }] of issued.entries()) {
+      for (const status of attestations) {
+        if (revoked.has(idx) || status.exp < Date.now() / 1000 || !(await isRevoked(status))) continue
+        revoked.add(idx)
+        count++
+      }
+    }
+    return count
+  }
+
+  async function issue(attestations: StatusReference[], holderJwk?: JWK, configurationId?: ConfigurationId) {
     const isCard = configurationId === 'card'
     const key = faults.bindToWrongKey ? issuerKey.publicJwk : faults.omitKey ? undefined : holderJwk
     const disclosures = Object.entries(isCard ? CARD_CLAIMS : PID_CLAIMS).map((claim) => encode([randomId(), ...claim]))
@@ -472,7 +524,7 @@ export async function createTestParties(options: TestPartiesOptions) {
       ...(key && { cnf: { jwk: key } }),
       _sd: await Promise.all(disclosures.map(sha256)),
       _sd_alg: 'sha-256',
-      status: { status_list: { idx: 0, uri: `${issuerUrl}/status-list` } },
+      status: { status_list: createStatus(attestations) },
     })
       .setProtectedHeader({
         alg: 'ES256',
@@ -810,9 +862,16 @@ export async function createTestParties(options: TestPartiesOptions) {
     .get('/registrar/status-list', async (c) =>
       c.body(await trust.statusList(), 200, { 'Content-Type': 'application/statuslist+jwt' })
     )
-    .get('/issuer/status-list', async (c) =>
-      c.body(await trust.credentialStatusList(), 200, { 'Content-Type': 'application/statuslist+jwt' })
-    )
+    .get('/issuer/status-list', async (c) => {
+      // The list is also there while the wallet provider is down
+      if (settings.recheckWallets) {
+        await recheckWallets().catch((error: Error) =>
+          console.warn(`The wallets could not be checked: ${error.message}`)
+        )
+      }
+      const list = await trust.credentialStatusList(issued.length, revoked)
+      return c.body(list, 200, { 'Content-Type': 'application/statuslist+jwt' })
+    })
     // For the wallet to pick from
     .get('/catalog.json', (c) =>
       c.json({
@@ -1027,21 +1086,27 @@ export async function createTestParties(options: TestPartiesOptions) {
       }
 
       const usedNonces = new Set<string>()
-      const credentials = unbound ? [{ credential: await issue() }] : []
+      const ofWallet = walletStatuses.get(jkt) ?? []
+      const credentials = unbound ? [{ credential: await issue(ofWallet) }] : []
       for (const proof of proofs) {
-        const { keys, nonce } = await refuseWith('invalid_proof', 400, async () => {
+        const { keys, nonce, status } = await refuseWith('invalid_proof', 400, async () => {
           const proven = await verifyKeyProof(proof, token.configurationId)
           if (proven.nonce === undefined && !settings.careless) throw new Error('The proof has no nonce')
           return proven
         })
         if (!nonces.has(String(nonce)) && !settings.careless) return c.json({ error: 'invalid_nonce' }, 400)
         usedNonces.add(String(nonce))
+        const ofCredential = [...ofWallet, ...(status ? [status] : [])]
         for (const key of keys) {
           credentials.push({
             credential:
               attestationProof || token.configurationId === 'pid-mdoc'
-                ? await mdocIssuer.issue(faults.bindToWrongKey ? issuerKey.publicJwk : key, faults)
-                : await issue(key, token.configurationId),
+                ? await mdocIssuer.issue(
+                    faults.bindToWrongKey ? issuerKey.publicJwk : key,
+                    createStatus(ofCredential),
+                    faults
+                  )
+                : await issue(ofCredential, key, token.configurationId),
           })
         }
       }
@@ -1339,6 +1404,7 @@ export async function createTestParties(options: TestPartiesOptions) {
       for (const transaction of transactions.values()) Object.assign(transaction, { readyAt: 0, denied })
     },
     expireAccessTokens: () => accessTokens.clear(),
+    recheckWallets,
     settings,
     attestations,
     trustListUrls: trust.trustListUrls,

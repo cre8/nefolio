@@ -1,8 +1,19 @@
-import { and, eq, gt, or, sql } from 'drizzle-orm'
+import { and, eq, gt, isNull, notExists, or, sql } from 'drizzle-orm'
+import { finishRevocation } from './attestation-status.ts'
 import { type ConfirmationOptions, type ConfirmedAction, createConfirmer } from './confirmation.ts'
 import { createOwnListCache } from './own-lists.ts'
-import { credential, type Database, deferredCredential, lease, pendingRequest, user, verification } from './schema.ts'
+import {
+  attestationStatus,
+  credential,
+  type Database,
+  deferredCredential,
+  lease,
+  pendingRequest,
+  user,
+  verification,
+} from './schema.ts'
 import type { Signers, UserSigner } from './signers.ts'
+import { isDeleted } from './users.ts'
 
 /** How long a deletion waits for renewals that are running, so that they can tell the issuer. */
 const WAIT_MS = 3000
@@ -65,10 +76,25 @@ export async function deleteUserData(db: Database, userId: string): Promise<void
     await db.delete(verification).where(ofUser)
   }
   await deleteOthers()
-  // SQLite deletes the rows of all other tables in the same step, and then refuses new ones
-  await db.delete(user).where(eq(user.id, userId))
+  await deleteUser(db, userId)
   // Again, for what another client added in between. What it adds from now on it removes itself
   await deleteOthers()
+}
+
+/**
+ * SQLite deletes the rows of all other tables in the same step, and then refuses new ones. Only the status of attestations stays,
+ * without the user. So a wallet that was revoked is only deleted once all of its entries say so.
+ */
+async function deleteUser(db: Database, userId: string): Promise<void> {
+  const unfinished = db
+    .select({ idx: attestationStatus.idx })
+    .from(attestationStatus)
+    .where(and(eq(attestationStatus.userId, userId), eq(attestationStatus.revoked, false)))
+  // Again when another client revokes it in between
+  while (!(await isDeleted(db, userId))) {
+    await finishRevocation(db, userId)
+    await db.delete(user).where(and(eq(user.id, userId), or(isNull(user.walletRevokedAt), notExists(unfinished))))
+  }
 }
 
 /** Asks for the passkey, and has nothing to delete by itself, as the keys are in the same database as the user. */

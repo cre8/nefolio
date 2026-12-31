@@ -2,12 +2,15 @@ import { QueryClientProvider, useQuery } from '@tanstack/react-query'
 import {
   type CredentialView,
   type DcApiIssuanceResponse,
+  isWalletRevoked,
   type OfferView,
+  REVOKED_NOTICE,
   type RequestView,
   unwrap,
+  WALLET_REVOKED,
 } from '@wallet/client'
 import * as WebBrowser from 'expo-web-browser'
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { api } from './api.ts'
 import { registerCredentials } from './dc-api.ts'
@@ -15,7 +18,12 @@ import { readOffer } from './dc-api-offer.ts'
 import { reportError } from './monitoring.ts'
 import { RequestError } from './protocol-log.tsx'
 import { queryClient } from './query-client.ts'
-import { closeReceiving, respondToWebsite, useAuthorizationResponse } from './receive-credentials.ts'
+import {
+  closeReceiving,
+  respondToWebsite,
+  unregisterReceiving,
+  useAuthorizationResponse,
+} from './receive-credentials.ts'
 import { AuthorizationResponse, RequestSheet } from './request-sheet.tsx'
 import { Button, Row, Sheet, SheetContext, Text } from './ui.tsx'
 
@@ -56,6 +64,11 @@ function Receive({ request }: { request: string | null }) {
     refetchOnReconnect: false,
     refetchOnWindowFocus: false,
   })
+  const revoked = isWalletRevoked(error)
+  useEffect(() => {
+    // On another device, as Android would not have offered the wallet otherwise
+    if (revoked) unregisterReceiving().catch(reportError)
+  }, [revoked])
   // What the issuer asks for in place of signing in
   const [next, setNext] = useState<RequestView>()
   const [signInUrl, setSignInUrl] = useState<string>()
@@ -81,6 +94,13 @@ function Receive({ request }: { request: string | null }) {
         }
       >
         <Text>The issuer is open in your browser. Once you signed in there, you come back here.</Text>
+      </Sheet>
+    )
+  }
+  if (revoked) {
+    return (
+      <Sheet title={WALLET_REVOKED} onClose={close}>
+        <Text>{REVOKED_NOTICE}</Text>
       </Sheet>
     )
   }

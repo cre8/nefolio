@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { DELETION_EFFECTS, isSignedOut, passkeyHint, SIGNED_OUT } from '@wallet/client'
+import { DELETION_EFFECTS, isSignedOut, passkeyHint, REVOKE_FIRST, SIGNED_OUT } from '@wallet/client'
 import Fingerprint from 'lucide-react-native/icons/fingerprint-pattern'
 import Trash2 from 'lucide-react-native/icons/trash-2'
 import { useState } from 'react'
@@ -7,8 +7,9 @@ import { auth, deleteWallet } from './api.ts'
 import { unregisterWallet } from './dc-api.ts'
 import { reportError } from './monitoring.ts'
 import { queryClient } from './query-client.ts'
+import { useRevokedAt } from './revoke-wallet.tsx'
 import { WALLET_URL } from './server.ts'
-import { Button, ErrorMessage, Panel, Row, Sheet, Text } from './ui.tsx'
+import { Button, ErrorMessage, Notice, Panel, Row, Sheet, Text } from './ui.tsx'
 
 /** Whether a wallet was just deleted here, for the start page. */
 export const lastDeletion = { done: false }
@@ -26,6 +27,7 @@ export function DeleteWallet() {
 }
 
 function DeleteSheet({ onClose }: { onClose: () => void }) {
+  const revokedAt = useRevokedAt()
   /** The session is gone, so nothing here must keep the user in the wallet. */
   const leave = async () => {
     await unregisterWallet().catch(reportError)
@@ -81,6 +83,7 @@ function DeleteSheet({ onClose }: { onClose: () => void }) {
           </Text>
         ))}
       </Panel>
+      {!revokedAt && <Notice color="warn">{REVOKE_FIRST}</Notice>}
       <Text size="sm" color="muted">
         {passkeyHint(new URL(WALLET_URL).hostname)}
       </Text>

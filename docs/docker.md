@@ -80,14 +80,14 @@ someone who lost all passkeys. Until you close it, others can create a wallet to
 
 They are in memory, so a restart resets them. A client that reaches one gets the status 429 and `Retry-After`.
 
-| For each              | At once | Then per minute | What                                                                                                                                                                  |
-| --------------------- | ------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| User                  | 1000    | 600             | All requests of a wallet                                                                                                                                              |
-| User                  | 60      | 60              | Receiving and approving requests, changing the settings, turning on notifications, checking the trust lists again, checking a status by hand, and deleting the wallet |
-| User                  | 200     | 200             | The images of the credentials                                                                                                                                         |
-| User                  | 300     | 120             | Renewing credentials, asking whether they were revoked, showing the trust lists, and with own trust lists or catalogs each catalog, image and issuer that is loaded   |
-| Address (IPv6: a /64) | 300     | 120             | The status list of the wallet provider, for issuers                                                                                                                   |
-| Address (IPv6: a /64) | 60      | 1               | Starting to create a wallet                                                                                                                                           |
+| For each              | At once | Then per minute | What                                                                                                                                                                              |
+| --------------------- | ------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| User                  | 1000    | 600             | All requests of a wallet                                                                                                                                                          |
+| User                  | 60      | 60              | Receiving and approving requests, changing the settings, turning on notifications, checking the trust lists again, checking a status by hand, and revoking or deleting the wallet |
+| User                  | 200     | 200             | The images of the credentials                                                                                                                                                     |
+| User                  | 300     | 120             | Renewing credentials, asking whether they were revoked, showing the trust lists, and with own trust lists or catalogs each catalog, image and issuer that is loaded               |
+| Address (IPv6: a /64) | 300     | 120             | The status lists of the wallet provider, for issuers                                                                                                                              |
+| Address (IPv6: a /64) | 60      | 1               | Starting to create a wallet                                                                                                                                                       |
 
 Signing in has the limits of Better Auth. A request can have up to 1 MB. What the wallet loads from others is limited too: 2 MB
 for metadata, catalogs and web pages, 5 MB for an image or 512 KB when the issuer gave a hash for it, 10 MB for a trust list, and at most that for anything else. For
@@ -166,7 +166,9 @@ credentials can be gone already, and the user has to delete the wallet once more
 This stays:
 
 - **Backups.** They are not changed, so a wallet is in them until you delete them. When you restore one, the wallet is back.
-  Restore the wallet and the signer from the same time.
+  Restore the wallet and the signer from the same time. A wallet that was [revoked](protocols.md#revoking-a-wallet) since the backup is
+  no longer revoked, so its user has to do it again. Attestations from after the backup are unknown then: they can't be revoked, and
+  another wallet can, though rarely, get the same entry on the status list.
 - **The database files.** SQLite marks the space as free and uses it again later. Until then a copy of the file can still have
   what was deleted. To clean it, stop both containers and write the files anew. On Cloudflare, Time Travel of D1 has the old
   state for a while.
@@ -182,6 +184,9 @@ This stays:
 - **Reports in [Sentry](monitoring.md)**, if you use it. They have no user in them, so they can't be found by one.
 - **What issuers and verifiers know.** They are [not told](protocols.md#notifications), except for an issuer that is just
   renewing a credential.
+- **The status of its attestations**, without the user, until they expire after a year. So nobody else gets the same entry, and those of
+  a [revoked wallet](protocols.md#revoking-a-wallet) stay revoked. Deleting a wallet doesn't revoke it, also not when it was
+  [abandoned](#abandoned-wallets): issuers go on seeing it as valid. On Cloudflare they are never removed.
 - **The passkey** in the password manager of the user. The wallet reports that it is unknown, and some remove it then.
 
 An operator has no command for a single wallet.
@@ -224,6 +229,8 @@ without the user. They can still:
 - share more of an mdoc than was shown once the user confirmed, but only when the response is
   [not encrypted](#encrypted-responses)
 - attest anything as the wallet provider, as that key is in the wallet container
+- [revoke a wallet](protocols.md#revoking-a-wallet) without its user, or hide that it was revoked. The wallet container has the status
+  lists and checks that confirmation itself, as it could sign any list anyway
 - enroll their own passkey for a wallet that is created from then on
 
 Both containers are on one host, so whoever controls that has everything. To protect against that too, run the signer on another

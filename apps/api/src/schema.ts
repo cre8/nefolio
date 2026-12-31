@@ -8,6 +8,7 @@ import type {
   TrustListState,
 } from '@wallet/core'
 import type { WalletProviderIdentity } from '@wallet/core/provider'
+import { sql } from 'drizzle-orm'
 import { type BaseSQLiteDatabase, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import type { EncryptedValue } from './key-vault.ts'
 import type { OwnSettings } from './own-settings.ts'
@@ -17,19 +18,26 @@ const timestamp = (name: string) => integer(name, { mode: 'timestamp_ms' })
 
 // The tables of Better Auth, with the property names it expects
 
-export const user = sqliteTable('user', {
-  id: text('id').primaryKey(),
-  name: text('name').notNull(),
-  email: text('email').notNull().unique(),
-  emailVerified: integer('email_verified', { mode: 'boolean' }).notNull().default(false),
-  image: text('image'),
-  createdAt: timestamp('created_at').notNull(),
-  updatedAt: timestamp('updated_at').notNull(),
-  /** The day that a client last used the wallet, see `uses.ts`. Not `updatedAt`, which is that for the signer. */
-  lastUsedAt: timestamp('last_used_at').$defaultFn(() => new Date()),
-  /** Set from when the clean-up decided to delete the wallet until it is gone. It can't be used any more then. */
-  abandonedAt: timestamp('abandoned_at'),
-})
+export const user = sqliteTable(
+  'user',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    email: text('email').notNull().unique(),
+    emailVerified: integer('email_verified', { mode: 'boolean' }).notNull().default(false),
+    image: text('image'),
+    createdAt: timestamp('created_at').notNull(),
+    updatedAt: timestamp('updated_at').notNull(),
+    /** The day that a client last used the wallet, see `uses.ts`. Not `updatedAt`, which is that for the signer. */
+    lastUsedAt: timestamp('last_used_at').$defaultFn(() => new Date()),
+    /** Set from when the clean-up decided to delete the wallet until it is gone. It can't be used any more then. */
+    abandonedAt: timestamp('abandoned_at'),
+    /** When the user revoked the wallet, which is for good. See `attestation-status.ts`. */
+    walletRevokedAt: timestamp('wallet_revoked_at'),
+  },
+  // Each time that a status list is signed, and most wallets are never revoked
+  (table) => [index('user_wallet_revoked_at').on(table.walletRevokedAt).where(sql`wallet_revoked_at is not null`)]
+)
 
 const userId = () =>
   text('user_id')
@@ -248,6 +256,27 @@ export const walletProvider = sqliteTable('wallet_provider', {
   id: text('id').primaryKey(),
   identity: text('identity', { mode: 'json' }).$type<WalletProviderIdentity | EncryptedValue>().notNull(),
 })
+
+/**
+ * The entries on the status lists of the wallet provider, one for each attestation. They outlive the wallet, as issuers look
+ * at them until they expire and nobody else may get the same one. Without the user they say nothing about whose they were.
+ */
+export const attestationStatus = sqliteTable(
+  'attestation_status',
+  {
+    list: integer('list').notNull(),
+    idx: integer('idx').notNull(),
+    userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
+    expiresAt: integer('expires_at').notNull(),
+    revoked: integer('revoked', { mode: 'boolean' }).notNull().default(false),
+  },
+  (table) => [
+    primaryKey({ columns: [table.list, table.idx] }),
+    index('attestation_status_user_id').on(table.userId, table.revoked),
+    // Each time that a list is signed, and most entries are never revoked
+    index('attestation_status_revoked').on(table.list, table.idx).where(sql`revoked = 1`),
+  ]
+)
 
 /** The trust lists as last fetched, for all users. Those that a user added are kept for them alone, see `own-lists.ts`. */
 export const trustList = sqliteTable('trust_list', {

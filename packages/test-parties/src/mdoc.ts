@@ -52,7 +52,12 @@ export async function createMdocIssuer(authority: Authority) {
       .replaceAll('/', '_')
   )
 
-  async function issue(deviceJwk: JWK, { invalidSignature = false } = {}): Promise<string> {
+  /** `status` is its entry on the status list of the issuer. */
+  async function issue(
+    deviceJwk: JWK,
+    status: { uri: string; idx: number },
+    { invalidSignature = false } = {}
+  ): Promise<string> {
     const items = Object.entries(PID_ELEMENTS).map(([elementIdentifier, elementValue], digestID) =>
       embedded(
         new Map<string, unknown>([
@@ -88,6 +93,7 @@ export async function createMdocIssuer(authority: Authority) {
             ]),
           ],
           ['docType', MDOC_PID],
+          ['status', new Map([['status_list', new Map<string, unknown>(Object.entries(status))]])],
           [
             'validityInfo',
             new Map([

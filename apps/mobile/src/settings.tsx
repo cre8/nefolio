@@ -5,6 +5,7 @@ import { auth } from './api.ts'
 import { unregisterWallet } from './dc-api.ts'
 import { DeleteWallet } from './delete-wallet.tsx'
 import { OwnSettings } from './own-settings.tsx'
+import { RevokeWallet } from './revoke-wallet.tsx'
 import { WALLET_URL } from './server.ts'
 import { Button, Link, Panel, Row, Text } from './ui.tsx'
 import { useNewerBuild } from './update.tsx'
@@ -56,6 +57,7 @@ export function Settings() {
           Sign out
         </Button>
       </Row>
+      <RevokeWallet />
       <DeleteWallet />
     </View>
   )

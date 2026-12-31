@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   checkedStatus,
   displayOf,
+  EMPTY_REVOKED,
   FORMAT_NAMES,
   type Problem,
   problemOf,
@@ -16,7 +17,9 @@ import { api } from './api.ts'
 import { StoredCredentialCard } from './credential-card.tsx'
 import { refreshWallet, useCredentialList } from './credential-list.ts'
 import { CredentialUses } from './history.tsx'
+import { useSettings } from './own-settings.tsx'
 import { RequestError } from './protocol-log.tsx'
+import { useRevokedAt } from './revoke-wallet.tsx'
 import { Button, Claims, ErrorMessage, Panel, ProblemMessage, Sheet, UnboundMessage } from './ui.tsx'
 
 // Under the key of the credentials, so it is also fetched again when those change
@@ -71,7 +74,10 @@ export function Credentials() {
   const [openId, setOpenId] = useState<string>()
   const { data, error, isPending } = useCredentialList()
   const problem = useProblems()
-  useAutomaticRenewal(data)
+  const settings = useSettings()
+  const revokedAt = useRevokedAt()
+  // Not before it is known whether the wallet can still renew them
+  useAutomaticRenewal(settings.isPending || revokedAt ? undefined : data)
   const open = data?.find(({ id }) => id === openId)
 
   if (isPending) return <div className="aspect-[1.586] animate-pulse rounded-2xl bg-line" />
@@ -81,7 +87,9 @@ export function Credentials() {
     return (
       <div className="flex aspect-[1.586] flex-col items-center justify-center gap-1 rounded-2xl border-2 border-line border-dashed p-6 text-center">
         <p className="font-semibold text-lg">No credentials yet</p>
-        <p className="text-balance text-muted">Scan the QR code of an issuer, or tap + to pick your first one.</p>
+        <p className="text-balance text-muted">
+          {revokedAt ? EMPTY_REVOKED : 'Scan the QR code of an issuer, or tap + to pick your first one.'}
+        </p>
       </div>
     )
   }
@@ -112,6 +120,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
   const { credential, problem, onClose } = props
   const { name, description } = displayOf(credential)
   const queryClient = useQueryClient()
+  const renewable = !useRevokedAt() && credential.renewable
   const [confirming, setConfirming] = useState(false)
   const remove = useMutation({
     mutationFn: () => unwrap(api.credentials[':id'].$delete({ param: { id: credential.id } })),
@@ -194,7 +203,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
               ],
               ['Added', new Date(credential.createdAt).toLocaleString('en-GB')],
               ['Renewed', credential.renewedAt ? new Date(credential.renewedAt).toLocaleString('en-GB') : 'Never'],
-              ['Can be renewed', credential.renewable ? 'Yes' : 'No'],
+              ['Can be renewed', renewable ? 'Yes' : 'No'],
               ...(status ? [['Status', STATUS_NAMES[status]]] : []),
             ].map(([label, value]) => (
               <div key={label}>
@@ -221,7 +230,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
         </details>
       </Panel>
       <RequestError error={renew.error} />
-      {!confirming && credential.renewable && (
+      {!confirming && renewable && (
         <Button variant="secondary" onClick={() => renew.mutate()} disabled={renew.isPending}>
           <RefreshCw size={18} className={renew.isPending ? 'animate-spin' : ''} />
           {renew.isPending ? 'Renewing…' : 'Renew'}

@@ -66,6 +66,13 @@ the wallet, but not against someone who controls the server. With `SIGNER_URL` i
 (`signer-app.ts`), with its own database for the keys, passkeys and confirmations, see [Docker](docker.md). `move-to-signer.ts`
 moves the keys of a server from before to it. `UserSigner` in `signers.ts` is what both have in common, so change them together.
 
+## Revoking a wallet
+
+`attestation-status.ts` gives each attestation an entry on a status list, and revokes them. Keep both of its rules: an entry is added
+in one statement with the check that the wallet isn't revoked, and a revocation marks the user before the entries. So no
+attestation is valid afterwards, whatever happens at the same time or is interrupted. The `Wallet` itself refuses to receive and renew
+(`isRevoked`), also from issuers that want no attestation.
+
 ## Deleting a wallet
 
 `wallet-deletion.ts` deletes all that a user has, after a confirmation with the passkey (`deletion` of the `UserSigner`). It can be
@@ -75,6 +82,8 @@ user is gone from the wallet, and then the user with all rows at once.
 - **A new table with data of a user needs `userId()`**, so that SQLite deletes its rows with the user and refuses new ones. What
   can't have that goes to `deleteUserData`, and whoever adds it has to remove it again when the user is gone by then
   (`isDeleted`). A test looks for the user in all tables.
+- **The status of attestations stays** without the user (`attestation_status`), so a revoked wallet is only deleted once all of
+  its entries say so.
 - **Other clients** can be in the middle of something. Whatever fails for them because of it is answered with 401.
 - **Without the user** it is `deleteUnusedWallet`. `abandoned-wallets.ts` decides which wallets were abandoned, and marks one in
   the same step (`abandonedAt`), so that nobody can use it any more while it is deleted. `uses.ts` notes the last use. A signer of

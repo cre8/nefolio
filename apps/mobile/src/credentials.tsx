@@ -4,6 +4,7 @@ import {
   type CredentialView,
   checkedStatus,
   displayOf,
+  EMPTY_REVOKED,
   FORMAT_NAMES,
   type Problem,
   problemOf,
@@ -20,7 +21,9 @@ import { api } from './api.ts'
 import { CARD_HEADER, StoredCredentialCard } from './credential-card.tsx'
 import { refreshWallet, useCredentialList } from './credential-list.ts'
 import { CredentialUses } from './history.tsx'
+import { useSettings } from './own-setup.tsx'
 import { RequestError } from './protocol-log.tsx'
+import { useRevokedAt } from './revoke-wallet.tsx'
 import { useColors } from './theme.ts'
 import { Button, Claims, ErrorMessage, Panel, ProblemMessage, Row, Sheet, Text, UnboundMessage } from './ui.tsx'
 
@@ -70,7 +73,10 @@ export function Credentials() {
   const [openId, setOpenId] = useState<string>()
   const { data, error, isPending } = useCredentialList()
   const problem = useProblems()
-  useAutomaticRenewal(data)
+  const settings = useSettings()
+  const revokedAt = useRevokedAt()
+  // Not before it is known whether the wallet can still renew them
+  useAutomaticRenewal(settings.isPending || revokedAt ? undefined : data)
   const open = data?.find(({ id }) => id === openId)
 
   if (isPending) return <View style={[styles.placeholder, { backgroundColor: colors.line }]} />
@@ -83,7 +89,7 @@ export function Credentials() {
           No credentials yet
         </Text>
         <Text color="muted" center>
-          Scan the QR code of an issuer, or tap + to pick your first one.
+          {revokedAt ? EMPTY_REVOKED : 'Scan the QR code of an issuer, or tap + to pick your first one.'}
         </Text>
       </View>
     )
@@ -113,6 +119,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
   const { name, description } = displayOf(credential)
   const colors = useColors()
   const queryClient = useQueryClient()
+  const renewable = !useRevokedAt() && credential.renewable
   const [confirming, setConfirming] = useState(false)
   const [details, setDetails] = useState(false)
   const remove = useMutation({
@@ -202,7 +209,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
             ],
             ['Added', new Date(credential.createdAt).toLocaleString('en-GB')],
             ['Renewed', credential.renewedAt ? new Date(credential.renewedAt).toLocaleString('en-GB') : 'Never'],
-            ['Can be renewed', credential.renewable ? 'Yes' : 'No'],
+            ['Can be renewed', renewable ? 'Yes' : 'No'],
             ...(status ? [['Status', STATUS_NAMES[status]]] : []),
           ].map(([label, value]) => (
             <View key={label}>
@@ -230,7 +237,7 @@ function CredentialSheet(props: { credential: CredentialView; problem?: Problem;
         {details && <RequestError error={checkStatus.error} />}
       </Panel>
       <RequestError error={renew.error} />
-      {!confirming && credential.renewable && (
+      {!confirming && renewable && (
         <Row>
           <Button variant="secondary" icon={RefreshCw} onPress={() => renew.mutate()} disabled={renew.isPending}>
             {renew.isPending ? 'Renewing…' : 'Renew'}

@@ -17,9 +17,37 @@ const HOUR = 60 * 60
 const STATUS_LIST_TTL = 12 * HOUR
 const STATUS_LIST_LIFETIME = 24 * HOUR
 
-/** The status list that was signed last. Not a promise, as a Worker can't wait for what another request started. */
+/** The entries of a list that wallets can be revoked on. Each attestation has one of its own. */
+export const WALLET_STATUS_LIST_SIZE = 2 ** 17
+/** Short, as whoever revokes a wallet for a test wants to see it. The same as `Cache-Control` in `app.ts`. */
+export const WALLET_STATUS_LIST_TTL = 5 * 60
+/** How long a signed one is handed out. Another server or isolate can have revoked a wallet in the meantime. */
+const WALLET_STATUS_LIST_REUSE_MS = 60 * 1000
+/** Above the longest that a list can get, about 21,900 characters when half of its entries are revoked. */
+const PADDED_LENGTH = 22_000
+
+/** The status lists that were signed last. Not promises, as a Worker can't wait for what another request started. */
 export interface ProviderCache {
   statusList?: { url: string; signedAt: number; jwt: string }
+  walletStatusLists?: Map<string, { signedAt: number; jwt: string }>
+  /** Counts the revocations, so that no list is kept that was read before the last one. */
+  revocations?: number
+}
+
+/**
+ * Takes an entry of a status list for one new attestation of a wallet, which nothing else gets until `expiresAt` (in
+ * milliseconds). Throws when the wallet was revoked.
+ */
+export type TakeStatus = (expiresAt: number) => Promise<{ list: string; idx: number }>
+
+interface ProviderOptions {
+  loadIdentity: () => Promise<WalletProviderIdentity>
+  /** Where the provider describes itself, with the status lists below it. */
+  url: string
+  /** For a server that creates a new provider for each request. */
+  cache?: ProviderCache
+  /** Set by `forWallet`. Without it the attestations refer to a list on which no wallet can be revoked. */
+  takeStatus?: TakeStatus
 }
 
 /** The key and certificates of a wallet provider. Issuers that trust `rootCertificate` accept its attestations. */
@@ -80,19 +108,21 @@ export async function createWalletProviderIdentity(): Promise<WalletProviderIden
  */
 export class TestWalletProvider implements WalletProvider {
   private readonly loadIdentity: () => Promise<WalletProviderIdentity>
-  /** Where the provider describes itself, with the status list at `/status-list` below it. */
   private readonly url: string
   private readonly cache: ProviderCache
+  private readonly takeStatus?: TakeStatus
 
-  /** `cache` is for a server that creates a new provider for each request. */
-  constructor(options: {
-    loadIdentity: () => Promise<WalletProviderIdentity>
-    url: string
-    cache?: ProviderCache
-  }) {
-    this.loadIdentity = options.loadIdentity
-    this.url = options.url
-    this.cache = options.cache ?? {}
+  constructor({ loadIdentity, url, cache = {}, takeStatus }: ProviderOptions) {
+    this.loadIdentity = loadIdentity
+    this.url = url
+    this.cache = cache
+    this.takeStatus = takeStatus
+  }
+
+  /** The same for one wallet, whose attestations can then be revoked. */
+  forWallet(takeStatus: TakeStatus): WalletProvider {
+    const { loadIdentity, url, cache } = this
+    return new TestWalletProvider({ loadIdentity, url, cache, takeStatus })
   }
 
   async attestWallet({ clientId, publicJwk, state }: Parameters<WalletProvider['attestWallet']>[0]): Promise<string> {
@@ -109,11 +139,13 @@ export class TestWalletProvider implements WalletProvider {
       additionalPayload: {
         wallet_version: '0.1.0',
         wallet_solution_certification_information: 'Not certified, for testing only',
-        // A random entry each time, so that issuers can't link the wallet by it
-        client_status: this.status(
+        // Another entry each time, so that issuers can't link the wallet by it
+        client_status: await this.status(
           state === 'revoked'
             ? REVOKED_INDEX
-            : 1 + ((crypto.getRandomValues(new Uint32Array(1))[0] ?? 0) % (STATUS_LIST_SIZE - 1))
+            : 1 + ((crypto.getRandomValues(new Uint32Array(1))[0] ?? 0) % (STATUS_LIST_SIZE - 1)),
+          // Otherwise it would not be a mistake any more
+          state === 'revoked' ? undefined : this.takeStatus
         ),
       },
     })
@@ -130,14 +162,14 @@ export class TestWalletProvider implements WalletProvider {
       keyStorage: [keyStorage?.[0] ?? 'iso_18045_basic'],
       userAuthentication: [userAuthentication?.[0] ?? 'iso_18045_basic'],
       certification: this.url,
-      // All keys are stored the same way, so they share an entry
-      additionalPayload: { key_storage_status: this.status(0) },
+      // TS3 allows one entry for all keys that are stored the same way. That could not be revoked for one wallet
+      additionalPayload: { key_storage_status: await this.status(0, this.takeStatus) },
     })
   }
 
   /**
-   * The Token Status List the attestations refer to. Of a wallet nothing is ever revoked, only the entry that is for
-   * testing. It never changes, so it is signed again only when the last one gets old.
+   * The Token Status List that attestations referred to before each had an entry of its own. Nobody knows whose they are, so
+   * only the entry that is for testing is revoked. It never changes, so it is signed again only when the last one gets old.
    */
   async statusListJwt(): Promise<string> {
     const { statusList: last } = this.cache
@@ -149,19 +181,63 @@ export class TestWalletProvider implements WalletProvider {
     return jwt
   }
 
-  private async signStatusList(): Promise<string> {
-    const { signer, signJws } = await this.signing()
+  private signStatusList(): Promise<string> {
     const statuses: number[] = new Array(STATUS_LIST_SIZE + 8).fill(StatusType.Valid)
     statuses[REVOKED_INDEX] = StatusType.Invalid
+    return this.signList(this.statusListUrl, new StatusList(statuses, 1), { ttl: STATUS_LIST_TTL })
+  }
+
+  /**
+   * A list on which wallets can be revoked. `findRevoked` returns the revoked entries, or `undefined` when there is no such
+   * list, and then this does too.
+   */
+  async walletStatusListJwt(
+    id: string,
+    findRevoked: (id: string) => Promise<number[] | undefined>
+  ): Promise<string | undefined> {
+    const uri = this.walletStatusListUrl(id)
+    this.cache.walletStatusLists ??= new Map()
+    const { walletStatusLists: lists, revocations } = this.cache
+    const oldest = Date.now() - WALLET_STATUS_LIST_REUSE_MS
+    const last = lists.get(uri)
+    if (last && last.signedAt > oldest) return last.jwt
+
+    const signedAt = Date.now()
+    const revoked = await findRevoked(id)
+    if (!revoked) return undefined
+    const statuses: number[] = new Array(WALLET_STATUS_LIST_SIZE).fill(StatusType.Valid)
+    for (const idx of revoked) statuses[idx] = StatusType.Invalid
+    const list = new StatusList(statuses, 1)
+    // The more entries are revoked, the longer the list. Random, as a proxy that compresses it would show that otherwise
+    const missing = PADDED_LENGTH - base64url.encode(list.compressStatusListToBytes()).length
+    const padding = base64url
+      .encode(crypto.getRandomValues(new Uint8Array(PADDED_LENGTH)))
+      .slice(0, Math.max(0, missing))
+    const jwt = await this.signList(uri, list, { ttl: WALLET_STATUS_LIST_TTL, padding })
+
+    if (this.cache.revocations === revocations) {
+      for (const [other, { signedAt }] of lists) if (signedAt <= oldest) lists.delete(other)
+      lists.set(uri, { signedAt, jwt })
+    }
+    return jwt
+  }
+
+  /** After a wallet was revoked, so that the next one who asks for a list sees it. */
+  forgetWalletStatusLists(): void {
+    this.cache.revocations = (this.cache.revocations ?? 0) + 1
+    this.cache.walletStatusLists?.clear()
+  }
+
+  private async signList(
+    uri: string,
+    statusList: StatusList,
+    claims: { ttl: number; padding?: string }
+  ): Promise<string> {
+    const { signer, signJws } = await this.signing()
     const issuedAt = dateToSeconds(new Date())
     const { jwt } = await signStatusListJwt({
-      statusList: new StatusList(statuses, 1),
-      payload: {
-        sub: this.statusListUrl,
-        iat: issuedAt,
-        exp: issuedAt + STATUS_LIST_LIFETIME,
-        ttl: STATUS_LIST_TTL,
-      },
+      statusList,
+      payload: { sub: uri, iat: issuedAt, exp: issuedAt + STATUS_LIST_LIFETIME, ...claims },
       signer,
       signJwsCallback: signJws,
     })
@@ -178,10 +254,21 @@ export class TestWalletProvider implements WalletProvider {
     return `${this.url}/status-list`
   }
 
-  private status(idx: number) {
+  private walletStatusListUrl(id: string) {
+    return `${this.url}/status-lists/${id}`
+  }
+
+  /** `idx` is that on the list from before, for a provider that can't take another one. */
+  private async status(idx: number, takeStatus: TakeStatus | undefined) {
+    const expiresAt = Date.now() + 365 * DAY_MS
+    const taken = await takeStatus?.(expiresAt)
     return {
-      status: { status_list: { idx, uri: this.statusListUrl } },
-      exp: dateToSeconds(new Date(Date.now() + 365 * DAY_MS)),
+      status: {
+        status_list: taken
+          ? { idx: taken.idx, uri: this.walletStatusListUrl(taken.list) }
+          : { idx, uri: this.statusListUrl },
+      },
+      exp: dateToSeconds(new Date(expiresAt)),
     }
   }
 

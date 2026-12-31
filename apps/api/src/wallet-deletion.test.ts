@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { createTestParties } from '@wallet/test-parties'
 import { eq, getTableColumns, getTableName, is, sql } from 'drizzle-orm'
 import { getTableConfig, SQLiteTable } from 'drizzle-orm/sqlite-core'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 import { createApp } from './app.ts'
 import { createAuth } from './auth.ts'
 import { openDatabase } from './db.ts'
@@ -139,10 +139,11 @@ async function tracesOf(userId: string) {
   return found
 }
 
-test('every table with a user loses its rows with the user', () => {
+test('every table with a user loses its rows with the user, or the user in them', () => {
   for (const table of tables.filter((table) => 'userId' in getTableColumns(table))) {
     const [key] = getTableConfig(table).foreignKeys
-    expect([getTableName(table), key?.onDelete]).toEqual([getTableName(table), 'cascade'])
+    const expected = table === schema.attestationStatus ? 'set null' : 'cascade'
+    expect([getTableName(table), key?.onDelete]).toEqual([getTableName(table), expected])
   }
 })
 
@@ -300,6 +301,9 @@ describe.each([
   })
 
   test('limits how often it can be tried', async () => {
+    // Otherwise one more is allowed each second, and a slow computer never reaches the limit
+    vi.useFakeTimers({ toFake: ['Date'] })
+    onTestFinished(() => void vi.useRealTimers())
     const statuses: number[] = []
     for (let i = 0; i < 61; i++) statuses.push((await alice.call('POST', '/wallet/deletion')).status)
     expect(statuses.slice(0, 60).every((status) => status === 200)).toBe(true)

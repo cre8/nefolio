@@ -765,6 +765,8 @@ export class IssuanceFlow {
       issuerMetadata = await client.resolveIssuerMetadata(deferred.issuer.identifier)
       retrieved = await this.retrieveDeferred(deferred, issuerMetadata)
     } catch (error) {
+      // In this moment. It says nothing about the issuer, and asking again can't help
+      if (error instanceof WalletError && error.code === 'wallet_revoked') throw error
       if (!isFinal(error)) {
         const { host } = new URL(deferred.issuer.identifier)
         console.warn(`A deferred credential of ${host} could not be checked: ${kindOf(error)}`)

@@ -7,11 +7,13 @@ import {
   WalletError,
   type WalletErrorCode,
 } from '@wallet/core'
+import { WALLET_STATUS_LIST_TTL } from '@wallet/core/provider'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { createMiddleware } from 'hono/factory'
 import { validator } from 'hono/validator'
 import { z } from 'zod'
+import { revokedAt, revokedEntries } from './attestation-status.ts'
 import type { Auth } from './auth.ts'
 import { CLIENT_ADDRESS_HEADER, networkOf } from './client-address.ts'
 import { createDatabaseCheck, createWriteCheck } from './health.ts'
@@ -22,16 +24,18 @@ import { createPushSubscriptions } from './push-subscriptions.ts'
 import { createRateLimits, type RateLimits, TooManyRequestsError } from './rate-limits.ts'
 import { securityHeaders } from './security-headers.ts'
 import { createSessions } from './sessions.ts'
-import type { Setup } from './setup.ts'
+import type { SettingsView, Setup } from './setup.ts'
 import { createUserWallets, type UserWallet, type UserWalletOptions, type UserWallets } from './user-wallets.ts'
 import { isDeleted } from './users.ts'
 import { createUses } from './uses.ts'
 import { deleteWallet } from './wallet-deletion.ts'
+import { createRevocation } from './wallet-revocation.ts'
 
 const ERROR_STATUS: Record<WalletErrorCode, 400 | 403 | 404 | 409 | 422 | 502> = {
   invalid_request: 400,
   untrusted: 403,
   not_confirmed: 403,
+  wallet_revoked: 403,
   request_not_found: 404,
   no_matching_credential: 409,
   unsupported: 422,
@@ -225,6 +229,13 @@ export function createApp(options: AppOptions) {
   const trustListViews = ({ isOwnList }: Setup, states: TrustListState[]) =>
     states.map((state) => trustListView(state, isOwnList(state.url)))
 
+  const revocationOf = (userId: string) => createRevocation({ db, webUrl, android, userId })
+  /** With when the user revoked the wallet, if they did. */
+  const settingsView = async (userId: string, view: SettingsView) => ({
+    ...view,
+    revokedAt: (await revokedAt(db, userId)) ?? null,
+  })
+
   /** What an issuer has. It is the same for each user without a setup of their own. */
   const describeWith =
     ({ wallet, setup, user }: Variables) =>
@@ -331,10 +342,17 @@ export function createApp(options: AppOptions) {
       c.var.setup.forget()
       return c.body(null, 204)
     })
-    .get('/settings', (c) => c.json(c.var.setup.view()))
+    // The same, but what the wallet has stays
+    .post('/wallet/revocation', limited('requests'), async (c) => c.json(await revocationOf(c.var.user.id).start()))
+    .post('/wallet/revoke', limited('requests'), json(zConfirmed), async (c) => {
+      const revokedAt = await revocationOf(c.var.user.id).revoke(c.req.valid('json').confirmation)
+      provider.forgetWalletStatusLists()
+      return c.json({ revokedAt })
+    })
+    .get('/settings', async (c) => c.json(await settingsView(c.var.user.id, c.var.setup.view())))
     // Without the passkey: whoever is trusted through a list of the user is shown as such, see docs/protocols.md
     .patch('/settings', limited('requests'), json(zSettingsChange), async (c) =>
-      c.json(await c.var.setup.change(c.req.valid('json')))
+      c.json(await settingsView(c.var.user.id, await c.var.setup.change(c.req.valid('json'))))
     )
     .get('/trust-lists', limited('background'), async (c) =>
       c.json(trustListViews(c.var.setup, await c.var.setup.trust.states()))
@@ -466,6 +484,15 @@ export function createApp(options: AppOptions) {
         return c.body(await provider.statusListJwt(), 200, {
           'Content-Type': 'application/statuslist+jwt',
           'Cache-Control': 'public, max-age=3600',
+        })
+      })
+      .get('/api/wallet-provider/status-lists/:id', async (c) => {
+        takeFrom('statusList', networkOf(options.clientAddress?.(c.req.raw, c.env) ?? ''))
+        const jwt = await provider.walletStatusListJwt(c.req.param('id'), (id) => revokedEntries(db, id))
+        if (!jwt) return c.json({ error: 'not_found', message: 'There is no such status list' }, 404)
+        return c.body(jwt, 200, {
+          'Content-Type': 'application/statuslist+jwt',
+          'Cache-Control': `public, max-age=${WALLET_STATUS_LIST_TTL}`,
         })
       })
       .route('/api', wallet)

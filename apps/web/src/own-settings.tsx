@@ -20,7 +20,7 @@ import { type FormEvent, useId, useState } from 'react'
 import { api } from './api.ts'
 import { Button, ErrorMessage, Field, INPUT, OpenRow, Panel, Sheet } from './ui.tsx'
 
-const useSettings = () => useQuery({ queryKey: ['settings'], queryFn: () => unwrap(api.settings.$get()) })
+export const useSettings = () => useQuery({ queryKey: ['settings'], queryFn: () => unwrap(api.settings.$get()) })
 
 function useChangeSettings(onSuccess?: () => void) {
   const queryClient = useQueryClient()

@@ -6,21 +6,23 @@ import { RequestError } from './protocol-log.tsx'
 import { Button, ErrorMessage, Field, Row, Sheet, Text } from './ui.tsx'
 
 export function PasteLink(props: {
+  /** The wallet then only takes requests of verifiers. */
+  revoked: boolean
   onInput: (input: string) => void
   onClose: () => void
   pending: boolean
   error: Error | null
 }) {
-  const { onInput, onClose, pending, error } = props
+  const { revoked, onInput, onClose, pending, error } = props
   const [input, setInput] = useState('')
 
   return (
     <Sheet title="Paste a link" onClose={onClose} busy={pending}>
       <Field
-        label="Link from an issuer or verifier, or the address of an issuer"
+        label={revoked ? 'Link from a verifier' : 'Link from an issuer or verifier, or the address of an issuer'}
         value={input}
         onChangeText={setInput}
-        placeholder="openid4vp://…, openid-credential-offer://… or https://…"
+        placeholder={revoked ? 'openid4vp://… or https://…' : 'openid4vp://…, openid-credential-offer://… or https://…'}
         autoCapitalize="none"
         autoCorrect={false}
         multiline
@@ -36,8 +38,14 @@ export function PasteLink(props: {
   )
 }
 
-export function Scanner(props: { onResult: (result: string) => void; onPaste: () => void; onClose: () => void }) {
-  const { onResult, onPaste, onClose } = props
+export function Scanner(props: {
+  /** The wallet then only takes requests of verifiers. */
+  revoked: boolean
+  onResult: (result: string) => void
+  onPaste: () => void
+  onClose: () => void
+}) {
+  const { revoked, onResult, onPaste, onClose } = props
   const [permission, request] = useCameraPermissions()
   const scanned = useRef(false)
   useEffect(() => {
@@ -61,7 +69,7 @@ export function Scanner(props: { onResult: (result: string) => void; onPaste: ()
           error={new Error('The camera is not available. Allow access to it, or paste the link instead.')}
         />
       ) : (
-        <Text color="muted">Point the camera at the code of an issuer or verifier.</Text>
+        <Text color="muted">Point the camera at the code of {revoked ? 'a' : 'an issuer or'} verifier.</Text>
       )}
       {permission?.granted && (
         <View style={styles.camera}>
