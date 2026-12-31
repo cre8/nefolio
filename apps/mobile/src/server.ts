@@ -29,19 +29,6 @@ export const WALLET_URL = readServer()
 export const STORAGE_PREFIX =
   WALLET_URL === BUILD_WALLET_URL ? 'wallet' : `wallet-${new URL(WALLET_URL).host.replaceAll(/[^\w.-]/g, '_')}`
 
-/** The origin of what the user typed, which can be without `https://`. */
-export function parseServer(input: string): string {
-  const text = input.trim()
-  let url: URL
-  try {
-    url = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(text) ? text : `https://${text}`)
-  } catch {
-    throw new Error('This is not the address of a server.')
-  }
-  if (url.protocol !== 'https:') throw new Error('The server needs https, as passkeys only work with it.')
-  return url.origin
-}
-
 /** Finds out whether there is a wallet that this app can sign in to, as Android doesn't say why a passkey fails. */
 export async function checkServer(origin: string): Promise<void> {
   const load = async (path: string): Promise<unknown> => {

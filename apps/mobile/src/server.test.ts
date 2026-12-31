@@ -65,15 +65,6 @@ test('keeps the server when the other one has no wallet for this app', async () 
   expect(native.reload).not.toHaveBeenCalled()
 })
 
-test('reads the address that the user types', async () => {
-  const { parseServer } = await start()
-  expect(parseServer(' wallet.example ')).toBe('https://wallet.example')
-  expect(parseServer('Wallet.example:8443')).toBe(OWN)
-  expect(parseServer('https://wallet.example/get?a=b')).toBe('https://wallet.example')
-  expect(() => parseServer('http://wallet.example')).toThrow('https')
-  expect(() => parseServer('not a server')).toThrow('not the address')
-})
-
 test('reads the link from the page of a server that Android does not open in the app', async () => {
   native.storage.set('server', OWN)
   await start()

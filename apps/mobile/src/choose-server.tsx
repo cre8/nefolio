@@ -1,7 +1,8 @@
 import { useMutation } from '@tanstack/react-query'
+import { parseServer, SERVER_PRIVACY, SERVER_WALLETS } from '@wallet/client'
 import { useState } from 'react'
 import { Platform, View } from 'react-native'
-import { BUILD_WALLET_URL, changeServer, parseServer, WALLET_URL } from './server.ts'
+import { BUILD_WALLET_URL, changeServer, WALLET_URL } from './server.ts'
 import { Button, ErrorMessage, Field, Row, Sheet, Text } from './ui.tsx'
 
 /** Which server the wallet is on. Only for the start page, as another server has other wallets. */
@@ -59,9 +60,7 @@ function ServerSheet({ onClose }: { onClose: () => void }) {
         </>
       }
     >
-      <Text>
-        Whoever runs the server of a wallet can read its credentials. So you can run your own, and use this app with it.
-      </Text>
+      <Text>{SERVER_PRIVACY}</Text>
       <Field
         label="Address of the server"
         value={input}
@@ -72,7 +71,7 @@ function ServerSheet({ onClose }: { onClose: () => void }) {
         inputMode="url"
       />
       <Text size="sm" color="muted">
-        Each server has its own wallets, so you can't open a wallet of one on another.
+        {SERVER_WALLETS}
       </Text>
     </Sheet>
   )
