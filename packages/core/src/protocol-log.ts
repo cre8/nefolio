@@ -68,6 +68,8 @@ export interface LogPart {
   action: LogAction
   /** The issuer or the verifier, as it is called in the request. */
   party?: string
+  /** How the wallet was set up, when that is not as usual. In words, and without secrets. */
+  setup?: string[]
   steps: LogStep[]
 }
 
@@ -390,9 +392,11 @@ export interface Parties {
 /** Writes the log of a wallet, if it has one. Whatever goes wrong with that, the wallet goes on. */
 export class FlowLog {
   private readonly log: ProtocolLog | undefined
+  private readonly setup: string[] | undefined
 
-  constructor(log: ProtocolLog | undefined) {
+  constructor(log: ProtocolLog | undefined, setup?: string[]) {
     this.log = log
+    this.setup = setup
   }
 
   /** Runs one action. When it fails, the error gets the id of the log, so that the client can show it. */
@@ -405,7 +409,7 @@ export class FlowLog {
       const saved = await this.quietly(async (log) => {
         const returned = result === undefined ? undefined : options.returned?.(result)
         const { steps, party } = await recorder.describe({ received: options.received, returned, error })
-        const part = { createdAt, flow: options.flow, action: options.action, party, steps }
+        const part = { createdAt, flow: options.flow, action: options.action, party, setup: this.setup, steps }
         await log.add(id, part, { replace: options.replace })
       })
       return saved ? id : undefined

@@ -223,6 +223,40 @@ describe('trust lists', () => {
   })
 })
 
+describe('trust lists of the user', () => {
+  const listsWith = (urls: string[], own: string[], respond?: (url: string) => string) =>
+    new TrustLists({
+      ...{ urls, own, cache: createMemoryTrustListCache(), crypto: webCrypto },
+      fetch: async (url) =>
+        respond ? new Response(respond(String(url))) : parties.app.fetch(new Request(String(url))),
+    })
+
+  test('are named as such when someone is trusted through them', async () => {
+    const [pid = '', access = ''] = parties.trustListUrls
+    const lists = listsWith([pid, access], [access])
+    const x5c = async (authority: Authority) => [
+      await authority.issue((await generateKeyPair('ES256')).publicKey, 'C=DE, O=Test, CN=Test'),
+    ]
+    expect(await lists.evaluate({ role: 'access', x5c: await x5c(parties.authorities.access) })).toMatchObject({
+      reason: expect.stringMatching(/^On your own trust list of access certificate authorities/),
+    })
+    expect(await lists.evaluate({ role: 'pid', x5c: await x5c(parties.authorities.pid) })).toMatchObject({
+      reason: expect.stringMatching(/^On the trust list of PID providers/),
+    })
+  })
+
+  test('are refused when they are too large, unlike those of the server', async () => {
+    const pem = `-----BEGIN CERTIFICATE-----\n${parties.authorities.access.certificate}\n-----END CERTIFICATE-----\n`
+    const own = 'access=https://own.example/root.pem'
+    const server = 'access=https://server.example/root.pem'
+    const states = await listsWith([own, server], [own], () => pem.repeat(1000)).states()
+    expect(states).toMatchObject([
+      { list: undefined, error: 'The response is larger than 512 KB' },
+      { list: { role: 'access' } },
+    ])
+  })
+})
+
 describe('the signer of a trust list', () => {
   const url = 'https://parties.example/trust/pid.jwt'
   const fetchList = async () => (await parties.app.request('/trust/pid.jwt')).text()

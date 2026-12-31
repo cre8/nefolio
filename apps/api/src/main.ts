@@ -35,6 +35,7 @@ const env = z
     CATALOGS: z.string().optional(),
     REQUIRE_TRUSTED_VERIFIERS: z.stringbool().default(false),
     CLIENT_ID: z.string().optional(),
+    ALLOW_OWN_SETTINGS: z.stringbool().default(true),
     ANDROID_CERT_SHA256: z.string().optional(),
     COMMIT: z.string().optional(),
     SENTRY_DSN: z.string().optional(),
@@ -85,6 +86,7 @@ const app = createApp({
   sentryDsn: env.SENTRY_DSN,
   reportError: Sentry.captureException,
   requireTrustedVerifiers: env.REQUIRE_TRUSTED_VERIFIERS,
+  forbidOwnSettings: !env.ALLOW_OWN_SETTINGS,
   trustLists: parseTrustLists(env.TRUST_LISTS),
   catalogs: parseCatalogs(env.CATALOGS),
   auth: createAuth({

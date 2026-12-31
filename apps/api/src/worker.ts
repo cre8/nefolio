@@ -22,6 +22,7 @@ export interface Env {
   CATALOGS: string
   REQUIRE_TRUSTED_VERIFIERS: string
   CLIENT_ID: string
+  ALLOW_OWN_SETTINGS: string
   ANDROID_CERT_SHA256: string
   COMMIT: string
   SENTRY_DSN: string
@@ -62,6 +63,7 @@ const worker = {
       sentryDsn: env.SENTRY_DSN,
       reportError: Sentry.captureException,
       requireTrustedVerifiers: env.REQUIRE_TRUSTED_VERIFIERS === 'true',
+      forbidOwnSettings: env.ALLOW_OWN_SETTINGS === 'false',
       trustLists: parseTrustLists(env.TRUST_LISTS),
       catalogs: parseCatalogs(env.CATALOGS),
       catalogCache,

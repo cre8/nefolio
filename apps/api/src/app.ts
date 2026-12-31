@@ -15,10 +15,11 @@ import { validator } from 'hono/validator'
 import { z } from 'zod'
 import type { AndroidApp } from './android.ts'
 import type { Auth } from './auth.ts'
-import { type CatalogCache, createCatalogs, type parseCatalogs } from './catalog.ts'
+import type { CatalogCache, parseCatalogs } from './catalog.ts'
 import { CLIENT_ADDRESS_HEADER } from './client-address.ts'
 import { createDatabaseCheck } from './health.ts'
 import { createKeyVault, KeyVaultError } from './key-vault.ts'
+import { zSettingsChange } from './own-settings.ts'
 import { listPasskeys } from './passkeys.ts'
 import { createProtocolLog, type ProtocolLogStore } from './protocol-log.ts'
 import { createProvider } from './provider.ts'
@@ -26,10 +27,10 @@ import { createRateLimits, type RateLimits, TooManyRequestsError } from './rate-
 import type { Database } from './schema.ts'
 import { securityHeaders } from './security-headers.ts'
 import { createSessions } from './sessions.ts'
+import { createSetups, type Setup } from './setup.ts'
 import { createLocalSigners, type Signers, type UserSigner } from './signers.ts'
 import { createStatusListCache } from './status-lists.ts'
 import { createStores } from './stores.ts'
-import { createTrust } from './trust.ts'
 
 const ERROR_STATUS: Record<WalletErrorCode, 400 | 403 | 404 | 409 | 422 | 502> = {
   invalid_request: 400,
@@ -119,8 +120,10 @@ function imageResponse(image: Response | undefined): Response {
 }
 
 /** Without the certificates, which are large and which clients have no use for. */
-const trustListView = ({ url, checkedAt, error, list }: TrustListState) => ({
+const trustListView = ({ url, checkedAt, error, list }: TrustListState, own: boolean) => ({
   url,
+  /** Whether the user added it. */
+  own,
   checkedAt,
   error,
   list: list && {
@@ -147,6 +150,8 @@ export interface AppOptions {
   catalogCache?: CatalogCache
   /** Refuse verifiers that are not on a trust list, instead of leaving it to the user. */
   requireTrustedVerifiers?: boolean
+  /** Use these settings for all users, instead of letting them change those of their own wallet. */
+  forbidOwnSettings?: boolean
   /** Encrypts the private keys and the tokens in the database. Without it they are in there in the clear. */
   keyEncryptionSecret?: string
   /** What signs, when it is not this server itself. See `remote-signer.ts`. */
@@ -169,7 +174,7 @@ export interface AppOptions {
 }
 
 export function createApp(options: AppOptions) {
-  const { db, auth, fetch, webUrl, android, clientId } = options
+  const { db, auth, fetch, webUrl, android } = options
   const vault = createKeyVault(db, options.keyEncryptionSecret)
   const signers = options.signers ?? createLocalSigners({ db, vault, webUrl, android })
   const checkDatabase = createDatabaseCheck(db)
@@ -177,15 +182,15 @@ export function createApp(options: AppOptions) {
   const deleteKey = (userId: string, keyId: string) => signers(userId).signer.deleteKey(keyId)
   const provider = createProvider(vault, webUrl)
   const headers = Object.entries(securityHeaders(options.sentryDsn))
-  const trust = createTrust({ db, urls: options.trustLists, fetch })
+  const setupOf = createSetups(options)
   const statusLists = createStatusListCache(db)
-  const catalogs = createCatalogs({ sources: options.catalogs ?? [], cache: options.catalogCache, fetch })
 
   type Variables = {
     wallet: Wallet
     storage: WalletStorage
     protocolLog: ProtocolLogStore
     signer: UserSigner
+    setup: Setup
     user: { id: string; name: string }
     sessions: ReturnType<typeof createSessions>
   }
@@ -212,6 +217,8 @@ export function createApp(options: AppOptions) {
     c.set('storage', storage)
     const log = createProtocolLog(db, session.user.id)
     c.set('protocolLog', log)
+    const setup = await setupOf(session.user.id)
+    c.set('setup', setup)
     c.set(
       'wallet',
       new Wallet({
@@ -220,18 +227,28 @@ export function createApp(options: AppOptions) {
         crypto: webCrypto,
         fetch,
         provider,
-        trust,
-        requireTrustedVerifiers: options.requireTrustedVerifiers,
-        clientId: clientId || undefined,
+        trust: setup.trust,
+        requireTrustedVerifiers: setup.requireTrustedVerifiers,
+        clientId: setup.clientId,
+        formerClientId: setup.serverClientId,
         redirectUri: `${webUrl}/callback`,
         statusLists,
         log,
+        setup: setup.changes.length > 0 ? setup.changes : undefined,
       })
     )
     await next()
   })
 
-  /** What an issuer has. It is the same for each user. */
+  /** The server only asks issuers and catalogs that the user chose this often. */
+  const limitedCatalogs = createMiddleware<{ Variables: Variables }>(async (c, next) => {
+    if (c.var.setup.ownCatalogs) takeFrom('background', c.var.user.id)
+    await next()
+  })
+  const trustListViews = ({ isOwnList }: Setup, states: TrustListState[]) =>
+    states.map((state) => trustListView(state, isOwnList(state.url)))
+
+  /** What an issuer has. It is the same for each user without a setup of their own. */
   const describeWith = (wallet: Wallet) => (issuer: string) => wallet.describeIssuer(issuer)
 
   const wallet = new Hono<{ Variables: Variables }>()
@@ -303,11 +320,20 @@ export function createApp(options: AppOptions) {
       await c.var.signer.passkeys.remove(c.req.param('id'), c.req.valid('json').confirmation)
       return c.body(null, 204)
     })
-    .get('/trust-lists', async (c) => c.json((await trust.states()).map(trustListView)))
-    .post('/trust-lists/check', limited('requests'), async (c) => c.json((await trust.check()).map(trustListView)))
-    .get('/catalogs', async (c) => c.json(await catalogs.list(describeWith(c.var.wallet))))
-    .get('/catalogs/image', async (c) =>
-      imageResponse(await catalogs.fetchImage(c.req.query('url') ?? '', describeWith(c.var.wallet)))
+    .get('/settings', (c) => c.json(c.var.setup.view()))
+    // Without the passkey: whoever is trusted through a list of the user is shown as such, see docs/protocols.md
+    .patch('/settings', limited('requests'), json(zSettingsChange), async (c) =>
+      c.json(await c.var.setup.change(c.req.valid('json')))
+    )
+    .get('/trust-lists', limited('background'), async (c) =>
+      c.json(trustListViews(c.var.setup, await c.var.setup.trust.states()))
+    )
+    .post('/trust-lists/check', limited('requests'), async (c) =>
+      c.json(trustListViews(c.var.setup, await c.var.setup.trust.check()))
+    )
+    .get('/catalogs', limitedCatalogs, async (c) => c.json(await c.var.setup.catalogs.list(describeWith(c.var.wallet))))
+    .get('/catalogs/image', limitedCatalogs, async (c) =>
+      imageResponse(await c.var.setup.catalogs.fetchImage(c.req.query('url') ?? '', describeWith(c.var.wallet)))
     )
     // A request is received, shown to the user, and then approved or declined. How it arrived, and how the
     // response is delivered, is up to the client: a scanned QR code, or the Digital Credentials API.

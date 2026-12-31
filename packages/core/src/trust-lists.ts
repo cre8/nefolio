@@ -43,6 +43,10 @@ const REFRESH_MS = 6 * 60 * MINUTE_MS
 const RETRY_MS = 5 * MINUTE_MS
 /** Those of the European Commission have less than 100 KB, but one can have the authorities of all countries. */
 const MAX_LIST_BYTES = 10 * 1024 * 1024
+/** Anyone with a wallet can choose these, and the server keeps them. */
+const MAX_OWN_LIST_BYTES = 512 * 1024
+/** A name is kept with each certificate of an entity. */
+const MAX_NAME_LENGTH = 300
 
 export interface TrustList {
   role: TrustRole
@@ -114,7 +118,14 @@ const fingerprintOf = async ({ der }: Certificate, crypto: WalletCrypto) =>
  * authority, see `parseTrustSource`.
  */
 export class TrustLists implements TrustPolicy {
-  private readonly options: { urls: string[]; cache: TrustListCache; fetch: WalletFetch; crypto: WalletCrypto }
+  private readonly options: {
+    urls: string[]
+    /** Those of `urls` that the user of the wallet chose. The reason for trusting someone says so. */
+    own?: string[]
+    cache: TrustListCache
+    fetch: WalletFetch
+    crypto: WalletCrypto
+  }
 
   private readonly checkRevocation: ReturnType<typeof createRevocationCheck>
 
@@ -135,10 +146,11 @@ export class TrustLists implements TrustPolicy {
     }
     if (!found) return { trusted: false, reason: whyNotFound(role, states) }
 
-    const { list, anchor, path } = found
+    const { url, list, anchor, path } = found
     const { revoked, unchecked } = await this.checkRevocation(path)
     if (revoked) return { trusted: false, reason: revoked }
-    const reason = `On the trust list of ${ROLE_NAMES[role]} by ${list.operator}, through ${anchor.name}`
+    const whose = this.isOwn(url) ? 'your own' : 'the'
+    const reason = `On ${whose} trust list of ${ROLE_NAMES[role]} by ${list.operator}, through ${anchor.name}`
     const { organizationName, commonName } = parseCertificate(x5c[0] as string).subject
     return {
       trusted: true,
@@ -159,6 +171,10 @@ export class TrustLists implements TrustPolicy {
     }
   }
 
+  private isOwn(source: string): boolean {
+    return this.options.own?.includes(source) ?? false
+  }
+
   /** The configured source for a list that a verifier names, when it says who has to have signed the list. */
   private findPinned(url: string): string | undefined {
     const [address = ''] = url.split('#')
@@ -170,12 +186,12 @@ export class TrustLists implements TrustPolicy {
   }
 
   private async find(role: TrustRole, x5c: string[], states: TrustListState[]) {
-    for (const { list } of states) {
+    for (const { url, list } of states) {
       if (list?.role !== role) continue
       const found = await findTrustPath({ x5c, anchors: list.anchors, crypto: this.options.crypto }).catch(
         () => undefined
       )
-      if (found) return { list, ...found }
+      if (found) return { url, list, ...found }
     }
     return undefined
   }
@@ -208,6 +224,8 @@ export class TrustLists implements TrustPolicy {
       state.list = await this.load(url)
     } catch (error) {
       state.error = error instanceof Error ? (error.message.split('\n')[0] ?? '') : String(error)
+      // All that `fetch` says
+      if (state.error === 'fetch failed') state.error = 'The server could not be reached'
       console.warn(`Could not load the trust list ${url}: ${state.error}`)
     }
     await cache.put(state)
@@ -217,12 +235,17 @@ export class TrustLists implements TrustPolicy {
   private async load(source: string): Promise<TrustList> {
     const { role, url, signers } = parseTrustSource(source)
     const headers = { Accept: 'application/jwt, */*;q=0.5' }
-    const response = await limitedFetch(this.options.fetch, url, { headers }, MAX_LIST_BYTES)
+    const maxBytes = this.isOwn(source) ? MAX_OWN_LIST_BYTES : MAX_LIST_BYTES
+    const response = await limitedFetch(this.options.fetch, url, { headers }, maxBytes)
     if (!response.ok) throw new Error(`The server returned status ${response.status}`)
     const text = (await response.text()).trim()
     const { crypto } = this.options
-    if (!role) return readTrustList(text, crypto, signers)
-    return readAuthorities({ pem: text, role, operator: new URL(url).host, signers, crypto })
+    const list = role
+      ? await readAuthorities({ pem: text, role, operator: new URL(url).host, signers, crypto })
+      : await readTrustList(text, crypto, signers)
+    // It can be larger than what was loaded, as each certificate has the name of its entity
+    if (JSON.stringify(list).length > maxBytes) throw new Error(`The trust list has more than ${maxBytes / 1024} KB`)
+    return list
   }
 }
 
@@ -316,7 +339,7 @@ export async function readTrustList(jws: string, crypto: WalletCrypto, signers?:
         .filter(({ ServiceInformation }) => ServiceInformation.ServiceTypeIdentifier?.endsWith('/Issuance'))
         .flatMap(({ ServiceInformation }) => ServiceInformation.ServiceDigitalIdentity.X509Certificates ?? [])
         .map(({ val }) => ({
-          name: localized(entity.TrustedEntityInformation.TEName) ?? 'an unnamed entity',
+          name: (localized(entity.TrustedEntityInformation.TEName) ?? 'an unnamed entity').slice(0, MAX_NAME_LENGTH),
           certificate: val,
         }))
     ),

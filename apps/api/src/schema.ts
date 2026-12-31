@@ -10,6 +10,7 @@ import type {
 import type { WalletProviderIdentity } from '@wallet/core/provider'
 import { type BaseSQLiteDatabase, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import type { EncryptedValue } from './key-vault.ts'
+import type { OwnSettings } from './own-settings.ts'
 
 const timestamp = (name: string) => integer(name, { mode: 'timestamp_ms' })
 
@@ -189,13 +190,21 @@ export const protocolLog = sqliteTable(
   ]
 )
 
+/** What a user changed for their own wallet, see `own-settings.ts`. Most have no row, and use the settings of the server. */
+export const walletSettings = sqliteTable('wallet_settings', {
+  userId: userId().primaryKey(),
+  data: text('data', { mode: 'json' }).$type<OwnSettings>().notNull(),
+  /** Counts the changes, so that nothing is used that was cached before the last one. */
+  revision: integer('revision').notNull().default(1),
+})
+
 /** The wallet provider of this server. It has one row, which is created when it is first needed. */
 export const walletProvider = sqliteTable('wallet_provider', {
   id: text('id').primaryKey(),
   identity: text('identity', { mode: 'json' }).$type<WalletProviderIdentity | EncryptedValue>().notNull(),
 })
 
-/** The trust lists as last fetched, for all users. */
+/** The trust lists as last fetched, for all users. Those that a user added are kept for them alone, see `own-lists.ts`. */
 export const trustList = sqliteTable('trust_list', {
   url: text('url').primaryKey(),
   state: text('state', { mode: 'json' }).$type<TrustListState>().notNull(),
