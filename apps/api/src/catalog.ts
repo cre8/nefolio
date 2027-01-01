@@ -1,5 +1,6 @@
 import { fetchImage, type IssuerView, limitedFetch, WalletError, type WalletOptions } from '@wallet/core'
 import { z } from 'zod'
+import { loggable } from './loggable.ts'
 import { TooManyRequestsError } from './rate-limits.ts'
 
 const REFRESH_MS = 10 * 60 * 1000
@@ -161,15 +162,15 @@ export function createCatalogs(options: {
     source: string | Catalog,
     describe: (issuer: string) => Promise<IssuerView>
   ): Promise<CatalogView> {
+    const isOwn = typeof source === 'string' && ownSources.includes(source)
     let catalog: Catalog
     try {
       catalog = typeof source === 'string' ? await read(source) : source
     } catch (error) {
       const name = new URL(source as string).host
       const message = 'This catalog could not be loaded'
-      const isOwn = ownSources.includes(source as string)
       // The user sees why. The address is theirs, and can have a secret
-      if (!isOwn) console.warn(`The catalog ${source} could not be loaded:`, error)
+      if (!isOwn) console.warn(`The catalog ${source} could not be loaded:`, loggable(error))
       return { name, credentials: [], unavailable: [], error: isOwn ? `${message}: ${reasonOf(error)}` : message }
     }
 
@@ -181,7 +182,8 @@ export function createCatalogs(options: {
           const result = await cached(`issuer ${issuer}`, () => describe(issuer)).catch((error: unknown) => {
             if (error instanceof TooManyRequestsError) throw error
             if (error instanceof WalletError) return error.message
-            console.warn(`The issuer ${issuer} could not be described:`, error)
+            // As above, it is an address of the user
+            if (!isOwn) console.warn(`The issuer ${issuer} could not be described:`, loggable(error))
             return undefined
           })
           return [issuer, result] as const

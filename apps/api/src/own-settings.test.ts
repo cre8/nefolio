@@ -1,7 +1,7 @@
-import { setGlobalConfig } from '@wallet/core'
+import { setGlobalConfig, Wallet } from '@wallet/core'
 import { createTestParties } from '@wallet/test-parties'
 import { eq, sql } from 'drizzle-orm'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import { type AppOptions, createApp } from './app.ts'
 import type { Auth } from './auth.ts'
 import { type CatalogCache, parseCatalogs } from './catalog.ts'
@@ -385,6 +385,16 @@ test('keep the addresses of own catalogs out of the log of the server', async ()
   const url = 'https://known.example/nothing.json?token=secret'
   await change('alice', { catalogs: { mode: 'replace', sources: [url] } })
   expect((await call('alice', 'GET', '/catalogs')).body[0].error).toContain('answered with 404')
+
+  // And those of the issuers in them, also when it is a mistake of the wallet
+  const describeIssuer = vi.spyOn(Wallet.prototype, 'describeIssuer').mockRejectedValue(new TypeError('a mistake'))
+  onTestFinished(() => describeIssuer.mockRestore())
+  const mine = 'https://known.example/mine.json'
+  served[mine] = () =>
+    Response.json({ name: 'Mine', credentials: [{ issuer: 'https://known.example/secret', configurationId: 'pid' }] })
+  await change('alice', { catalogs: { mode: 'replace', sources: [mine] } })
+  expect((await call('alice', 'GET', '/catalogs')).body[0].unavailable).toHaveLength(1)
+  expect(describeIssuer).toHaveBeenCalled()
   expect(console.warn).not.toHaveBeenCalled()
 })
 

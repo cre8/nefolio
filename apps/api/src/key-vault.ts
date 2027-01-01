@@ -3,6 +3,7 @@ import { createWalletProviderIdentity, type WalletProviderIdentity } from '@wall
 import { generateEs256KeyPair, signEs256 } from '@wallet/core/webcrypto'
 import { and, eq, sql } from 'drizzle-orm'
 import { fromBase64, toBase64 } from './base64.ts'
+import { loggable } from './loggable.ts'
 import { type Database, holderKey, walletProvider } from './schema.ts'
 
 const PROVIDER_ID = 'default'
@@ -127,7 +128,10 @@ export function createKeyVault(db: Database, secret: string | undefined) {
       } catch (error) {
         if (!secret) throw error
         await checkSecret()
-        console.error(`The secrets of a row in '${place[0]}' could not be decrypted, although others can`, error)
+        console.error(
+          `The secrets of a row in '${place[0]}' could not be decrypted, although others can`,
+          loggable(error)
+        )
         return undefined
       }
     },

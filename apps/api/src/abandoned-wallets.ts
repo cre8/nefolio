@@ -1,5 +1,6 @@
 import { WalletError } from '@wallet/core'
 import { and, asc, eq, gt, gte, isNotNull, isNull, lt, notExists, or, type SQL } from 'drizzle-orm'
+import { loggable } from './loggable.ts'
 import { credential, type Database, deferredCredential, historyEntry, session, user } from './schema.ts'
 import type { Signers } from './signers.ts'
 import { deleteUnusedWallet } from './wallet-deletion.ts'
@@ -105,7 +106,7 @@ export async function deleteAbandonedWallets(
           continue
         }
         // It stays marked, as the signer may have deleted its part. The next run goes on with it
-        console.error('A wallet that nobody uses could not be deleted yet:', error)
+        console.error('A wallet that nobody uses could not be deleted yet:', loggable(error))
         reportError?.(error)
       }
     }

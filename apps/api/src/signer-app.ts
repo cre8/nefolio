@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { fromBase64, toBase64 } from './base64.ts'
 import { createDatabaseCheck } from './health.ts'
 import { createKeyVault } from './key-vault.ts'
+import { loggable } from './loggable.ts'
 import { type Database, passkey, user } from './schema.ts'
 import { createLocalSigners, type LocalSignerOptions } from './signers.ts'
 import { isDeleted } from './users.ts'
@@ -184,7 +185,7 @@ export function createSignerApp({ token, keyEncryptionSecret, ...options }: Sign
   return new Hono()
     .onError((error, c) => {
       if (error instanceof WalletError) return c.json({ error: error.code, message: error.message }, 422)
-      console.error(error)
+      console.error(loggable(error))
       return c.json({ error: 'server_error' }, 500)
     })
     .get('/health', async (c) => {

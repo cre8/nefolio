@@ -1,3 +1,5 @@
+import { createHmac } from 'node:crypto'
+import { format } from 'node:util'
 import { type PresentationSelection, Wallet } from '@wallet/core'
 import {
   createTestParties,
@@ -805,6 +807,38 @@ test('reports errors that nobody expected, but not those of issuers, verifiers a
   await db.run('DROP TABLE history_entry')
   expect(await call('alice', 'GET', '/api/history')).toMatchObject({ status: 500, body: { error: 'server_error' } })
   expect(reported).toHaveLength(1)
+})
+
+test('logs which query failed, but not its values', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  onTestFinished(() => log.mockRestore())
+  const logged = () => log.mock.calls.map((values) => format(...values)).join('\n')
+
+  // With a credential, whose claims are in the values
+  await db.run("CREATE TRIGGER stop BEFORE INSERT ON credential BEGIN SELECT RAISE(ABORT, 'stopped'); END")
+  const offer = await call('alice', 'POST', '/api/requests', { input: parties.createOffer() })
+  const approval = await call('alice', 'POST', `/api/requests/${offer.body.id}/approve`, {})
+  expect(approval).toMatchObject({ status: 500, body: { error: 'server_error' } })
+  expect(String(reported[0])).toContain('Erika')
+  expect(logged()).toContain('insert into "credential"')
+  expect(logged()).toContain('stopped')
+  expect(logged()).toContain('stores.ts')
+  expect(logged()).not.toContain('Erika')
+
+  // With a session token. Better Auth logs this one itself, and then it is the cause of another error
+  log.mockClear()
+  const webUrl = 'https://wallet.example'
+  const secret = 'x'.repeat(32)
+  const auth = createAuth({ db, secret, webUrl })
+  const real = createApp({ db, webUrl, trustLists: [], auth, fetch: async () => new Response() })
+  const signature = createHmac('sha256', secret).update('session-token').digest('base64')
+  const cookie = `__Secure-better-auth.session_token=${encodeURIComponent(`session-token.${signature}`)}`
+  await db.run('DROP TABLE session')
+  expect((await real.request('/api/credentials', { headers: { cookie } })).status).toBe(500)
+  expect(log).toHaveBeenCalledTimes(2)
+  expect(logged()).toContain('from "session"')
+  expect(logged()).toContain('no such table: session')
+  expect(logged()).not.toContain('session-token')
 })
 
 test('lets the web app send reports to Sentry, and to nobody else', async () => {

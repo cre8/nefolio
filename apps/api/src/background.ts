@@ -1,5 +1,6 @@
 import { isFinalForRenewal, needsRenewal, WalletError, type WalletOptions } from '@wallet/core'
 import { and, asc, eq, exists, gt, isNull, lte, sql } from 'drizzle-orm'
+import { loggable } from './loggable.ts'
 import type { PushSender } from './push-subscriptions.ts'
 import { backgroundTask, credential, type Database, user } from './schema.ts'
 import type { UserWallet, UserWallets } from './user-wallets.ts'
@@ -94,7 +95,7 @@ export function createBackground(options: BackgroundOptions) {
   let signerPausedUntil = 0
 
   const report = (what: string, error: unknown) => {
-    console.error(`${what}:`, error)
+    console.error(`${what}:`, loggable(error))
     reportError?.(error)
   }
   const activeSince = () => new Date(Date.now() - ACTIVE_DAYS * DAY_MS)

@@ -185,7 +185,8 @@ This stays:
   docker compose up -d
   ```
 
-- **The log of the server**, which can have the texts of errors, and the log of your proxy, which can have addresses.
+- **The log of the server**, which can have the texts of errors, but not the values of a failed query. And the log of your
+  proxy, which can have addresses.
 - **Reports in [Sentry](monitoring.md)**, if you use it. They have no user in them, so they can't be found by one.
 - **What issuers and verifiers know.** They are [not told](protocols.md#notifications), except for an issuer that is just
   renewing a credential.

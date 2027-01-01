@@ -1,4 +1,5 @@
 import { createListCache } from './list-cache.ts'
+import { loggable } from './loggable.ts'
 import { type Database, user } from './schema.ts'
 
 const TIMEOUT_MS = 2000
@@ -18,7 +19,7 @@ export function createHealthCheck(name: string, check: () => Promise<unknown>): 
       await Promise.race([check(), timeout])
       return true
     } catch (error) {
-      console.error(`The ${name} can't be used:`, error)
+      console.error(`The ${name} can't be used:`, loggable(error))
       return false
     } finally {
       clearTimeout(timer)

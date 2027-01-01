@@ -5,6 +5,7 @@ import { APIError, isAPIError } from 'better-auth/api'
 import type { AndroidApp } from './android.ts'
 import { toBase64 } from './base64.ts'
 import { CLIENT_ADDRESS_HEADER, networkOf } from './client-address.ts'
+import { loggable } from './loggable.ts'
 import type { RateLimiter } from './rate-limits.ts'
 import type { EnrolledPasskey } from './remote-signer.ts'
 import type { Database } from './schema.ts'
@@ -40,11 +41,15 @@ export function createAuth(options: {
     telemetry: { enabled: false },
     // Its own limits are for each address. By default it takes that from a header that the client can set
     advanced: { ipAddress: { ipAddressHeaders: [CLIENT_ADDRESS_HEADER] } },
+    // It logs some errors by itself, such as when a session can't be read
+    logger: {
+      log: (level, message, ...details) => console[level](`Better Auth: ${message}`, ...details.map(loggable)),
+    },
     onAPIError: {
       // Better Auth answers these itself, so they don't get to `onError` in `app.ts`
       onError: (error) => {
         if (isAPIError(error) && error.statusCode < 500) return
-        console.error(error)
+        console.error(loggable(error))
         reportError?.(error)
       },
     },

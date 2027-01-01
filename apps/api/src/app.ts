@@ -18,6 +18,7 @@ import type { Auth } from './auth.ts'
 import { CLIENT_ADDRESS_HEADER, networkOf } from './client-address.ts'
 import { createDatabaseCheck, createWriteCheck } from './health.ts'
 import { KeyVaultError } from './key-vault.ts'
+import { loggable } from './loggable.ts'
 import { zSettingsChange } from './own-settings.ts'
 import { listPasskeys } from './passkeys.ts'
 import { createPushSubscriptions } from './push-subscriptions.ts'
@@ -436,7 +437,7 @@ export function createApp(options: AppOptions) {
           c.header('Retry-After', String(error.retryAfter))
           return c.json({ error: 'too_many_requests', message: error.message }, 429)
         }
-        console.error(error)
+        console.error(loggable(error))
         options.reportError?.(error)
         if (error instanceof KeyVaultError) return c.json({ error: 'server_error', message: error.message }, 500)
         return c.json({ error: 'server_error', message: 'Something went wrong' }, 500)

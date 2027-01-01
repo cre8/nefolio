@@ -55,6 +55,8 @@ export async function withErrorCode<T>(code: WalletErrorCode, message: string, a
  */
 function describe(error: unknown): string {
   if (!(error instanceof Error)) return String(error)
+  // Of a failed query of the storage, whose message has all values: credentials, tokens and keys
+  if ('query' in error && 'params' in error) return 'The storage could not be used'
   const start = error.message.search(/\n[{"]/)
   if (start < 0) return error.message
   try {

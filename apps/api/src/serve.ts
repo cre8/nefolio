@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Server, type Socket } from 'node:net'
 import { serve as listen } from '@hono/node-server'
+import { loggable } from './loggable.ts'
 
 /** What is passed to `fetch` with a request. */
 export interface NodeEnv {
@@ -81,7 +82,7 @@ export function serve(options: {
     try {
       await onStop()
     } catch (error) {
-      console.error(error)
+      console.error(loggable(error))
     }
     process.exit(code)
   }
@@ -97,7 +98,7 @@ export function serve(options: {
     if (finish) {
       active.add(finish)
       finish()
-        .catch(console.error)
+        .catch((error) => console.error(loggable(error)))
         .finally(() => done(finish))
     }
     // Not `server.close()`, which also cuts off a response that is complete but not sent yet, as with a slow client
