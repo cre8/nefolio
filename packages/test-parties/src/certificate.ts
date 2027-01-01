@@ -38,6 +38,8 @@ export interface AuthorityOptions {
   crlUrls?: string[]
   /** Its own certificate says that it can't sign CRLs. */
   withoutCrlSign?: boolean
+  /** How many authorities can be below it in a chain. An authority below another one allows none by default. */
+  pathLength?: number
 }
 
 export const createAuthority = (name: string, options?: AuthorityOptions): Promise<Authority> =>
@@ -46,7 +48,7 @@ export const createAuthority = (name: string, options?: AuthorityOptions): Promi
 async function createAuthorityBelow(
   parent: { issue: Authority['issue'] } | undefined,
   name: string,
-  { crlUrls = [], withoutCrlSign = false }: AuthorityOptions = {}
+  { crlUrls = [], withoutCrlSign = false, pathLength = parent && 0 }: AuthorityOptions = {}
 ): Promise<Authority> {
   const keys = await generateKeyPair('ES256', { extractable: true })
   const validity = {
@@ -56,14 +58,14 @@ async function createAuthorityBelow(
   const usages = new KeyUsagesExtension(KeyUsageFlags.keyCertSign | (withoutCrlSign ? 0 : KeyUsageFlags.cRLSign), true)
   const certificate = parent
     ? new X509Certificate(
-        await parent.issue(keys.publicKey, name, [new BasicConstraintsExtension(true, 0, true), usages])
+        await parent.issue(keys.publicKey, name, [new BasicConstraintsExtension(true, pathLength, true), usages])
       )
     : await X509CertificateGenerator.createSelfSigned({
         ...validity,
         name,
         keys,
         signingAlgorithm: SIGNING_ALGORITHM,
-        extensions: [new BasicConstraintsExtension(true, undefined, true), usages],
+        extensions: [new BasicConstraintsExtension(true, pathLength, true), usages],
       })
 
   const keyIdentifier = await AuthorityKeyIdentifierExtension.create(keys.publicKey)

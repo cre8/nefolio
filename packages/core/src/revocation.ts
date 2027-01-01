@@ -15,10 +15,16 @@ const MAX_BYTES = 512 * 1024
 /** For the whole chain. The user waits for it, so a server that doesn't answer must not take long. */
 const TIMEOUT_MS = 5000
 const MAX_REQUESTS = 6
+/**
+ * For the whole chain, also of those in the cache, as each is parsed for every check. One is parsed twice
+ * when the new version can't be read and the last one is used.
+ */
+const MAX_CRLS = 6
 
 interface Limits {
   signal: AbortSignal
   requests: number
+  crls: number
   maxBytes: number
 }
 
@@ -85,7 +91,9 @@ export function createRevocationCheck(options: { cache: TrustListCache; fetch: W
     if (!issuer) return { unchecked: 'the trust list does not say who issued it' }
 
     let unchecked = 'it names no CRL that the wallet can load'
-    for (const url of certificate.crlDistributionPoints.filter((url) => /^https?:/i.test(url))) {
+    const urls = new Set(certificate.crlDistributionPoints.filter((url) => /^https?:/i.test(url)))
+    for (const url of urls) {
+      if (limits.crls-- <= 0) return { unchecked: `the wallet looks at no more than ${MAX_CRLS} CRLs` }
       try {
         const crl = await load(url, limits)
         if (!crl) {
@@ -108,23 +116,19 @@ export function createRevocationCheck(options: { cache: TrustListCache; fetch: W
   }
 
   return async (path: ChainLink[], maxBytes = MAX_BYTES): Promise<Revocation> => {
-    const limits: Limits = { signal: AbortSignal.timeout(TIMEOUT_MS), requests: MAX_REQUESTS, maxBytes }
-    const results = await Promise.all(
-      path.map(async (link, index) => {
-        const { subject } = link.certificate
-        const { revoked, unchecked } = await checkLink(link, limits)
-        const whose = index === 0 ? '' : ` of the authority '${subject.commonName ?? subject.rfc4514}'`
-        return {
-          revoked: revoked && `${index === 0 ? 'Its' : 'The'} certificate${whose} ${revoked}`,
-          unchecked:
-            unchecked &&
-            `Whether ${index === 0 ? 'its' : 'the'} certificate${whose} was revoked could not be checked: ${unchecked}`,
-        }
-      })
-    )
-    return {
-      revoked: results.find(({ revoked }) => revoked)?.revoked,
-      unchecked: results.find(({ unchecked }) => unchecked)?.unchecked,
+    const signal = AbortSignal.timeout(TIMEOUT_MS)
+    const limits: Limits = { signal, requests: MAX_REQUESTS, crls: MAX_CRLS, maxBytes }
+    let unchecked: string | undefined
+    // One after the other from the trust anchor down, so that the limits are used for the authorities first
+    for (const [index, link] of [...path.entries()].reverse()) {
+      const { subject } = link.certificate
+      const whose = index === 0 ? '' : ` of the authority '${subject.commonName ?? subject.rfc4514}'`
+      const result = await checkLink(link, limits)
+      if (result.revoked) return { revoked: `${index === 0 ? 'Its' : 'The'} certificate${whose} ${result.revoked}` }
+      if (result.unchecked) {
+        unchecked = `Whether ${index === 0 ? 'its' : 'the'} certificate${whose} was revoked could not be checked: ${result.unchecked}`
+      }
     }
+    return { unchecked }
   }
 }
