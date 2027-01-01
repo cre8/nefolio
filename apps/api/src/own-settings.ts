@@ -57,6 +57,9 @@ export const PRESETS: { name: string; description: string; change: SettingsChang
   },
 ]
 
+/** The server chose these, and not the user, also when they are among the lists of a user. */
+export const PRESET_LISTS = PRESETS.flatMap(({ change }) => change.trustLists?.sources ?? [])
+
 const refuse = (message: string) => new WalletError('invalid_request', message)
 
 function checkAddress(source: string, url: string) {

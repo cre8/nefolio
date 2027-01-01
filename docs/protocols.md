@@ -375,8 +375,10 @@ What is not checked:
 
 - Whether access certificates follow their ETSI profile. An authority with certificates that rely on name constraints is
   not trusted.
-- Certificates that only offer OCSP and no CRL, CRLs that are larger than 512 KB (32 KB with your own trust lists) or signed by someone else than the issuer
-  of the certificate, and whether the signer of a trust list was revoked. For the first, the wallet shows no hint.
+- Certificates that only offer OCSP and no CRL, CRLs that are larger than 512 KB or signed by someone else than the issuer of
+  the certificate, and whether the signer of a trust list was revoked. For the first, the wallet shows no hint. With
+  [your own trust lists](#settings-of-a-wallet), CRLs that are larger than 32 KB are not checked either, except for the lists
+  of the setup **Public test services**.
 - Whether the signer of a credential was revoked after the wallet received it: a credential keeps the trust from when it
   was issued or renewed.
 
@@ -389,8 +391,10 @@ follows the server. A request and its [protocol log](protocol-log.md) say what w
 
 Your own trust lists support the same as `TRUST_LISTS`: a role such as `access=`, fingerprints with `#sha256=`, and `none`. Up to
 10 are possible, with up to 512 KB and 100 certificates each. For a certificate that leads to one of them, a CRL can have up to
-32 KB, as it is read again for each check. The addresses are checked when you save them, and the server stores them in the
-clear. Whether a list can be loaded shows right after that in the settings, as it can also change later.
+32 KB, as it is read again for each check and you decide what is in it. For the lists of the setup
+[Public test services](testing.md#by-hand) it is 512 KB, as for those of the server. The addresses are checked when you save
+them, and the server stores them in the clear. Whether a list can be loaded shows right after that in the settings, as it can
+also change later.
 
 - **Others are not affected.** What the server loads for the lists of a user, including revocation lists, is only used for that
   user, also when others have the same list. When a party is trusted because of your list, the wallet says so.

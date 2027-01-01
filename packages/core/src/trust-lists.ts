@@ -47,7 +47,7 @@ const MAX_LIST_BYTES = 10 * 1024 * 1024
 const MAX_OWN_LIST_BYTES = 512 * 1024
 /** Each of them is read for every party that is checked, and the signature of the party can have to be tried with each. */
 const MAX_OWN_ANCHORS = 100
-/** A CRL is parsed for every check, see `revocation.ts`. */
+/** A CRL is parsed for every check, which takes about a millisecond per KB, and the user decides what is in it. */
 const MAX_OWN_CRL_BYTES = 32 * 1024
 /** Of the lists that a verifier names in one request. The user waits for them. */
 const MAX_NAMED_LISTS = 5
@@ -129,6 +129,8 @@ export class TrustLists implements TrustPolicy {
     urls: string[]
     /** Those of `urls` that the user of the wallet chose. The reason for trusting someone says so. */
     own?: string[]
+    /** Those of `own` that the operator of the server knows, so their CRLs can be as large as those of the server. */
+    known?: string[]
     cache: TrustListCache
     fetch: WalletFetch
     crypto: WalletCrypto
@@ -156,7 +158,8 @@ export class TrustLists implements TrustPolicy {
     if (!found) return { trusted: false, reason: whyNotFound(role, states) }
 
     const { url, list, anchor, path } = found
-    const { revoked, unchecked } = await this.checkRevocation(path, this.isOwn(url) ? MAX_OWN_CRL_BYTES : undefined)
+    const isLimited = this.isOwn(url) && !this.options.known?.includes(url)
+    const { revoked, unchecked } = await this.checkRevocation(path, isLimited ? MAX_OWN_CRL_BYTES : undefined)
     if (revoked) return { trusted: false, reason: revoked }
     const whose = this.isOwn(url) ? 'your own' : 'the'
     const reason = `On ${whose} trust list of ${ROLE_NAMES[role]} by ${list.operator}, through ${anchor.name}`
