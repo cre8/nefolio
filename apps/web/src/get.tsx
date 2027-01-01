@@ -86,7 +86,9 @@ export const GetPage = () => (
         <li>SD-JWT VC and ISO mdoc</li>
         <li>Trust lists, registration certificates and status lists</li>
       </ul>
-      <p className="mt-2 text-muted text-sm">Proximity is missing.</p>
+      <p className="mt-2 text-muted text-sm">
+        Proximity is not planned, as the wallet is for issuers and verifiers that are online.
+      </p>
       <ul className="mt-2">
         {DOCS.map(({ href, label }) => (
           <li key={href}>

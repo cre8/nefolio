@@ -18,7 +18,7 @@ A cloud wallet to test EUDI issuers and verifiers with. It is built on the packa
 - **Use it** in a browser, with a [Chrome extension](docs/browser-extension.md) and an [Android app](docs/android.md), which
   also open wallet links and answer the Digital Credentials API
 
-The main things that are missing are proximity and an iPhone app. [What the wallet supports](docs/features.md) has the full list of what works and what doesn't.
+It is for parties that are online, so proximity is not planned, and neither is an iPhone app. [What the wallet supports](docs/features.md) has the full list of what works and what doesn't.
 
 Open it at <https://nefolio.eudi-wallet.dev>, or [get the app and the extension](https://nefolio.eudi-wallet.dev/get).
 
