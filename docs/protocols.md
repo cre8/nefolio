@@ -364,7 +364,8 @@ list, is on the certificate revocation list (CRL) that the certificate names. Th
 certificate, and be up to date. It is loaded once the certificate leads to a trust list, and again after 5 minutes. For a
 CRL that is named with `http`, the wallet tries `https` first, and a wallet that only connects to public addresses uses
 nothing else. When the CRL can't be loaded or used, the party stays trusted, and the wallet says that it could not check
-it, except for a registrar.
+it, except for a registrar. For all of these certificates together, the wallet looks at up to 6 CRLs. What is only
+on a later one counts as not checked.
 
 None of this blocks a request: the wallet shows the result, and the user decides. With `REQUIRE_TRUSTED_VERIFIERS=true`
 the wallet refuses verifiers that are not trusted. Each user can change both settings for their own wallet, see

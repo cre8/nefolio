@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { parseCrl } from '@owf/x509'
 import { createTestParties, MDOC_DCQL_QUERY, OVERASKING_DCQL_QUERY } from '@wallet/test-parties'
 import { decodeJwt, decodeProtectedHeader, generateKeyPair, SignJWT } from 'jose'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -9,6 +10,11 @@ import { parseTrustSource, TrustLists } from './trust-lists.ts'
 import type { TrustRole } from './types.ts'
 import { Wallet } from './wallet.ts'
 import { webCrypto } from './webcrypto.ts'
+
+vi.mock('@owf/x509', async (original) => {
+  const x509 = await original<typeof import('@owf/x509')>()
+  return { ...x509, parseCrl: vi.fn(x509.parseCrl) }
+})
 
 const HOUR_MS = 60 * 60 * 1000
 
@@ -593,6 +599,81 @@ describe('revoked certificates', () => {
     await useParties({ crlUrls: [...Array(9).keys()].map((index) => `https://ca.example/${index}`) })
     expect((await evaluate()).reason).toContain(UNCHECKED)
     expect(requested.filter((url) => !url.endsWith('.pem'))).toHaveLength(6)
+  })
+
+  test('are looked for only once in a CRL that is named several times', async () => {
+    const outdated = 'https://ca.example/outdated.crl'
+    await useParties({ crlUrls: [...Array(50).fill(outdated), CRL] })
+    served[outdated] = () => authority.revocationList({ nextUpdate: new Date(Date.now() - 1000) })
+    served[CRL] = () => authority.revocationList({ revoked: [leaf] })
+    for (const _ of ['loaded', 'cached']) {
+      vi.mocked(parseCrl).mockClear()
+      expect((await evaluate()).trusted).toBe(false)
+      // With the one of the root
+      expect(parseCrl).toHaveBeenCalledTimes(3)
+    }
+  })
+
+  test('are looked for in a limited number of CRLs, also when they are cached', async () => {
+    const crlUrls = [...Array(20).keys()].map((index) => `https://ca.example/${index}`)
+    await useParties({ crlUrls })
+    const crl = await authority.revocationList({ nextUpdate: new Date(Date.now() - 1000) })
+    for (const url of crlUrls) served[url] = async () => crl
+    // Each time, more of them could get into the cache
+    for (const _ of [1, 2, 3, 4]) {
+      vi.mocked(parseCrl).mockClear()
+      expect(await evaluate()).toMatchObject({ trusted: true, reason: expect.stringContaining(UNCHECKED) })
+      expect(parseCrl).toHaveBeenCalledTimes(6)
+    }
+  })
+
+  test('are found for an authority, whatever the certificates below it name', async () => {
+    const crlUrls = [...Array(6).keys()].map((index) => `https://ca.example/${index}`)
+    let below = await root.createAuthority('CN=Revoked CA', { crlUrls, pathLength: 9 })
+    const revoked = await root.revocationList({ revoked: [below.certificate] })
+    served[ROOT_CRL] = async () => revoked
+    const chain = [below.certificate]
+    for (let pathLength = 5; pathLength >= 0; pathLength--) {
+      below = await below.createAuthority(`CN=CA ${pathLength}`, { crlUrls, pathLength })
+      chain.unshift(below.certificate)
+    }
+    chain.unshift(await issueFrom(below))
+    for (const _ of ['loaded', 'cached']) {
+      expect(await evaluate(chain)).toMatchObject({
+        trusted: false,
+        reason: expect.stringContaining(`The certificate of the authority 'Revoked CA' was revoked`),
+      })
+    }
+  })
+
+  test('are found for an authority with a CRL that can not be reached, whatever is below it', async () => {
+    root = await createAuthority('CN=Root', { crlUrls: ['https://ca.example/missing', ROOT_CRL] })
+    let below = await root.createAuthority('CN=Revoked CA', { crlUrls: ['http://ca.example/0'], pathLength: 9 })
+    const revoked = await root.revocationList({ revoked: [below.certificate] })
+    served['https://ca.example/root.pem'] = async () =>
+      `-----BEGIN CERTIFICATE-----\n${root.certificate}\n-----END CERTIFICATE-----`
+    served[ROOT_CRL] = async () => revoked
+    const chain = [below.certificate]
+    for (let pathLength = 3; pathLength >= 0; pathLength--) {
+      const crlUrls = [`http://ca.example/below-${pathLength}`]
+      below = await below.createAuthority(`CN=CA ${pathLength}`, { crlUrls, pathLength })
+      chain.unshift(below.certificate)
+    }
+    chain.unshift(await issueFrom(below))
+    expect((await evaluate(chain)).trusted).toBe(false)
+  })
+
+  test('are found below an authority that names many CRLs, of which the first is enough', async () => {
+    const crlUrls = [ROOT_CRL, ...[...Array(5).keys()].map((index) => `https://ca.example/${index}`)]
+    root = await createAuthority('CN=Root', { crlUrls })
+    authority = await root.createAuthority('CN=CA', { crlUrls: [CRL] })
+    leaf = await issueFrom(authority)
+    served['https://ca.example/root.pem'] = async () =>
+      `-----BEGIN CERTIFICATE-----\n${root.certificate}\n-----END CERTIFICATE-----`
+    served[CRL] = () => authority.revocationList({ revoked: [leaf] })
+    for (const _ of ['loaded', 'cached']) {
+      expect(await evaluate()).toMatchObject({ trusted: false, reason: expect.stringContaining('Its certificate') })
+    }
   })
 
   test('are found within minutes, while the CRL is cached', async () => {
