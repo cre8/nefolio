@@ -271,14 +271,15 @@ describe('trust lists that a verifier names', () => {
   test('are loaded once for a request, and only the first few', async () => {
     const x5c = [await issueFrom(parties.authorities.pid)]
     const url = parties.trustListUrls.find((url) => url.includes('/pid')) ?? ''
-    const isListed = trust.createListCheck()
     const others = [1, 2, 3, 4].map((index) => `https://parties.example/missing/${index}`)
+    const isListed = await trust.createListCheck([...others, ...others, url, `${url}?another`])
+    expect(requested).toEqual([...others, url])
     for (const other of others) expect(await isListed({ url: other, x5c })).toBe(false)
     const results = await Promise.all([1, 2, 3].map(() => isListed({ url, x5c })))
     expect(results).toEqual([true, true, true])
     expect(await isListed({ url: `${url}?another`, x5c })).toBe(false)
     expect(requested).toEqual([...others, url])
-    expect(await trust.createListCheck()({ url: `${url}?another`, x5c })).toBe(true)
+    expect(await (await trust.createListCheck([`${url}?another`]))({ url: `${url}?another`, x5c })).toBe(true)
   })
 })
 
@@ -297,11 +298,11 @@ test('trust lists that a verifier names have a time limit together', async () =>
         signal.addEventListener('abort', () => reject(signal.reason))
       }),
   })
-  const isListed = lists.createListCheck()
-  const first = isListed({ url: 'https://slow.example/1', x5c: ['x'] })
+  const urls = ['https://slow.example/1', 'https://slow.example/2']
+  const check = lists.createListCheck(urls)
   timeout.abort()
-  expect(await first).toBe(false)
-  expect(await isListed({ url: 'https://slow.example/2', x5c: ['x'] })).toBe(false)
+  const isListed = await check
+  for (const url of urls) expect(await isListed({ url, x5c: ['x'] })).toBe(false)
   expect(limit.mock.calls).toEqual([[10_000]])
 })
 
@@ -393,12 +394,13 @@ describe('the signer of a trust list', () => {
 
   test('counts for the same list when a verifier names it', async () => {
     const x5c = [await issueFrom(parties.authorities.pid)]
+    const isOn = async (lists: TrustLists, named = url) => (await lists.createListCheck([named]))({ url: named, x5c })
     const wrong = listsWith([`${url}#sha256=${'0'.repeat(64)}`])
-    expect(await wrong.createListCheck()({ url, x5c })).toBe(false)
-    expect(await wrong.createListCheck()({ url: `${url}?other`, x5c })).toBe(true)
+    expect(await isOn(wrong)).toBe(false)
+    expect(await isOn(wrong, `${url}?other`)).toBe(true)
     const right = listsWith([`${url}#sha256=${fingerprint(chainOf(await fetchList())[0])}`])
-    expect(await right.createListCheck()({ url, x5c })).toBe(true)
-    expect(await listsWith([]).createListCheck()({ url, x5c })).toBe(true)
+    expect(await isOn(right)).toBe(true)
+    expect(await isOn(listsWith([]))).toBe(true)
   })
 
   test('can be the certificate itself for the certificate of an authority', async () => {

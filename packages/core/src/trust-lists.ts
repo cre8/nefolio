@@ -168,11 +168,9 @@ export class TrustLists implements TrustPolicy {
     }
   }
 
-  createListCheck(): ReturnType<NonNullable<TrustPolicy['createListCheck']>> {
+  async createListCheck(urls: string[]): ReturnType<NonNullable<TrustPolicy['createListCheck']>> {
     const { crypto } = this.options
     const signal = AbortSignal.timeout(NAMED_LISTS_TIMEOUT_MS)
-    /** Each with what is known about the issuers, as a request can ask for the same many times. */
-    const lists = new Map<string, { list: Promise<TrustList | undefined>; issuers: Map<string, Promise<boolean>> }>()
     const load = (url: string) =>
       this.load(this.findPinned(url) ?? url, signal).catch((error) => {
         const message = error instanceof Error ? error.message : error
@@ -180,17 +178,24 @@ export class TrustLists implements TrustPolicy {
         return undefined
       })
 
-    const find = async (list: Promise<TrustList | undefined>, x5c: string[]) => {
-      const { anchors = [] } = (await list) ?? {}
-      return (await findTrustPath({ x5c, anchors, crypto }).catch(() => undefined)) !== undefined
-    }
+    // Waits for all of them, so that what the wallet does next doesn't come earlier when it has no use for a list
+    const loaded = await Promise.all(
+      [...new Set(urls)].slice(0, MAX_NAMED_LISTS).map(async (url) => [url, await load(url)] as const)
+    )
+    /** Each with what is known about the issuers, as a request can ask for the same many times. */
+    const lists = new Map(
+      loaded.map(([url, list]) => [url, { anchors: list?.anchors ?? [], issuers: new Map<string, Promise<boolean>>() }])
+    )
+
+    const find = async (anchors: TrustAnchor[], x5c: string[]) =>
+      (await findTrustPath({ x5c, anchors, crypto }).catch(() => undefined)) !== undefined
 
     return async ({ url, x5c }) => {
-      if (!lists.has(url) && lists.size >= MAX_NAMED_LISTS) return false
-      const { list, issuers } = lists.get(url) ?? { list: load(url), issuers: new Map() }
-      lists.set(url, { list, issuers })
+      const list = lists.get(url)
+      if (!list) return false
+      const { anchors, issuers } = list
       const issuer = x5c.join()
-      const found = issuers.get(issuer) ?? find(list, x5c)
+      const found = issuers.get(issuer) ?? find(anchors, x5c)
       issuers.set(issuer, found)
       return found
     }

@@ -100,6 +100,12 @@ interface Matches {
 
 type Authority = NonNullable<DcqlQuery.Output['credentials'][number]['trusted_authorities']>[number]
 
+/** The URLs of all trust lists that a query names, in its order. */
+const namedLists = (dcqlQuery: unknown): string[] =>
+  DcqlQuery.parse(dcqlQuery as DcqlQuery.Input)
+    .credentials.flatMap(({ trusted_authorities: authorities = [] }) => authorities)
+    .flatMap(({ type, values }) => (type === 'etsi_tl' ? values : []))
+
 /** The credentials that match each credential query, or `undefined` when the request can't be satisfied. */
 export async function matchCredentials(
   dcqlQuery: unknown,
@@ -398,8 +404,9 @@ export class PresentationFlow {
     return pending
   }
 
-  private matchDcql(dcqlQuery: unknown): Promise<Matches | undefined> {
-    const isListed = this.options.trust.createListCheck?.()
+  private async matchDcql(dcqlQuery: unknown): Promise<Matches | undefined> {
+    // Before the credentials are read, as a verifier that hosts the lists sees which ones are loaded, and when
+    const isListed = await this.options.trust.createListCheck?.(namedLists(dcqlQuery))
     return this.match((credentials, chainOf) =>
       matchCredentials(dcqlQuery, credentials, async (credential, authority) => {
         const x5c = chainOf(credential)
