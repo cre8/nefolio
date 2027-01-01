@@ -48,3 +48,28 @@ jobs:
           if [ -f result.txt ]; then
             { echo '````text'; cat result.txt; echo '````'; } >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  # The web app in a browser, with some of the tests of Wallet QA
+  web-app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @wallet/browser-tests exec playwright install --with-deps --no-shell chromium
+      - run: pnpm build
+      - run: pnpm --filter @wallet/browser-tests wallet-qa
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: web-app
+          path: |
+            packages/browser-tests/playwright-report
+            packages/browser-tests/test-results
+          retention-days: 7
+          if-no-files-found: ignore

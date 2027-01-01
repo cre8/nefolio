@@ -5,7 +5,7 @@
 | `packages/core`          | The wallet, without a framework or Node.js APIs. Storage, keys, crypto and trust are interfaces        |
 | `packages/test-parties`  | The test issuer and verifier. Doesn't use the libraries of the wallet, so that a mistake in them shows |
 | `packages/conformance`   | Runs `core` against EUDIPLO's Wallet QA and the EUDI playground                                        |
-| `packages/browser-tests` | Uses the built web app in Chrome, against `test-parties`, see [Testing](testing.md)                    |
+| `packages/browser-tests` | Uses the built web app in Chrome, against `test-parties` and Wallet QA, see [Testing](testing.md)      |
 | `apps/api`               | Hono server for Node.js or Cloudflare: passkey login, SQLite, `core` over HTTP                         |
 | `apps/web`               | React PWA                                                                                              |
 | `apps/mobile`            | Expo app for Android                                                                                   |

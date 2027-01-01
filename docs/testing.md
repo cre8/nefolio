@@ -129,12 +129,31 @@ parties.
 Both end with an error when a test failed, or when none passed. What fails although the wallet is right is in
 `KNOWN_FAILURES` with its reason, and shows as `known`. Any other problem of the same test is still a failure.
 
-`.github/workflows/conformance.yml` runs both every night against the public instances, with `--fast`, and has the results in
-its summary. Start it by hand with `gh workflow run conformance.yml`. It is not part of CI, as those services are not ours.
+### With the web app
+
+`packages/browser-tests` also has some tests of Wallet QA. It does them like a tester: it chooses **Use this setup** in the
+settings, receives, shares and declines in Chrome, and answers the checklist with what was on the screen. It always uses
+`https://conformance.eudiplo.com`, as this setup is for that instance.
+
+```bash
+pnpm build
+pnpm --filter @wallet/browser-tests wallet-qa                  # all of them
+pnpm --filter @wallet/browser-tests wallet-qa -g "P-DECLINE"   # only this one
+```
+
+The test for a revoked credential shows as skipped when the verifier still had the old status list. By then it was
+checked that the wallet shows the credential as revoked, but not what it shows when the verifier refuses it.
+
+### Every night
+
+`.github/workflows/conformance.yml` runs all three every night against the public instances, Wallet QA without the web app with
+`--fast`. The results of the first two are in its summary, and those of the web app in the log of its job. When one of
+those fails, the report and the traces are attached to the run. Start it by hand with `gh workflow run conformance.yml`. It
+is not part of CI, as those services are not ours.
 
 ### By hand
 
-To use the public instances of both by hand, open the settings of the wallet, and choose **Use this setup** below **Public test
+To use the public instances of Wallet QA and the playground by hand, open the settings of the wallet, and choose **Use this setup** below **Public test
 services**. This only changes your wallet, and **Back to the settings of the server** undoes it, see
 [Settings of a wallet](protocols.md#settings-of-a-wallet). Their verifiers have certificates of the German EUDI sandbox, and
 Wallet QA expects that the wallet refuses other verifiers.

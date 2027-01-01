@@ -5,6 +5,7 @@
   "scripts": {
     "test": "playwright test",
     "screenshots": "playwright test --config playwright.docs.config.ts",
+    "wallet-qa": "playwright test --config playwright.wallet-qa.config.ts",
     "types:check": "tsc --noEmit"
   },
   "devDependencies": {
