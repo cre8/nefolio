@@ -1,7 +1,9 @@
 import { setGlobalConfig } from '@wallet/core'
 import { createTestParties } from '@wallet/test-parties'
 import { eq, sql } from 'drizzle-orm'
+import { generateKeyPair } from 'jose'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { createAuthority } from '../../../packages/test-parties/src/certificate.ts'
 import { type AppOptions, createApp } from './app.ts'
 import type { Auth } from './auth.ts'
 import { type CatalogCache, parseCatalogs } from './catalog.ts'
@@ -470,6 +472,35 @@ test('are deleted with the user', async () => {
   await change('alice', { clientId: 'mine' })
   await db.delete(user).where(eq(user.id, 'alice'))
   expect(await db.select().from(walletSettings)).toEqual([])
+})
+
+test('allow a larger revocation list for the lists of a preset than for others of a user', async () => {
+  const [source = ''] = PRESETS[0]?.change.trustLists?.sources.filter((source) => source.startsWith('access=')) ?? []
+  const own = 'access=https://own.example/root.pem'
+  const crlUrl = 'https://ca.example/access.crl'
+  const authority = await createAuthority('C=DE, O=Test Access, CN=Test CA', { crlUrls: [crlUrl] })
+  const { publicKey } = await generateKeyPair('ES256')
+  const revoked = await Promise.all([...Array(900)].map(() => authority.issue(publicKey, 'CN=Another Party')))
+  const crl = await authority.revocationList({ revoked })
+  expect(crl.length).toBeGreaterThan(32 * 1024)
+  const x5c = [await authority.issue(publicKey, 'CN=Test Party')]
+  const reasonWith = async (list: string) => {
+    await createOwnListCache(db, 'alice').clear()
+    const trust = createOwnTrust({
+      ...{ db, userId: 'alice', serverLists: [], ownLists: [list], inTurn: createTurns() },
+      fetch: async (url) =>
+        new Response(
+          String(url) === crlUrl
+            ? (crl as BodyInit)
+            : `-----BEGIN CERTIFICATE-----\n${authority.certificate}\n-----END CERTIFICATE-----`
+        ),
+    })
+    const { trusted, reason } = await trust.evaluate({ role: 'access', x5c })
+    expect(trusted).toBe(true)
+    return reason
+  }
+  expect(await reasonWith(source)).not.toContain('could not be checked')
+  expect(await reasonWith(own)).toContain('could not be checked')
 })
 
 test('have presets that are valid', () => {

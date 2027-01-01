@@ -433,6 +433,7 @@ describe('revoked certificates', () => {
   /** What is served, by URL. */
   let served: Record<string, () => Promise<Uint8Array | string>>
   let lists: TrustLists
+  let cache: ReturnType<typeof createMemoryTrustListCache>
 
   const useParties = async (options: { crlUrls?: string[]; withoutCrlSign?: boolean } = {}) => {
     root = await createAuthority('C=DE, O=Test Root, CN=Test Root CA', { crlUrls: [ROOT_CRL] })
@@ -445,13 +446,15 @@ describe('revoked certificates', () => {
       [CRL]: () => authority.revocationList(),
     }
     requested = []
+    cache = createMemoryTrustListCache()
     lists = createLists()
   }
-  const createLists = (own?: string[]) =>
+  const createLists = (own?: string[], known?: string[]) =>
     new TrustLists({
       urls: ['access=https://ca.example/root.pem'],
       own,
-      cache: createMemoryTrustListCache(),
+      known,
+      cache,
       crypto: webCrypto,
       fetch: async (input) => {
         requested.push(String(input))
@@ -541,8 +544,30 @@ describe('revoked certificates', () => {
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('larger than the maximum of 32768 bytes'))
 
     served[CRL] = () => authority.revocationList({ revoked: [leaf] })
+    cache = createMemoryTrustListCache()
     lists = createLists([url])
     expect((await evaluate()).trusted).toBe(false)
+  })
+
+  test('are looked for in a larger CRL when the operator knows the list that the user chose', async () => {
+    const url = 'access=https://ca.example/root.pem'
+    const { publicKey } = await generateKeyPair('ES256')
+    const others = await Promise.all([...Array(900)].map(() => authority.issue(publicKey, 'CN=Another Party')))
+    const crl = await authority.revocationList({ revoked: [...others, leaf] })
+    expect(crl.length).toBeGreaterThan(32 * 1024)
+    served[CRL] = async () => crl
+    // With the same cache, in which neither must change what the other finds
+    for (const _ of [1, 2]) {
+      lists = createLists([url])
+      expect(await evaluate()).toMatchObject({ trusted: true, reason: expect.stringContaining(UNCHECKED) })
+      lists = createLists([url], [url])
+      expect((await evaluate()).trusted).toBe(false)
+    }
+
+    cache = createMemoryTrustListCache()
+    served[CRL] = async () => new Uint8Array(512 * 1024 + 1)
+    lists = createLists([url], [url])
+    expect(await evaluate()).toMatchObject({ trusted: true, reason: expect.stringContaining(UNCHECKED) })
   })
 
   test('are not ruled out when the list has the certificate of the party itself', async () => {

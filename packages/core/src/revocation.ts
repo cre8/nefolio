@@ -61,7 +61,8 @@ export function createRevocationCheck(options: { cache: TrustListCache; fetch: W
 
   /** The last version that could be loaded. It is not verified yet, and may be outdated. */
   async function load(url: string, limits: Limits): Promise<Crl | undefined> {
-    const key = `crl:${url}`
+    // Apart, so that one that is only too large for the lower limit doesn't count as failed for the others
+    const key = `${limits.maxBytes < MAX_BYTES ? 'crl-limited' : 'crl'}:${url}`
     const cached = await cache.get(key)
     const isDue = !cached || Date.now() - cached.checkedAt >= REFRESH_MS
     if (isDue && limits.requests > 0 && !limits.signal.aborted) {

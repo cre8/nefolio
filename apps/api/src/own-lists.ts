@@ -1,6 +1,7 @@
 import { type TrustListCache, TrustLists, type WalletOptions } from '@wallet/core'
 import { webCrypto } from '@wallet/core/webcrypto'
 import { createLimitedCache, createListCache, hasPrefix } from './list-cache.ts'
+import { PRESET_LISTS } from './own-settings.ts'
 import { type Database, trustList } from './schema.ts'
 import { isDeleted } from './users.ts'
 
@@ -70,6 +71,7 @@ export function createOwnTrust(options: {
   const lists = new TrustLists({
     urls: [...serverLists, ...own],
     own,
+    known: PRESET_LISTS,
     fetch,
     crypto: webCrypto,
     cache: { get: (url) => cacheFor(url).get(url), put: (state) => cacheFor(state.url).put(state) },
