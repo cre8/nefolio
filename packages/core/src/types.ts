@@ -125,10 +125,11 @@ export type TrustRole = 'pid' | 'attestation' | 'access' | 'registration'
 /** Decides whether a party is trusted. The result is shown to the user, and does not block a flow. */
 export interface TrustPolicy {
   /**
-   * For one request of a verifier, which can ask for credentials of the issuers on trust lists. Returns whether the list at a
-   * URL has an issuer. Each list is only loaded once, and after the first few the others count as lists without the issuer.
+   * For one request of a verifier, which can ask for credentials of the issuers on trust lists. `urls` are all that it names.
+   * Loads the first few of them, and returns whether the list at a URL has an issuer. The others count as lists without it.
+   * Nothing is loaded after that, as the verifier could tell from it which credentials the wallet has.
    */
-  createListCheck?(): (options: { url: string; x5c: string[] }) => Promise<boolean>
+  createListCheck?(urls: string[]): Promise<(options: { url: string; x5c: string[] }) => Promise<boolean>>
   /** `x5c` is the chain the party signed with. That it did is already verified. */
   evaluate(party: { role: TrustRole; x5c?: string[] }): Promise<TrustResult>
 }

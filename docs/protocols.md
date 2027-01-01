@@ -344,8 +344,9 @@ TRUST_LISTS="https://lists.example/pid.jwt#sha256=9f86d081…"
 - Before the signer changes, name both with a comma in between: `#sha256=<old>,<new>`.
 - For the URL of a root certificate, it is the fingerprint of that certificate.
 - When a verifier asks for credentials of the issuers on a list (`etsi_tl`), the list can be signed by anyone, unless you
-  configured the same URL with a fingerprint. The wallet loads up to 5 of them for a request within 10 seconds. Those
-  that you didn't configure can have up to 512 KB and 100 certificates. The others don't match.
+  configured the same URL with a fingerprint. The wallet loads the first 5 that a request names, within 10 seconds and
+  whatever credentials it has, so that the verifier can't tell from it what is in the wallet. Those that you didn't
+  configure can have up to 512 KB and 100 certificates. The others don't match.
 
 The lists of the European Commission are used without a fingerprint: they are signed with certificates that change, which
 are not the same for all lists, and which come without their authority.

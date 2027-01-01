@@ -72,6 +72,52 @@ describe('trusted authorities', () => {
     expect((await ask('etsi_tl', [accessList], DEFAULT_DCQL_QUERY)).view.satisfiable).toBe(false)
   })
 
+  test.each([
+    { holds: 'a credential of an issuer on the first list', credentials: 1, satisfiable: true },
+    { holds: 'a credential of an issuer on no list', credentials: 1, unlisted: true },
+    { holds: 'a credential without a certificate', credentials: 1, anonymous: true },
+    { holds: 'nothing', credentials: 0 },
+  ])('loads the same trust lists when the wallet has $holds', async (wallets) => {
+    const { credentials, satisfiable = false, unlisted = false, anonymous = false } = wallets
+    parties.settings.identifyIssuer = !anonymous
+    if (credentials) await receive()
+    expect(await wallet.listCredentials()).toHaveLength(credentials)
+
+    // The same lists, but with the authorities of others
+    const publisher = unlisted ? await createTestParties({ baseUrl: 'https://parties.example' }) : parties
+    const loaded: string[] = []
+    const trust = new TrustLists({
+      urls: [],
+      cache: createMemoryTrustListCache(),
+      crypto: webCrypto,
+      fetch: async (url) => {
+        loaded.push(String(url))
+        return publisher.app.request(String(url))
+      },
+    })
+    wallet = createWallet({ trust })
+    const [pidList = '', accessList = ''] = parties.trustListUrls
+    const others = [1, 2, 3, 4].map((index) => `https://parties.example/missing/${index}`)
+    const [query] = DEFAULT_DCQL_QUERY.credentials
+    const { view } = await request({
+      dcqlQuery: {
+        credentials: [
+          { ...query, trusted_authorities: [{ type: 'etsi_tl', values: [pidList, accessList] }] },
+          // Nothing matches this one. Its last list is one more than the wallet loads
+          {
+            ...query,
+            id: 'other',
+            meta: { vct_values: ['other'] },
+            trusted_authorities: [{ type: 'etsi_tl', values: others }],
+          },
+        ],
+        credential_sets: [{ options: [['pid']] }, { options: [['other']], required: false }],
+      },
+    })
+    expect(loaded).toEqual([pidList, accessList, ...others.slice(0, 3)])
+    expect(view.satisfiable).toBe(satisfiable)
+  })
+
   test('does not match an unknown kind of authority', async () => {
     await receive()
     expect((await ask('openid_federation', ['https://x.example'], DEFAULT_DCQL_QUERY)).view.satisfiable).toBe(false)
