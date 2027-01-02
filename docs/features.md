@@ -40,7 +40,7 @@ a message, unless noted otherwise.
 | ⚠️  | Digital Credentials API                         | Presentations with OpenID4VP or [`org-iso-mdoc`](protocols.md#websites-that-ask-for-an-mdoc), with the [browser extension](browser-extension.md) or the [Android app](android.md). Receiving with `openid4vci-v1`, with both too |
 | ⚠️  | Transaction data                                | The four types of TS12, confirmed with an SD-JWT VC. With a warning when its issuer doesn't allow it, see [Confirming a transaction](protocols.md#confirming-a-transaction)                                                      |
 | ➖  | Presentation Exchange                           | Not planned, as DCQL replaced it                                                                                                                                                                                                 |
-| ❌  | Proximity (ISO 18013-5)                         |                                                                                                                                                                                                                                  |
+| ➖  | Proximity (ISO 18013-5)                         | Not planned, as the wallet is for testing issuers and verifiers that are online                                                                                                                                                  |
 
 ## Trust and status
 
@@ -72,4 +72,4 @@ a message, unless noted otherwise.
 | ✅  | Several clients at once                | Each presentation uses another copy, and only one client renews a credential                                                                                                                                    |
 | ✅  | Limits against abuse                   | For each user and address, and for the size of what is received, see [Limits](docker.md#limits)                                                                                                                 |
 | ⚠️  | Protected keys                         | Software keys, [encrypted](deploy.md#encrypt-the-keys) with a secret. The server can use them, unless they are [apart](docker.md)                                                                               |
-| ❌  | iPhone app                             |                                                                                                                                                                                                                 |
+| ➖  | iPhone app                             | Not planned, as the web app works on an iPhone, and the Android app covers what needs an app                                                                                                                    |
